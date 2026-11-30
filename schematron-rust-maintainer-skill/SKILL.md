@@ -27,6 +27,16 @@ just points to it — don't duplicate it, and don't trust a copy of it that
 isn't that file, including this skill's summary below if the two ever
 disagree).
 
+## Repo-level tooling
+
+There is no root Cargo workspace; `cargo` runs inside `schematron/` (currently `0.18.0`, MSRV 1.98, with `fuzz/`, `benches/`,
+`examples/`, `deny.toml`, `CHANGELOG.md`). Root `Makefile` targets: `test-coverage`, `ci-minimum-supported-rust-version`,
+`test-benchmarks`, `github-pages` / `publish` (push the site subtree). Scripts in `bin/`: `make-ci-minimum-supported-rust-version`,
+`make-github-pages`, `test-benchmarks`, `test-coverage`, `test-packaged-features`. Repo-level `spec/` holds governance and policy
+(`release-process`, `trusted-publishing`, `rust-msrv-n-minus-2`, `rust-checked-arithmetic`, `dependabot`, `agent-skills`, ...); CI is in
+`.github/workflows/`. Plan and backlog: `plan.md`, `tasks.md`. Governance/contribution: `MAINTAINERS.md`, `CONTRIBUTING.md`, `SECURITY.md`,
+`AI_STATEMENT.md`.
+
 ## Before changing anything, read (in this order)
 
 1. `schematron/spec/index.md` — what the project is and is not
@@ -149,8 +159,8 @@ are:
 - Changing behavior means changing the relevant `schematron/spec/` document
   in the **same commit** as the code — not a follow-up.
 - Don't add a dependency without a stated reason (today: `quick-xml`,
-  `thiserror`, `regex`, plus `serde`/`serde_json`/`clap` behind default
-  features).
+  `thiserror`, `regex`, `rust_decimal`, plus `serde`/`serde_json`/`clap` behind
+  default features).
 - Don't raise the MSRV outside its policy —
   `schematron/spec/rust-msrv-n-minus-2/index.md`.
 - Comments explain **why**, never what; a comment restating the code gets

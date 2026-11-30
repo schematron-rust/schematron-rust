@@ -112,6 +112,17 @@ XPath 3.1, not 3.0, and stay unsupported (`xpath31`/`xslt31` bindings are
 refused by default); union types in casts and signatures were never
 actually XPath 3.0 syntax to begin with. See `schematron/spec/xpath3/index.md`.
 
+## Install
+
+```sh
+cargo install schematron     # the `schematron` CLI (clap is a default feature)
+cargo add schematron         # the library (version 0.18.x; MSRV 1.98)
+```
+
+Default features bring `serde`/`serde_json` (JSON reports) and `clap` (CLI); the engine itself
+uses `quick-xml`, `thiserror`, `regex` and `rust_decimal`, all pure Rust. Runnable examples live
+in `schematron/examples/`; the crate README (`schematron/README.md`) is the quickstart.
+
 ## Using it
 
 Library:
@@ -137,7 +148,6 @@ A `Report` is data, not formatted text — render it as SVRL
 Command line:
 
 ```sh
-cargo install schematron
 schematron --schema rules.sch data.xml
 ```
 
