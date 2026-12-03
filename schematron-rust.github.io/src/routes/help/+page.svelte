@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Details, Alert, WarningCallout, Separator, CallToAction, SectionHeading, CodeBlock } from 'lily-design-system-svelte-headless';
+  import { Details, Alert, WarningCallout, Separator, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
   import { REPO, specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -38,9 +38,7 @@
     </p>
   </WarningCallout>
 
-  <CodeBlock label="Start here">
-    <pre><code>{`schematron -s rules.sch --lint`}</code></pre>
-  </CodeBlock>
+  <CodeBlock label="Start here"><code>{`schematron -s rules.sch --lint`}</code></CodeBlock>
 
   <h3>Cause 1: a missing namespace prefix</h3>
   <p>
@@ -48,28 +46,22 @@
     in <em>no</em> namespace. Against a namespaced document every context fails
     to match and nothing fires.
   </p>
-  <CodeBlock label="Confirm it">
-    <pre><code>{`schematron -s rules.sch --verbose --phase '#ALL' data.xml`}</code></pre>
-  </CodeBlock>
+  <CodeBlock label="Confirm it"><code>{`schematron -s rules.sch --verbose --phase '#ALL' data.xml`}</code></CodeBlock>
   <p>
     An empty list of fired rules is the signature. The fix is to declare a
     prefix with <code>&lt;ns&gt;</code> and use it everywhere:
   </p>
-  <CodeBlock label="The fix">
-    <pre><code>{`<ns prefix="inv" uri="http://example.com/invoice"/>
+  <CodeBlock label="The fix"><code>{`<ns prefix="inv" uri="http://example.com/invoice"/>
 <rule context="inv:invoice">
   <assert test="inv:total">An invoice must have a total.</assert>
-</rule>`}</code></pre>
-  </CodeBlock>
+</rule>`}</code></CodeBlock>
 
   <h3>Cause 2: an earlier rule claimed the nodes</h3>
   <p>
     Within a single pattern, each node is processed by at most one rule: the
     first whose context matches it.
   </p>
-  <CodeBlock label="Confirm it">
-    <pre><code>{`schematron -s rules.sch --explain`}</code></pre>
-  </CodeBlock>
+  <CodeBlock label="Confirm it"><code>{`schematron -s rules.sch --explain`}</code></CodeBlock>
   <p>
     <code>--explain</code> marks every rule after the first in a pattern with a
     reminder that it only sees nodes no earlier rule claimed. The fix is to move

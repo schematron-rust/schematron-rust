@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Alert, WarningCallout, Separator, CallToAction, SectionHeading, CodeBlock } from 'lily-design-system-svelte-headless';
+  import { Alert, WarningCallout, Separator, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
   import { REPO, specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -31,16 +31,14 @@
     assertions.
   </p>
 
-  <CodeBlock label="A minimal schema">
-    <p class="code-block-caption">rules.sch</p>
-    <pre><code>{`<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+  <p class="code-block-caption">rules.sch</p>
+  <CodeBlock label="A minimal schema"><code>{`<schema xmlns="http://purl.oclc.org/dsdl/schematron">
   <pattern>
     <rule context="invoice">
       <assert test="total">An invoice must have a total.</assert>
     </rule>
   </pattern>
-</schema>`}</code></pre>
-  </CodeBlock>
+</schema>`}</code></CodeBlock>
 
   <p>
     <code>@context</code> is an XPath expression selecting the nodes the rule
@@ -48,9 +46,7 @@
     such node as the context node.
   </p>
 
-  <CodeBlock label="Run it">
-    <pre><code>{`schematron --schema rules.sch data.xml`}</code></pre>
-  </CodeBlock>
+  <CodeBlock label="Run it"><code>{`schematron --schema rules.sch data.xml`}</code></CodeBlock>
 </section>
 
 <section class="section prose">
@@ -65,12 +61,10 @@
     <li><code>report</code> fires when its test is <strong>true</strong> — "tell me if this happens".</li>
   </ul>
 
-  <CodeBlock label="assert and report side by side">
-    <pre><code>{`<rule context="invoice">
+  <CodeBlock label="assert and report side by side"><code>{`<rule context="invoice">
   <assert test="total">An invoice must have a total.</assert>
   <report test="count(line) > 100">This invoice has an unusual number of lines.</report>
-</rule>`}</code></pre>
-  </CodeBlock>
+</rule>`}</code></CodeBlock>
 
   <p>
     An <code>assert</code> that fires is a failure. A <code>report</code> that
@@ -87,11 +81,9 @@
     <code>value-of</code> and name the offending node with <code>name</code>:
   </p>
 
-  <CodeBlock label="Interpolated message text">
-    <pre><code>{`<assert test="number(@qty) > 0">
+  <CodeBlock label="Interpolated message text"><code>{`<assert test="number(@qty) > 0">
   Quantity must be positive, but <name/> has <value-of select="@qty"/>.
-</assert>`}</code></pre>
-  </CodeBlock>
+</assert>`}</code></CodeBlock>
 
   <p>
     Longer explanations belong in a <code>diagnostic</code>, referenced by
@@ -99,8 +91,7 @@
     available:
   </p>
 
-  <CodeBlock label="A diagnostic">
-    <pre><code>{`<assert test="number(@qty) > 0" diagnostics="qty-help">
+  <CodeBlock label="A diagnostic"><code>{`<assert test="number(@qty) > 0" diagnostics="qty-help">
   Quantity must be positive, but is <value-of select="@qty"/>.
 </assert>
 
@@ -108,8 +99,7 @@
   <diagnostic id="qty-help">
     Quantity is the number of units ordered. It must be a positive number.
   </diagnostic>
-</diagnostics>`}</code></pre>
-  </CodeBlock>
+</diagnostics>`}</code></CodeBlock>
 </section>
 
 <Separator label="Section break" />
@@ -127,25 +117,21 @@
 
   <p>Use it deliberately, to write an "otherwise" branch:</p>
 
-  <CodeBlock label="Deliberate alternatives">
-    <pre><code>{`<pattern id="lines">
+  <CodeBlock label="Deliberate alternatives"><code>{`<pattern id="lines">
   <rule context="line[@type='discount']">
     <assert test="number(@amount) < 0">A discount must be negative.</assert>
   </rule>
   <rule context="line">
     <assert test="number(@amount) >= 0">A normal line must not be negative.</assert>
   </rule>
-</pattern>`}</code></pre>
-  </CodeBlock>
+</pattern>`}</code></CodeBlock>
 
   <p>And watch for it shadowing a rule you meant to run:</p>
 
-  <CodeBlock label="An accidentally shadowed rule">
-    <pre><code>{`<pattern>
+  <CodeBlock label="An accidentally shadowed rule"><code>{`<pattern>
   <rule context="*">…</rule>
   <rule context="invoice">…</rule>  <!-- never runs -->
-</pattern>`}</code></pre>
-  </CodeBlock>
+</pattern>`}</code></CodeBlock>
 
   <p>
     To apply independent checks to the same node, put them in
@@ -163,16 +149,14 @@
     context fails to match and nothing fires.
   </p>
 
-  <CodeBlock label="Declaring a prefix">
-    <pre><code>{`<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+  <CodeBlock label="Declaring a prefix"><code>{`<schema xmlns="http://purl.oclc.org/dsdl/schematron">
   <ns prefix="inv" uri="http://example.com/invoice"/>
   <pattern>
     <rule context="inv:invoice">
       <assert test="inv:total">An invoice must have a total.</assert>
     </rule>
   </pattern>
-</schema>`}</code></pre>
-  </CodeBlock>
+</schema>`}</code></CodeBlock>
 
   <p>
     Declare the prefix with <code>&lt;ns&gt;</code> and use it
@@ -190,8 +174,7 @@
     node:
   </p>
 
-  <CodeBlock label="Variables">
-    <pre><code>{`<let name="tax-rate" value="0.2"/>
+  <CodeBlock label="Variables"><code>{`<let name="tax-rate" value="0.2"/>
 
 <rule context="invoice">
   <let name="lines-total" value="sum(line/@amount)"/>
@@ -199,16 +182,14 @@
     Total is <value-of select="total"/> but the lines plus tax come to
     <value-of select="$lines-total * (1 + $tax-rate)"/>.
   </assert>
-</rule>`}</code></pre>
-  </CodeBlock>
+</rule>`}</code></CodeBlock>
 
   <p>
     <code>phase</code> selects which patterns run, so one schema can serve a
     quick structural check and a full audit:
   </p>
 
-  <CodeBlock label="Phases">
-    <pre><code>{`<schema xmlns="http://purl.oclc.org/dsdl/schematron" defaultPhase="basic">
+  <CodeBlock label="Phases"><code>{`<schema xmlns="http://purl.oclc.org/dsdl/schematron" defaultPhase="basic">
   <phase id="basic">
     <active pattern="structure"/>
   </phase>
@@ -218,14 +199,11 @@
     <active pattern="totals"/>
   </phase>
   …
-</schema>`}</code></pre>
-  </CodeBlock>
+</schema>`}</code></CodeBlock>
 
-  <CodeBlock label="Choosing a phase">
-    <pre><code>{`schematron -s rules.sch --list-phases
+  <CodeBlock label="Choosing a phase"><code>{`schematron -s rules.sch --list-phases
 schematron -s rules.sch --phase strict data.xml
-schematron -s rules.sch --phase '#ALL' data.xml`}</code></pre>
-  </CodeBlock>
+schematron -s rules.sch --phase '#ALL' data.xml`}</code></CodeBlock>
 </section>
 
 <Separator label="Section break" />
@@ -267,9 +245,7 @@ schematron -s rules.sch --phase '#ALL' data.xml`}</code></pre>
     </li>
   </ol>
 
-  <CodeBlock label="Diagnose without a document">
-    <pre><code>{`schematron -s rules.sch --lint`}</code></pre>
-  </CodeBlock>
+  <CodeBlock label="Diagnose without a document"><code>{`schematron -s rules.sch --lint`}</code></CodeBlock>
 
   <p><a href="/help/">More on diagnosing a quiet schema &rarr;</a></p>
 </section>
@@ -283,11 +259,9 @@ schematron -s rules.sch --phase '#ALL' data.xml`}</code></pre>
     throughout the full tutorial and the CLI tests. Clone it and run it:
   </p>
 
-  <CodeBlock label="Run the worked example">
-    <pre><code>{`git clone https://github.com/schematron-rust/schematron-rust
+  <CodeBlock label="Run the worked example"><code>{`git clone https://github.com/schematron-rust/schematron-rust
 cd schematron-rust
-cargo run -- -s examples/invoice.sch -p strict -v examples/invoice-bad.xml`}</code></pre>
-  </CodeBlock>
+cargo run -- -s examples/invoice.sch -p strict -v examples/invoice-bad.xml`}</code></CodeBlock>
 
   <p style="margin-top: 2rem;">
     <CallToAction class="button button-primary" href={specUrl('tutorial/index.md')}>The full eighteen-step tutorial</CallToAction>

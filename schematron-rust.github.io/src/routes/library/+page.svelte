@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { InsetText, Separator, SummaryList, SummaryListItem, CallToAction, SectionHeading, CodeBlock } from 'lily-design-system-svelte-headless';
+  import { InsetText, Separator, SummaryList, SummaryListItem, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
   import { VERSION, MSRV, DOCS_RS, specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -26,9 +26,7 @@
 <section class="section prose">
   <SectionHeading class="section-heading-start" eyebrow="Install" heading="Add the crate" level={2} />
 
-  <CodeBlock label="Add the dependency">
-    <pre><code>{`cargo add schematron`}</code></pre>
-  </CodeBlock>
+  <CodeBlock label="Add the dependency"><code>{`cargo add schematron`}</code></CodeBlock>
 
   <SummaryList label="Crate facts">
     <SummaryListItem term="Version">{VERSION}</SummaryListItem>
@@ -53,8 +51,7 @@
 <section class="section prose">
   <SectionHeading class="section-heading-start" eyebrow="The shortest useful program" heading="Validate a document" level={2} />
 
-  <CodeBlock label="Validate a document">
-    <pre><code>{`use schematron::{Document, Schema};
+  <CodeBlock label="Validate a document"><code>{`use schematron::{Document, Schema};
 
 fn main() -> schematron::Result<()> {
     // Compiling is the expensive step: it resolves includes, expands
@@ -71,8 +68,7 @@ fn main() -> schematron::Result<()> {
         }
     }
     Ok(())
-}`}</code></pre>
-  </CodeBlock>
+}`}</code></CodeBlock>
 </section>
 
 <section class="section prose">
@@ -80,20 +76,16 @@ fn main() -> schematron::Result<()> {
 
   <p>One run renders three ways:</p>
 
-  <CodeBlock label="Three renderings of one report">
-    <pre><code>{`let svrl = report.to_svrl();   // SVRL, for other Schematron tooling
+  <CodeBlock label="Three renderings of one report"><code>{`let svrl = report.to_svrl();   // SVRL, for other Schematron tooling
 let json = report.to_json()?;  // JSON, keeping the tree structure
-let text = report.to_text();   // for a person`}</code></pre>
-  </CodeBlock>
+let text = report.to_text();   // for a person`}</code></CodeBlock>
 
   <p>And it can be queried directly, instead of scraped back out of text:</p>
 
-  <CodeBlock label="Querying a report">
-    <pre><code>{`report.is_valid();                  // no assert failed
+  <CodeBlock label="Querying a report"><code>{`report.is_valid();                  // no assert failed
 report.count_failures();            // how many did
 report.with_flag("error").count();  // findings the schema flagged as errors
-report.count_fired_rules();         // zero here means NO context matched`}</code></pre>
-  </CodeBlock>
+report.count_fired_rules();         // zero here means NO context matched`}</code></CodeBlock>
 
   <InsetText>
     <p>
@@ -112,8 +104,7 @@ report.count_fired_rules();         // zero here means NO context matched`}</cod
 
   <p><code>Schema</code> is immutable and <code>Send + Sync</code>:</p>
 
-  <CodeBlock label="One schema across threads">
-    <pre><code>{`use std::sync::Arc;
+  <CodeBlock label="One schema across threads"><code>{`use std::sync::Arc;
 
 let schema = Arc::new(Schema::from_path("rules.sch")?);
 
@@ -123,18 +114,15 @@ for path in paths {
         let document = Document::from_path(path)?;
         schema.validate(&document)
     });
-}`}</code></pre>
-  </CodeBlock>
+}`}</code></CodeBlock>
 
   <p>
     Within one document, independent patterns can evaluate on separate threads.
     The report is identical either way:
   </p>
 
-  <CodeBlock label="Parallel patterns">
-    <pre><code>{`let options = ValidateOptions::new().with_parallel_patterns(true);
-let report = schema.validate_with(&document, &options)?;`}</code></pre>
-  </CodeBlock>
+  <CodeBlock label="Parallel patterns"><code>{`let options = ValidateOptions::new().with_parallel_patterns(true);
+let report = schema.validate_with(&document, &options)?;`}</code></CodeBlock>
 
   <p>
     Measure before turning it on — on a small document the threads cost more
@@ -153,13 +141,11 @@ let report = schema.validate_with(&document, &options)?;`}</code></pre>
     matched, fired, and discarded before the next is parsed:
   </p>
 
-  <CodeBlock label="Streaming from a file">
-    <pre><code>{`let schema = Schema::from_path("rules.sch")?;
+  <CodeBlock label="Streaming from a file"><code>{`let schema = Schema::from_path("rules.sch")?;
 schema.streaming_eligible()?; // checked once, before any document is read
 
 let file = std::fs::File::open("orders.xml")?;
-let report = schema.validate_streaming(file, &ValidateOptions::new())?;`}</code></pre>
-  </CodeBlock>
+let report = schema.validate_streaming(file, &ValidateOptions::new())?;`}</code></CodeBlock>
 
   <p>
     Use streaming for rules that can evaluate one record in isolation.
@@ -190,14 +176,12 @@ let report = schema.validate_streaming(file, &ValidateOptions::new())?;`}</code>
 <section class="section prose">
   <SectionHeading class="section-heading-start" eyebrow="Runnable" heading="Examples in the repo" level={2} />
 
-  <CodeBlock label="Runnable examples">
-    <pre><code>{`cargo run --example validate_file        # the shortest useful program
+  <CodeBlock label="Runnable examples"><code>{`cargo run --example validate_file        # the shortest useful program
 cargo run --example report_formats       # SVRL, JSON, and text from one run
 cargo run --example embedded_schema      # includes served from memory
 cargo run --example parallel_validation  # one schema, eight threads
 cargo run --example streaming_validation # bounded memory, one record at a time
-cargo run --example xpath_engine         # the XPath engine on its own`}</code></pre>
-  </CodeBlock>
+cargo run --example xpath_engine         # the XPath engine on its own`}</code></CodeBlock>
 
   <p style="margin-top: 2rem;">
     <CallToAction class="button button-primary" href={DOCS_RS}>API documentation on docs.rs</CallToAction>

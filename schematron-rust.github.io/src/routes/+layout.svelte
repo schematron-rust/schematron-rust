@@ -1,9 +1,9 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { SkipLink } from 'lily-design-system-svelte-headless';
-  import { ThemePicker } from 'lily-design-system-svelte-theme-picker';
-  import { TextSizePicker } from 'lily-design-system-svelte-text-size-picker';
-  import { SharePicker } from 'lily-design-system-svelte-share-picker';
+  import { SkipLink } from '@lilydesignsystem/svelte-headless';
+  import { ThemePicker } from '@lilydesignsystem/svelte-theme-picker';
+  import { TextSizePicker } from '@lilydesignsystem/svelte-text-size-picker';
+  import { SharePicker } from '@lilydesignsystem/svelte-share-picker';
   import { REPO, SITE } from '#lib/site.js';
 
   let { children } = $props();
@@ -105,6 +105,7 @@
         themes={['light', 'dark']}
         storageKey="schematron-theme"
         detectFromSystem
+        sortThemes={false}
       />
       <TextSizePicker
         label="Text size"

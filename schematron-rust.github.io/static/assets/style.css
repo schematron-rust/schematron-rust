@@ -315,9 +315,10 @@ kbd {
 .details > summary + * { margin-top: 0.75rem; }
 .details p:last-child { margin-bottom: 0; }
 
-/* Lily: CodeBlock — a labelled wrapper around a <pre> */
-.code-block { margin: 1.25rem 0; }
-.code-block > pre { margin: 0; }
+/* Lily: CodeBlock — renders the <pre> itself, with its template's own
+ * indentation inside it, so only the <code> child preserves whitespace. */
+.code-block { margin: 1.25rem 0; white-space: normal; }
+.code-block > code { display: block; white-space: pre; }
 .code-block-caption {
   font-size: 0.8125rem;
   font-weight: 600;
@@ -440,7 +441,18 @@ kbd {
   background: var(--rust-tint);
 }
 
+/* Lily appends screen-reader-only text under this hook. */
+.screen-reader-span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
 .site-controls {
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -453,6 +465,24 @@ kbd {
 .text-size-picker,
 .share-picker {
   position: relative;
+}
+/* Must be out of flow: an in-flow tooltip moves its own button while the
+ * pointer is over it, and the click is lost. */
+.theme-picker-tooltip,
+.text-size-picker-tooltip,
+.share-picker-tooltip {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  right: 0;
+  z-index: 50;
+  padding: 0.3rem 0.6rem;
+  background: var(--card-bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  font-size: 0.8125rem;
+  white-space: nowrap;
 }
 .theme-picker-button,
 .text-size-picker-button,

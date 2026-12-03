@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SummaryList, SummaryListItem, InformationCallout, Separator, CallToAction, SectionHeading, CodeBlock } from 'lily-design-system-svelte-headless';
+  import { SummaryList, SummaryListItem, InformationCallout, Separator, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
   import { VERSION, MSRV, REPO, CRATES_IO, DOCS_RS, LICENSE } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -55,12 +55,10 @@
     change first.
   </p>
 
-  <CodeBlock label="The gates a change must pass">
-    <pre><code>{`cargo test --all-features
+  <CodeBlock label="The gates a change must pass"><code>{`cargo test --all-features
 cargo clippy --all-targets --all-features -- -D warnings
 cargo doc --no-deps --all-features
-cargo +${MSRV} test --all-features`}</code></pre>
-  </CodeBlock>
+cargo +${MSRV} test --all-features`}</code></CodeBlock>
 
   <p>
     Slower, and run when relevant: <code>cargo bench</code>, and
@@ -101,12 +99,10 @@ cargo +${MSRV} test --all-features`}</code></pre>
     </p>
   </InformationCallout>
 
-  <CodeBlock label="Run the site locally">
-    <pre><code>{`git clone https://github.com/schematron-rust/schematron-rust.github.io
+  <CodeBlock label="Run the site locally"><code>{`git clone https://github.com/schematron-rust/schematron-rust.github.io
 cd schematron-rust.github.io
 pnpm install
-pnpm dev`}</code></pre>
-  </CodeBlock>
+pnpm dev`}</code></CodeBlock>
 
   <p style="margin-top: 2rem;">
     <CallToAction class="button button-primary" href={REPO}>The crate on GitHub</CallToAction>

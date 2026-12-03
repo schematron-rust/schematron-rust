@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Card, Alert, Details, Tag, Separator, CallToAction, SectionHeading, CodeBlock } from 'lily-design-system-svelte-headless';
+  import { Card, Alert, Details, Tag, Separator, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
   import { VERSION, REPO, SPEC_DOCS } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -28,10 +28,10 @@
     <CallToAction class="button button-secondary" href="/cli/">Use the CLI</CallToAction>
   </div>
   <div class="tag-row" style="justify-content: center;">
-    <Tag label="No unsafe code">no <code>unsafe</code></Tag>
-    <Tag label="XXE structurally impossible">XXE structurally impossible</Tag>
-    <Tag label="Send and Sync schema"><code>Schema</code> is <code>Send + Sync</code></Tag>
-    <Tag label="Report formats">SVRL, JSON, and text</Tag>
+    <Tag label="">no <code>unsafe</code></Tag>
+    <Tag label="">XXE structurally impossible</Tag>
+    <Tag label=""><code>Schema</code> is <code>Send + Sync</code></Tag>
+    <Tag label="">SVRL, JSON, and text</Tag>
   </div>
 </section>
 
@@ -71,17 +71,15 @@
       <li>cardinality that depends on content rather than position</li>
     </ul>
 
-    <CodeBlock label="A Schematron schema">
-      <p class="code-block-caption">rules.sch</p>
-      <pre><code>{`<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+    <p class="code-block-caption">rules.sch</p>
+    <CodeBlock label="A Schematron schema"><code>{`<schema xmlns="http://purl.oclc.org/dsdl/schematron">
   <pattern>
     <rule context="invoice">
       <assert test="total">An invoice must have a total.</assert>
       <report test="count(line) > 100">This invoice has an unusual number of lines.</report>
     </rule>
   </pattern>
-</schema>`}</code></pre>
-    </CodeBlock>
+</schema>`}</code></CodeBlock>
 
     <p>
       Read that as: <em>for every <code>invoice</code> element, assert that it has
@@ -104,11 +102,8 @@
   <div class="split">
     <div>
       <h3>As a library</h3>
-      <CodeBlock label="Install the library">
-        <pre><code>{`cargo add schematron`}</code></pre>
-      </CodeBlock>
-      <CodeBlock label="Validate a document in Rust">
-        <pre><code>{`use schematron::{Document, Schema};
+      <CodeBlock label="Install the library"><code>{`cargo add schematron`}</code></CodeBlock>
+      <CodeBlock label="Validate a document in Rust"><code>{`use schematron::{Document, Schema};
 
 let schema = Schema::from_path("rules.sch")?;
 let document = Document::from_path("data.xml")?;
@@ -116,22 +111,17 @@ let report = schema.validate(&document)?;
 
 for failure in report.failures() {
     println!("{}: {}", failure.location, failure.text);
-}`}</code></pre>
-      </CodeBlock>
+}`}</code></CodeBlock>
       <p><a href="/library/">The full library guide &rarr;</a></p>
     </div>
 
     <div>
       <h3>As a command line tool</h3>
-      <CodeBlock label="Install the command line tool">
-        <pre><code>{`cargo install schematron`}</code></pre>
-      </CodeBlock>
-      <CodeBlock label="Validate a document from the shell">
-        <pre><code>{`schematron --schema rules.sch data.xml
+      <CodeBlock label="Install the command line tool"><code>{`cargo install schematron`}</code></CodeBlock>
+      <CodeBlock label="Validate a document from the shell"><code>{`schematron --schema rules.sch data.xml
 schematron -s rules.sch -f svrl -o report.svrl data.xml
 schematron -s rules.sch --flag error docs/*.xml
-cat data.xml | schematron -s rules.sch -`}</code></pre>
-      </CodeBlock>
+cat data.xml | schematron -s rules.sch -`}</code></CodeBlock>
       <p><a href="/cli/">Every option and exit code &rarr;</a></p>
     </div>
   </div>
@@ -147,25 +137,21 @@ cat data.xml | schematron -s rules.sch -`}</code></pre>
       Rules in one pattern compete like the arms of a match expression. This is
       a feature — it is how you write an "otherwise" branch:
     </p>
-    <CodeBlock label="Alternative rules in one pattern">
-      <pre><code>{`<pattern>
+    <CodeBlock label="Alternative rules in one pattern"><code>{`<pattern>
   <rule context="line[@type='discount']">
     <assert test="number(@amount) < 0">A discount must be negative.</assert>
   </rule>
   <rule context="line">
     <assert test="number(@amount) >= 0">A normal line must not be negative.</assert>
   </rule>
-</pattern>`}</code></pre>
-    </CodeBlock>
+</pattern>`}</code></CodeBlock>
 
     <p>— and it is also the most common way to write a schema that silently does nothing:</p>
 
-    <CodeBlock label="A shadowed rule that never runs">
-      <pre><code>{`<pattern>
+    <CodeBlock label="A shadowed rule that never runs"><code>{`<pattern>
   <rule context="*">…</rule>
   <rule context="invoice">…</rule>  <!-- never runs: * claimed everything -->
-</pattern>`}</code></pre>
-    </CodeBlock>
+</pattern>`}</code></CodeBlock>
 
     <Alert type="warning" role="status" heading="To apply independent checks to the same node, use separate patterns.">
       <p>
