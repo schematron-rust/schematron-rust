@@ -116,7 +116,7 @@ actually XPath 3.0 syntax to begin with. See `schematron/spec/xpath3/index.md`.
 
 ```sh
 cargo install schematron     # the `schematron` CLI (clap is a default feature)
-cargo add schematron         # the library (version 0.18.x; MSRV 1.98)
+cargo add schematron         # the library (version 0.19.x; MSRV 1.98)
 ```
 
 Default features bring `serde`/`serde_json` (JSON reports) and `clap` (CLI); the engine itself
@@ -150,6 +150,11 @@ Command line:
 ```sh
 schematron --schema rules.sch data.xml
 ```
+
+The default `FileResolver` lets `include`, `document()` and
+`pattern/@documents` read any local file they name. For untrusted schemas or
+documents, compile with `DirectoryResolver` (confined to one directory) or
+`MemoryResolver` (no filesystem).
 
 Phase selection, output format, and flag filtering are all CLI options; see
 `schematron/spec/cli/index.md` for the full flag reference.

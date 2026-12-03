@@ -1,7 +1,8 @@
 [package]
 name = "schematron"
-version = "0.18.0"
+version = "0.19.0"
 edition = "2021"
+autotests = false
 rust-version = "1.98"  # Policy: current stable minus two. See spec/rust-msrv-n-minus-2/index.md.
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
 description = "Schematron: pure Rust implementation of ISO/IEC 19757-3 rule-based XML validation, with its own XML parser, XPath 1.0 engine, XPath 2.0 and 3.0 subsets, schema linting, and SVRL reporting. By SixArm.com."
@@ -42,13 +43,10 @@ name = "schematron"
 path = "src/main.rs"
 required-features = ["cli"]
 
+# All integration tests are modules of one binary, for link time.
 [[test]]
-name = "cli"
-required-features = ["cli"]
-
-[[test]]
-name = "differential"
-required-features = ["cli"]
+name = "main"
+path = "tests/main.rs"
 
 [[bench]]
 name = "bench_xml_parse"

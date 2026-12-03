@@ -23,5 +23,5 @@ fuzz_target!(|data: &[u8]| {
     let _ = report.to_json();
     let reparsed = Report::from_svrl(&svrl).expect("rendered SVRL must re-parse cleanly");
     assert_eq!(report.count_failures(), reparsed.count_failures());
-    assert_eq!(report.count_reports(), reparsed.count_reports());
+    assert_eq!(report.reports().count(), reparsed.reports().count());
 });

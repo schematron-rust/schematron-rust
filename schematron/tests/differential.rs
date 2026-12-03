@@ -12,7 +12,7 @@
 //!
 //! ```sh
 //! sh tests/differential/fetch-skeleton.sh /tmp/skeleton
-//! SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test differential -- --ignored
+//! SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test main differential -- --ignored
 //! ```
 //!
 //! # What is compared, and what is not

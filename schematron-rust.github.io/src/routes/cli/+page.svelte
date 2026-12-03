@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Table, Alert, Separator, CallToAction, SectionHeading, CodeBlock, TableHead, TableBody, TableRow, TableTH, TableTD } from 'lily-design-system-svelte-headless';
+  import { Table, Alert, Separator, CallToAction, SectionHeading, CodeBlock, TableHead, TableBody, TableRow, TableTH, TableTD } from '@lilydesignsystem/svelte-headless';
   import { specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -55,13 +55,9 @@
 </div>
 
 <section class="section prose">
-  <CodeBlock label="Install">
-    <pre><code>{`cargo install schematron`}</code></pre>
-  </CodeBlock>
+  <CodeBlock label="Install"><code>{`cargo install schematron`}</code></CodeBlock>
 
-  <CodeBlock label="Synopsis">
-    <pre><code>{`schematron [OPTIONS] --schema <SCHEMA> [DOCUMENT]...`}</code></pre>
-  </CodeBlock>
+  <CodeBlock label="Synopsis"><code>{`schematron [OPTIONS] --schema <SCHEMA> [DOCUMENT]...`}</code></CodeBlock>
 </section>
 
 <section class="section">
@@ -140,8 +136,7 @@
     <code>report</code> for a successful report.
   </p>
 
-  <CodeBlock label="Example text report">
-    <pre><code>{`examples/invoice-bad.xml:
+  <CodeBlock label="Example text report"><code>{`examples/invoice-bad.xml:
   error    /invoice[1]
            An invoice must have an id.
   error    /invoice[1]/line[1]
@@ -149,8 +144,7 @@
            - Quantity is the number of units ordered. It must be a positive number.
   warning  /invoice[1]
            Total is 99.00 but the lines plus tax come to 18.
-  3 findings: 3 failed asserts, 0 reports`}</code></pre>
-  </CodeBlock>
+  3 findings: 3 failed asserts, 0 reports`}</code></CodeBlock>
 
   <p>
     Lines beginning <code>-</code> are diagnostics. <code>--verbose</code> adds
@@ -163,8 +157,7 @@
 <section class="section prose">
   <SectionHeading class="section-heading-start" eyebrow="Recipes" heading="Examples" level={2} />
 
-  <CodeBlock label="Common invocations">
-    <pre><code>{`# Validate one document
+  <CodeBlock label="Common invocations"><code>{`# Validate one document
 schematron --schema rules.sch data.xml
 
 # SVRL to a file, one phase only
@@ -187,8 +180,7 @@ schematron -s rules.sch --lint
 schematron -s rules.sch --portability
 
 # Find out why a schema appears to do nothing
-schematron -s rules.sch --verbose --phase '#ALL' data.xml`}</code></pre>
-  </CodeBlock>
+schematron -s rules.sch --verbose --phase '#ALL' data.xml`}</code></CodeBlock>
 
   <p style="margin-top: 2rem;">
     <CallToAction class="button button-primary" href="/help/">Diagnosing a schema that does nothing</CallToAction>

@@ -72,15 +72,15 @@ in `src/lib/site.ts` so the link shape stays in one place.
 ## Design system
 
 Components come from four Lily Design System packages: the general catalog,
-`lily-design-system-svelte-headless`, plus three standalone widgets each
-published separately — `lily-design-system-svelte-theme-picker`,
+`@lilydesignsystem/svelte-headless`, plus three standalone widgets each
+published separately — `@lilydesignsystem/svelte-theme-picker`,
 `-text-size-picker`, and `-share-picker` (all live in the header, see
 `src/routes/+layout.svelte`). Lily components are **headless**: they render
 semantic HTML with correct ARIA and one stable kebab-case class hook each,
 and ship no CSS.
 
 - Import components as named exports from the package root, e.g.
-  `import { Card } from 'lily-design-system-svelte-headless';` — every Lily
+  `import { Card } from '@lilydesignsystem/svelte-headless';` — every Lily
   package's `exports` map only exposes `.`, so a deep path like
   `.../components/Card/Card.svelte` does not resolve. One `import { A, B, ... }`
   line per file is the house style; keep it together rather than one import
@@ -178,13 +178,15 @@ flash, not just the wrong theme. Keep its `storageKey` value
   a `+page.svelte` again; that's the drift this convention exists to
   prevent. `<meta name="description">` stays page-local in `+page.svelte`,
   not part of this convention.
-- Code samples go in a Lily `CodeBlock` wrapping a `<pre><code>`. Put the sample
+- Code samples go in a Lily `CodeBlock`, which renders the `<pre>` itself, so
+  give it a bare `<code>` child. A caption goes before the block, not inside it
+  (its whitespace would be preserved). Put the sample
   in a Svelte expression holding a template literal, so Svelte does not read
   `{` as an expression and so `<` and `>` need no escaping:
 
   ```svelte
   <CodeBlock label="Validate a document">
-    <pre><code>{`schematron --schema rules.sch data.xml`}</code></pre>
+    <code>{`schematron --schema rules.sch data.xml`}</code>
   </CodeBlock>
   ```
 - No client-side JavaScript beyond what SvelteKit emits. The site works with

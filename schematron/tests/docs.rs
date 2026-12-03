@@ -717,3 +717,21 @@ fn regex_lite_tests_count() -> impl Fn(&str) -> bool {
         false
     }
 }
+
+/// `autotests` is off, so a test file without a `mod` line in `main.rs` would
+/// compile nowhere and pass by never running.
+#[test]
+fn every_integration_test_file_is_a_module() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let main = fs::read_to_string(tests.join("main.rs")).unwrap();
+    for entry in fs::read_dir(&tests).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|extension| extension == "rs") {
+            let name = path.file_stem().unwrap().to_str().unwrap();
+            assert!(
+                name == "main" || main.lines().any(|line| line == format!("mod {name};")),
+                "tests/{name}.rs is not a module of tests/main.rs"
+            );
+        }
+    }
+}

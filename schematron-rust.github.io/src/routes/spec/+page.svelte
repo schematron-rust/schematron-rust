@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Card, InformationCallout, Separator, CallToAction, SectionHeading, CodeBlock } from 'lily-design-system-svelte-headless';
+  import { Card, InformationCallout, Separator, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
   import { SPEC_DOCS, specUrl, REPO, specLabel, MSRV } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -58,12 +58,10 @@
     drifts from the code fails the test suite.
   </p>
 
-  <CodeBlock label="Verify the build">
-    <pre><code>{`cargo test --all-features
+  <CodeBlock label="Verify the build"><code>{`cargo test --all-features
 cargo clippy --all-targets --all-features -- -D warnings
 cargo doc --no-deps --all-features
-cargo +${MSRV} test --all-features`}</code></pre>
-  </CodeBlock>
+cargo +${MSRV} test --all-features`}</code></CodeBlock>
 
   <p>
     The conformance suite lives in <code>tests/corpus/</code>. Each case is a

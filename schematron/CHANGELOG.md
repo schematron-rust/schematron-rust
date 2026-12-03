@@ -3,6 +3,53 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## 0.19.0 - 2026-12-03
+
+A hardening release from a full audit. The public API only gains items, but
+some input that 0.18.0 accepted, or answered wrongly, is now rejected or
+answered differently, so check your schemas and documents against it.
+
+### Behaviour that changes
+
+- **Stricter XML.** Illegal character references (`&#0;`, other control
+  characters, `&#xFFFE;`), unescaped `<` in attribute values, `]]>` in text,
+  empty or `xml` processing-instruction targets, a misplaced XML declaration,
+  a second DOCTYPE, empty or malformed qualified names, and reserved or
+  unbinding namespace declarations are parse errors.
+- **Stricter schemas.** Duplicate `phase`, `diagnostic` or `property` ids,
+  conflicting `ns` prefixes, empty parameter names, and exponential `extends`
+  or include expansion are rejected.
+- **Corrected results under XPath 2.0 and 3.0.** Sequences now work in
+  general comparisons (`NaN` no longer equals `NaN`), predicates, paths,
+  unions, `document()`, `pattern/@documents`, `@subject` and `name/@path`.
+  `if` no longer swallows a following comma, unary `-` binds tighter than the
+  type operators, context functions see the item inside `!`, and dates, times
+  and `dateTime`s no longer compare with one another.
+- **`--max-failures 0` is rejected** (`Error::InvalidOption`). With
+  `--stream` it reported an invalid document as valid.
+- **`document()` and `pattern/@documents`.** Schema and phase variables are
+  visible in `@documents`, targets keep their own base URI, `key()` stays
+  within the current document, and `function-lookup('document', 1)` loads.
+- **CLI.** Combining schema-only flags with each other or with documents is a
+  usage error. `--list-phases` and `--explain` honour `-o` and `-q`.
+- **SVRL** escapes carriage returns, so they survive a round trip.
+
+### Security and robustness
+
+- XPath 3.0 recursive inline functions, huge `to` bounds, and string or
+  sequence doubling now stop at a limit instead of overflowing the stack,
+  looping or exhausting memory.
+- Namespace-heavy XML and long streams no longer cost quadratic time or
+  unbounded memory.
+- `HTTP://` is refused like `http://`, and relative includes inside a
+  `file://` schema resolve.
+
+### Added
+
+- `DirectoryResolver`, which confines file access to one directory. Use it for
+  untrusted schemas or documents; the default `FileResolver` can read any
+  local file they name.
+
 ## 0.18.0 - 2026-11-27
 
 - **Operator chains of any length compile.** A chain of more than 32 operands,

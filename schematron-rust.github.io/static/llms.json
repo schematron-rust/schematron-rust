@@ -70,6 +70,7 @@
       "links": [
         { "title": "CHANGELOG", "url": "https://github.com/schematron-rust/schematron-rust/blob/main/schematron/CHANGELOG.md", "description": "Crate release notes." },
         { "title": "CONTRIBUTING", "url": "https://github.com/schematron-rust/schematron-rust/blob/main/CONTRIBUTING.md", "description": "How to propose a change, and the gate every change must pass." },
+        { "title": "SECURITY", "url": "https://github.com/schematron-rust/schematron-rust/blob/main/SECURITY.md", "description": "Private vulnerability reporting, and which resolver to use for untrusted input." },
         { "title": "NEWS", "url": "https://github.com/schematron-rust/schematron-rust/blob/main/NEWS.md", "description": "Repository-level news, separate from crate releases." },
         { "title": "AI_STATEMENT.md", "url": "https://github.com/schematron-rust/schematron-rust/blob/main/AI_STATEMENT.md", "description": "How AI tools are used to build this, and who is accountable." }
       ]

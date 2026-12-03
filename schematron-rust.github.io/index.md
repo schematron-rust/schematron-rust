@@ -13,7 +13,7 @@ Pages by GitHub Actions on every push to `main`. It documents and explains the
 crate; it contains no Rust and implements nothing.
 
 Components come from the [Lily Design System](https://lilydesignsystem.com/)
-(`lily-design-system-svelte-headless`): headless Svelte components that render
+(`@lilydesignsystem/svelte-headless`): headless Svelte components that render
 semantic HTML and correct ARIA, carrying one stable kebab-case class hook each
 and shipping no CSS. All styling therefore lives in one file,
 `static/assets/style.css`, which targets those hooks.

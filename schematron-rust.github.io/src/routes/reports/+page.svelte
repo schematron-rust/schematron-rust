@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Table, Alert, InsetText, InformationCallout, WarningCallout, Separator, CallToAction, SectionHeading, CodeBlock, TableHead, TableBody, TableRow, TableTH, TableTD } from 'lily-design-system-svelte-headless';
+  import { Table, Alert, InsetText, InformationCallout, WarningCallout, Separator, CallToAction, SectionHeading, CodeBlock, TableHead, TableBody, TableRow, TableTH, TableTD } from '@lilydesignsystem/svelte-headless';
   import { specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -36,17 +36,13 @@
 </div>
 
 <section class="section prose prose-wide">
-  <CodeBlock label="Three renderings of one report">
-    <pre><code>{`let svrl = report.to_svrl();   // SVRL, for other Schematron tooling
+  <CodeBlock label="Three renderings of one report"><code>{`let svrl = report.to_svrl();   // SVRL, for other Schematron tooling
 let json = report.to_json()?;  // JSON, keeping the tree structure
-let text = report.to_text();   // for a person`}</code></pre>
-  </CodeBlock>
+let text = report.to_text();   // for a person`}</code></CodeBlock>
 
-  <CodeBlock label="The same, from the command line">
-    <pre><code>{`schematron -s rules.sch -f text data.xml   # the default
+  <CodeBlock label="The same, from the command line"><code>{`schematron -s rules.sch -f text data.xml   # the default
 schematron -s rules.sch -f svrl data.xml
-schematron -s rules.sch -f json data.xml`}</code></pre>
-  </CodeBlock>
+schematron -s rules.sch -f json data.xml`}</code></CodeBlock>
 
   <InsetText>
     <p>
@@ -70,8 +66,7 @@ schematron -s rules.sch -f json data.xml`}</code></pre>
     are diagnostics.
   </p>
 
-  <CodeBlock label="Text output">
-    <pre><code>{`examples/invoice-bad.xml:
+  <CodeBlock label="Text output"><code>{`examples/invoice-bad.xml:
   error    /invoice[1]
            An invoice must have an id.
   error    /invoice[1]/line[1]
@@ -82,8 +77,7 @@ schematron -s rules.sch -f json data.xml`}</code></pre>
            - Amount is the line total in the invoice currency. Discounts are negative.
   warning  /invoice[1]
            Total is 99.00 but the lines plus tax come to 18.
-  4 findings: 4 failed asserts, 0 reports`}</code></pre>
-  </CodeBlock>
+  4 findings: 4 failed asserts, 0 reports`}</code></CodeBlock>
 </section>
 
 <Separator label="Section break" />
@@ -100,8 +94,7 @@ schematron -s rules.sch -f json data.xml`}</code></pre>
       consumable by existing Schematron tooling.
     </p>
 
-    <CodeBlock label="SVRL output">
-      <pre><code>{`<?xml version="1.0" encoding="UTF-8"?>
+    <CodeBlock label="SVRL output"><code>{`<?xml version="1.0" encoding="UTF-8"?>
 <svrl:schematron-output xmlns:svrl="http://purl.oclc.org/dsdl/svrl" title="Invoice rules" phase="strict">
   <svrl:active-pattern id="structure" name="Structure"/>
   <svrl:fired-rule context="invoice"/>
@@ -138,8 +131,7 @@ schematron -s rules.sch -f json data.xml`}</code></pre>
         Total is 99.00 but the lines plus tax come to 18.
       </svrl:text>
   </svrl:failed-assert>
-</svrl:schematron-output>`}</code></pre>
-    </CodeBlock>
+</svrl:schematron-output>`}</code></CodeBlock>
 
     <WarningCallout label="SVRL is flat, not nested">
       <p>
@@ -205,8 +197,7 @@ schematron -s rules.sch -f json data.xml`}</code></pre>
     contain rules, and rules contain assertions.
   </p>
 
-  <CodeBlock label="JSON output, abridged">
-    <pre><code>{`{
+  <CodeBlock label="JSON output, abridged"><code>{`{
   "title": "Invoice rules",
   "phase": "strict",
   "schema_version": null,
@@ -243,8 +234,7 @@ schematron -s rules.sch -f json data.xml`}</code></pre>
       ]
     }
   ]
-}`}</code></pre>
-  </CodeBlock>
+}`}</code></CodeBlock>
 
   <p>
     JSON output needs the <code>serde</code> feature, which is on by default.
@@ -256,12 +246,10 @@ schematron -s rules.sch -f json data.xml`}</code></pre>
 <section class="section prose prose-wide">
   <SectionHeading class="section-heading-start" eyebrow="Instead of parsing text" heading="Query the report directly" level={2} />
 
-  <CodeBlock label="Querying a report">
-    <pre><code>{`report.is_valid();                  // no assert failed
+  <CodeBlock label="Querying a report"><code>{`report.is_valid();                  // no assert failed
 report.count_failures();            // how many did
 report.with_flag("error").count();  // findings the schema flagged as errors
-report.count_fired_rules();         // zero here means NO context matched`}</code></pre>
-  </CodeBlock>
+report.count_fired_rules();         // zero here means NO context matched`}</code></CodeBlock>
 
   <Alert type="info" role="status" heading="count_fired_rules() is the one to assert on in your own tests.">
     <p>
@@ -283,10 +271,8 @@ report.count_fired_rules();         // zero here means NO context matched`}</cod
     write-only.
   </p>
 
-  <CodeBlock label="Parse SVRL into a report">
-    <pre><code>{`let report = Report::from_svrl(&svrl)?;
-assert_eq!(report.count_failures(), 2);`}</code></pre>
-  </CodeBlock>
+  <CodeBlock label="Parse SVRL into a report"><code>{`let report = Report::from_svrl(&svrl)?;
+assert_eq!(report.count_failures(), 2);`}</code></CodeBlock>
 
   <p>Two things that buys:</p>
   <ul>

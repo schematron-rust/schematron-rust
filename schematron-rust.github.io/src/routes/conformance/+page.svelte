@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Table, Tag, Alert, InformationCallout, Separator, CallToAction, SectionHeading, CodeBlock, TableHead, TableBody, TableRow, TableTH, TableTD } from 'lily-design-system-svelte-headless';
+  import { Table, Tag, Alert, InformationCallout, Separator, CallToAction, SectionHeading, CodeBlock, TableHead, TableBody, TableRow, TableTH, TableTD } from '@lilydesignsystem/svelte-headless';
   import { specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -65,7 +65,7 @@
         {#each AREAS as row (row.area)}
           <TableRow>
             <TableTH scope="row">{row.area}</TableTH>
-            <TableTD><Tag class={'tag-' + row.status.toLowerCase().replaceAll(' ', '-')} label={'Status: ' + row.status}>{row.status}</Tag></TableTD>
+            <TableTD><Tag class={'tag-' + row.status.toLowerCase().replaceAll(' ', '-')} label="">{row.status}</Tag></TableTD>
             <TableTD>{row.note ?? ''}</TableTD>
           </TableRow>
         {/each}
@@ -148,10 +148,8 @@
     than this crate's.
   </p>
 
-  <CodeBlock label="Run the differential suite yourself">
-    <pre><code>{`sh tests/differential/fetch-skeleton.sh /tmp/skeleton
-SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test differential -- --ignored`}</code></pre>
-  </CodeBlock>
+  <CodeBlock label="Run the differential suite yourself"><code>{`sh tests/differential/fetch-skeleton.sh /tmp/skeleton
+SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test differential -- --ignored`}</code></CodeBlock>
 
   <p>The documented divergences include:</p>
   <ul>
@@ -172,9 +170,7 @@ SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test differential -- --ignored`}<
     variable or key nothing uses, a rule that reports nothing.
   </p>
 
-  <CodeBlock label="Lint a schema">
-    <pre><code>{`schematron --schema rules.sch --lint`}</code></pre>
-  </CodeBlock>
+  <CodeBlock label="Lint a schema"><code>{`schematron --schema rules.sch --lint`}</code></CodeBlock>
 
   <p>
     <code>--portability</code> asks whether the schema will behave the same
@@ -185,9 +181,7 @@ SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test differential -- --ignored`}<
     both implementations against the same schema.
   </p>
 
-  <CodeBlock label="Check portability">
-    <pre><code>{`schematron --schema rules.sch --portability`}</code></pre>
-  </CodeBlock>
+  <CodeBlock label="Check portability"><code>{`schematron --schema rules.sch --portability`}</code></CodeBlock>
 
   <p>
     They are separate on purpose, because a linter that reports correct code

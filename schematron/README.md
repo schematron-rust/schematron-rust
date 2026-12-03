@@ -284,7 +284,7 @@ and in each the difference is the reference's rather than this crate's.
 
 ```sh
 sh tests/differential/fetch-skeleton.sh /tmp/skeleton
-SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test differential -- --ignored
+SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test main differential -- --ignored
 ```
 
 ## Security

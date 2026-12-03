@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { InsetText, InformationCallout, Separator, CallToAction, SectionHeading, CodeBlock } from 'lily-design-system-svelte-headless';
+  import { InsetText, InformationCallout, Separator, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
   import { MSRV, REPO } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -99,8 +99,7 @@
     <code>Schema</code> is immutable and <code>Send + Sync</code>:
   </p>
 
-  <CodeBlock label="One schema, many threads">
-    <pre><code>{`use std::sync::Arc;
+  <CodeBlock label="One schema, many threads"><code>{`use std::sync::Arc;
 
 let schema = Arc::new(Schema::from_path("rules.sch")?);
 
@@ -110,8 +109,7 @@ for path in paths {
         let document = Document::from_path(path)?;
         schema.validate(&document)
     });
-}`}</code></pre>
-  </CodeBlock>
+}`}</code></CodeBlock>
 
   <p>
     Patterns are independent, so a single schema with several of them can
@@ -119,10 +117,8 @@ for path in paths {
     this is a performance switch, not a behaviour switch:
   </p>
 
-  <CodeBlock label="Parallel patterns">
-    <pre><code>{`let options = ValidateOptions::new().with_parallel_patterns(true);
-let report = schema.validate_with(&document, &options)?;`}</code></pre>
-  </CodeBlock>
+  <CodeBlock label="Parallel patterns"><code>{`let options = ValidateOptions::new().with_parallel_patterns(true);
+let report = schema.validate_with(&document, &options)?;`}</code></CodeBlock>
 
   <InsetText>
     <p>

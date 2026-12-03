@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Alert, InsetText, WarningCallout, Separator, CallToAction, SectionHeading, CodeBlock } from 'lily-design-system-svelte-headless';
+  import { Alert, InsetText, WarningCallout, Separator, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
   import { REPO, specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -33,9 +33,8 @@
     because patterns do not compete, while rules inside one pattern do.
   </p>
 
-  <CodeBlock label="The invoice schema">
-    <p class="code-block-caption">examples/invoice.sch (abridged)</p>
-    <pre><code>{`<schema xmlns="http://purl.oclc.org/dsdl/schematron" defaultPhase="basic">
+  <p class="code-block-caption">examples/invoice.sch (abridged)</p>
+  <CodeBlock label="The invoice schema"><code>{`<schema xmlns="http://purl.oclc.org/dsdl/schematron" defaultPhase="basic">
 
   <title>Invoice rules</title>
 
@@ -103,8 +102,7 @@
     </diagnostic>
   </diagnostics>
 
-</schema>`}</code></pre>
-  </CodeBlock>
+</schema>`}</code></CodeBlock>
 
   <InsetText>
     <p>
@@ -121,26 +119,22 @@
 <section class="section prose prose-wide">
   <SectionHeading class="section-heading-start" eyebrow="The documents" heading="One that passes, one that does not" level={2} />
 
-  <CodeBlock label="A valid invoice">
-    <p class="code-block-caption">examples/invoice-good.xml</p>
-    <pre><code>{`<?xml version="1.0" encoding="UTF-8"?>
+  <p class="code-block-caption">examples/invoice-good.xml</p>
+  <CodeBlock label="A valid invoice"><code>{`<?xml version="1.0" encoding="UTF-8"?>
 <invoice id="INV-1001">
   <line qty="2" amount="10.00"/>
   <line qty="1" amount="5.00"/>
   <line type="discount" qty="1" amount="-5.00"/>
   <total>12.00</total>
-</invoice>`}</code></pre>
-  </CodeBlock>
+</invoice>`}</code></CodeBlock>
 
-  <CodeBlock label="An invalid invoice">
-    <p class="code-block-caption">examples/invoice-bad.xml</p>
-    <pre><code>{`<?xml version="1.0" encoding="UTF-8"?>
+  <p class="code-block-caption">examples/invoice-bad.xml</p>
+  <CodeBlock label="An invalid invoice"><code>{`<?xml version="1.0" encoding="UTF-8"?>
 <invoice>
   <line qty="-2" amount="10.00"/>
   <line type="discount" qty="1" amount="5.00"/>
   <total>99.00</total>
-</invoice>`}</code></pre>
-  </CodeBlock>
+</invoice>`}</code></CodeBlock>
 
   <p>Four things are wrong with the second one. Count them before reading on.</p>
 </section>
@@ -150,8 +144,7 @@
 <section class="section prose prose-wide">
   <SectionHeading class="section-heading-start" eyebrow="Run it" heading="The default phase checks structure only" level={2} />
 
-  <CodeBlock label="Validate under the default phase">
-    <pre><code>{`$ schematron -s examples/invoice.sch examples/invoice-bad.xml
+  <CodeBlock label="Validate under the default phase"><code>{`$ schematron -s examples/invoice.sch examples/invoice-bad.xml
 
 examples/invoice-bad.xml:
   error    /invoice[1]
@@ -159,8 +152,7 @@ examples/invoice-bad.xml:
   1 finding: 1 failed assert, 0 reports
 
 $ echo $?
-1`}</code></pre>
-  </CodeBlock>
+1`}</code></CodeBlock>
 
   <p>
     One finding — because <code>defaultPhase="basic"</code> activates only the
@@ -168,22 +160,19 @@ $ echo $?
     there; nothing was asked to look for them.
   </p>
 
-  <CodeBlock label="List the phases">
-    <pre><code>{`$ schematron -s examples/invoice.sch --list-phases
+  <CodeBlock label="List the phases"><code>{`$ schematron -s examples/invoice.sch --list-phases
 
 Phases:
   basic  (default)
   strict
 
-Also accepted: #ALL, #DEFAULT`}</code></pre>
-  </CodeBlock>
+Also accepted: #ALL, #DEFAULT`}</code></CodeBlock>
 </section>
 
 <section class="section prose prose-wide">
   <SectionHeading class="section-heading-start" eyebrow="Run it" heading="The strict phase finds all four" level={2} />
 
-  <CodeBlock label="Validate under the strict phase">
-    <pre><code>{`$ schematron -s examples/invoice.sch -p strict examples/invoice-bad.xml
+  <CodeBlock label="Validate under the strict phase"><code>{`$ schematron -s examples/invoice.sch -p strict examples/invoice-bad.xml
 
 examples/invoice-bad.xml:
   error    /invoice[1]
@@ -196,8 +185,7 @@ examples/invoice-bad.xml:
            - Amount is the line total in the invoice currency. Discounts are negative.
   warning  /invoice[1]
            Total is 99.00 but the lines plus tax come to 18.
-  4 findings: 4 failed asserts, 0 reports`}</code></pre>
-  </CodeBlock>
+  4 findings: 4 failed asserts, 0 reports`}</code></CodeBlock>
 
   <p>
     The first column is each finding's <code>@flag</code>. Lines beginning
@@ -205,15 +193,13 @@ examples/invoice-bad.xml:
     document, for contrast:
   </p>
 
-  <CodeBlock label="The valid invoice under the same phase">
-    <pre><code>{`$ schematron -s examples/invoice.sch -p strict examples/invoice-good.xml
+  <CodeBlock label="The valid invoice under the same phase"><code>{`$ schematron -s examples/invoice.sch -p strict examples/invoice-good.xml
 
 examples/invoice-good.xml:
   no findings
 
 $ echo $?
-0`}</code></pre>
-  </CodeBlock>
+0`}</code></CodeBlock>
 
   <Alert type="info" role="status" heading="Look closely at line[2].">
     <p>
@@ -236,8 +222,7 @@ $ echo $?
     and it is the fastest way to see a rule that can never fire.
   </p>
 
-  <CodeBlock label="Explain the compiled schema">
-    <pre><code>{`$ schematron -s examples/invoice.sch --explain
+  <CodeBlock label="Explain the compiled schema"><code>{`$ schematron -s examples/invoice.sch --explain
 
 Invoice rules
 
@@ -265,8 +250,7 @@ pattern lines
 pattern totals
   Totals
   rule 1 context invoice
-    assert  number(total) >= $expected - 0.01 and number(total) <= $expected + 0.01`}</code></pre>
-  </CodeBlock>
+    assert  number(total) >= $expected - 0.01 and number(total) <= $expected + 0.01`}</code></CodeBlock>
 
   <WarningCallout label="The line that matters">
     <p>
@@ -281,8 +265,7 @@ pattern totals
     — by printing the test and the rule behind each finding:
   </p>
 
-  <CodeBlock label="Verbose findings">
-    <pre><code>{`$ schematron -s examples/invoice.sch -p strict -v examples/invoice-bad.xml
+  <CodeBlock label="Verbose findings"><code>{`$ schematron -s examples/invoice.sch -p strict -v examples/invoice-bad.xml
 
 examples/invoice-bad.xml:
   error    /invoice[1]
@@ -303,8 +286,7 @@ examples/invoice-bad.xml:
            Total is 99.00 but the lines plus tax come to 18.
            test: number(total) >= $expected - 0.01 and number(total) <= $expected + 0.01
            rule: invoice
-  4 findings: 4 failed asserts, 0 reports`}</code></pre>
-  </CodeBlock>
+  4 findings: 4 failed asserts, 0 reports`}</code></CodeBlock>
 
   <p>
     An <em>empty</em> list of fired rules here is the signature of the other
@@ -324,8 +306,7 @@ examples/invoice-bad.xml:
     <code>warning</code>, so it disappears here:
   </p>
 
-  <CodeBlock label="Errors only">
-    <pre><code>{`$ schematron -s examples/invoice.sch -p strict --flag error examples/invoice-bad.xml
+  <CodeBlock label="Errors only"><code>{`$ schematron -s examples/invoice.sch -p strict --flag error examples/invoice-bad.xml
 
 examples/invoice-bad.xml:
   error    /invoice[1]
@@ -339,8 +320,7 @@ examples/invoice-bad.xml:
   3 findings: 3 failed asserts, 0 reports
 
 $ echo $?
-1`}</code></pre>
-  </CodeBlock>
+1`}</code></CodeBlock>
 
   <p>
     That is the shape of a build gate: fail on <code>error</code>, and run a

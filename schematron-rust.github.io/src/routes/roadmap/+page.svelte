@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Card, Details, InsetText, InformationCallout, WarningCallout, Separator, CallToAction, SectionHeading } from 'lily-design-system-svelte-headless';
+  import { Card, Details, InsetText, InformationCallout, WarningCallout, Separator, CallToAction, SectionHeading } from '@lilydesignsystem/svelte-headless';
   import { REPO, VERSION, specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -24,6 +24,7 @@
     'XPath 2.0 phase 4: the numeric type hierarchy — instance of recognizes xs:integer, xs:decimal and xs:float as well as xs:double, tracked for literals and explicit casts',
     'Differential and generated testing against the ISO reference implementation',
     'Fuzz targets, criterion benchmarks, clippy pedantic, corpus test suite, runnable examples, and the specification',
+    'A full audit in 0.19.0: bounded evaluation and schema expansion, stricter XML and Namespaces conformance, and a DirectoryResolver for untrusted input',
     'Five more lints — unused variables, empty rules, empty patterns, duplicate assertion tests, phases that activate nothing — and rule shadowing generalised from three special cases to pairwise subsumption',
     'extends href, with fragment identifiers on both it and include',
     'A denial of service in nested ranges and for loops, found by fuzzing, closed with a budget shared across every nested construct in one expression',
