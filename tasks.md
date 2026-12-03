@@ -83,6 +83,16 @@ Still open:
 
 ## Maintenance (2026-12-03)
 
+0.19.0 is published, tagged and deployed. What is left:
+
+- [ ] **Decide on the audit report.** `doc/audits/antigravity.md` is untracked
+  in the maintainer's checkout. This list and the changelog record its
+  findings; commit it or delete it.
+- [ ] **Review the old stash.** `stash@{0}` in the maintainer's checkout holds
+  unfinished XPath lexer and parser work from an earlier session. Apply or drop it.
+- [ ] **Refresh `pin-project-lite`.** 0.2.18 was yanked, and the release-age
+  rule resolved this transitive dev dependency back to 0.2.6. Run
+  `cargo update -p pin-project-lite` now that 0.2.19 is old enough.
 - [ ] **Answer [issue #35](https://github.com/schematron-rust/schematron-rust/issues/35).**
   It reports a failing test, `decimal_arithmetic_is_inexact_and_yields_a_double`,
   that is not in any commit, tag or published crate from 0.16.0 to 0.18.0. The
