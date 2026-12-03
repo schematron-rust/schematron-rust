@@ -29,7 +29,7 @@ disagree).
 
 ## Repo-level tooling
 
-There is no root Cargo workspace; `cargo` runs inside `schematron/` (currently `0.18.0`, MSRV 1.98, with `fuzz/`, `benches/`,
+There is no root Cargo workspace; `cargo` runs inside `schematron/` (currently `0.19.0`, MSRV 1.98, with `fuzz/`, `benches/`,
 `examples/`, `deny.toml`, `CHANGELOG.md`). Root `Makefile` targets: `test-coverage`, `ci-minimum-supported-rust-version`,
 `test-benchmarks`, `github-pages` / `publish` (push the site subtree). Scripts in `bin/`: `make-ci-minimum-supported-rust-version`,
 `make-github-pages`, `test-benchmarks`, `test-coverage`, `test-packaged-features`. Repo-level `spec/` holds governance and policy
@@ -61,6 +61,11 @@ Do not report a change as done on a partial run. If a gate fails for a
 reason unrelated to your change, say so explicitly — don't describe the work
 as complete or work around it silently.
 
+All integration tests are one binary: a new `tests/*.rs` file needs a `mod`
+line in `tests/main.rs`. CI also type-checks the fuzz crate
+(`cargo check --locked --bins --manifest-path fuzz/Cargo.toml`) and enforces
+exact coverage with `cargo llvm-cov` (`make test-coverage`).
+
 Slower, run when relevant: `cargo bench` (criterion), `cargo +nightly fuzz
 run <target> -- -max_total_time=60`, and the differential suite against the
 ISO reference implementation (needs `xsltproc` and a skeleton; see
@@ -85,7 +90,7 @@ list, and don't let this list itself drift from `AGENTS.md`'s):
   broken schema to "the test was false" can turn a real defect into a clean
   bill of health — the single most dangerous failure mode for a validator.
 - **Malformed input is an error, never a panic.** Depth is bounded
-  everywhere (XPath parser, XML parser, includes, `extends` chains); four
+  everywhere (XPath parser, XML parser, includes, `extends` chains); six
   fuzz targets enforce this.
 - **Every XPath expression is parsed once, at schema compile time.**
 
@@ -141,7 +146,7 @@ evaluation, parsing, lexing) instead.
 
 ## Where facts live (don't duplicate a fact across two places)
 
-Enforced by `tests/docs.rs` and `tests/cli.rs` — if you add a fact that
+Enforced by `tests/docs.rs` and `tests/cli.rs` (run as `--test main`) — if you add a fact that
 exists in two places, add a test tying them together, the way these already
 are:
 
