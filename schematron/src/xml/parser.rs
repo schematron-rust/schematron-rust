@@ -16,6 +16,42 @@ use super::document::Document;
 use super::node::{NodeData, NodeId, NodeKind, QName, XMLNS_NAMESPACE, XML_NAMESPACE};
 use crate::error::{Error, Result};
 
+/// How many names are compared one by one before a set is built.
+const LINEAR_LIMIT: usize = 16;
+
+/// The names seen so far, for duplicate detection.
+///
+/// Almost every tag has a handful of attributes, where a scan is far cheaper
+/// than hashing and allocating. A hostile tag with thousands must not cost
+/// quadratic time, so past [`LINEAR_LIMIT`] the names move into a set.
+enum Seen<T> {
+    Few(Vec<T>),
+    Many(HashSet<T>),
+}
+
+impl<T: Eq + std::hash::Hash> Seen<T> {
+    fn new() -> Self {
+        Seen::Few(Vec::new())
+    }
+
+    /// Records `item`; `false` if it was already there.
+    fn insert(&mut self, item: T) -> bool {
+        match self {
+            Seen::Few(items) => {
+                if items.contains(&item) {
+                    return false;
+                }
+                items.push(item);
+                if items.len() > LINEAR_LIMIT {
+                    *self = Seen::Many(items.drain(..).collect());
+                }
+                true
+            }
+            Seen::Many(items) => items.insert(item),
+        }
+    }
+}
+
 /// The maximum element nesting depth accepted.
 ///
 /// Tree construction is iterative, but the recursive accessors — string
@@ -163,12 +199,12 @@ impl<'a> Builder<'a> {
         // declarations included, may appear twice in one tag. quick-xml's own
         // check is off (`with_checks(false)`), so it is made here with a set
         // to stay linear in the number of attributes.
-        let mut names: HashSet<String> = HashSet::new();
+        let mut names: Seen<&str> = Seen::new();
         for attribute in start.attributes().with_checks(false) {
             let attribute =
                 attribute.map_err(|e| self.error(position, format!("malformed attribute: {e}")))?;
-            let key = attribute.key.as_ref();
-            if !names.insert(key.to_string()) {
+            let key = attribute.key.0;
+            if !names.insert(key) {
                 return Err(self.error(
                     position,
                     format!("duplicate attribute {key}: an attribute name may appear only once in a tag"),
@@ -204,7 +240,7 @@ impl<'a> Builder<'a> {
     /// XPath wants one node per *visible* binding: nearest declaration wins,
     /// and an undeclared prefix contributes nothing.
     fn attach_namespace_nodes(&mut self, element: NodeId) {
-        let mut seen: HashSet<&str> = HashSet::new();
+        let mut seen: Seen<&str> = Seen::new();
         let mut visible: Vec<(String, String)> = Vec::new();
         for frame in self.ns_stack.iter().rev() {
             if !seen.insert(frame.prefix.as_str()) {
@@ -232,7 +268,9 @@ impl<'a> Builder<'a> {
         start: &BytesStart<'_>,
         position: usize,
     ) -> Result<()> {
-        let mut expanded: HashSet<(Option<String>, String)> = HashSet::new();
+        // Built only past `LINEAR_LIMIT`; until then the nodes already attached
+        // are compared directly, which clones nothing.
+        let mut expanded: Option<HashSet<(Option<String>, String)>> = None;
         for attribute in start.attributes().with_checks(false) {
             let attribute =
                 attribute.map_err(|e| self.error(position, format!("malformed attribute: {e}")))?;
@@ -244,7 +282,26 @@ impl<'a> Builder<'a> {
             // Namespaces in XML 1.0 section 6.3: two attributes with
             // different prefixes bound to the same URI are the same
             // attribute.
-            if !expanded.insert((name.uri.clone(), name.local.clone())) {
+            let attached = &self.doc.nodes[element.0].attributes;
+            if expanded.is_none() && attached.len() >= LINEAR_LIMIT {
+                expanded = Some(
+                    attached
+                        .iter()
+                        .filter_map(|&other| self.doc.nodes[other.0].name.as_ref())
+                        .map(|seen| (seen.uri.clone(), seen.local.clone()))
+                        .collect(),
+                );
+            }
+            let duplicate = match &mut expanded {
+                Some(set) => !set.insert((name.uri.clone(), name.local.clone())),
+                None => attached.iter().any(|&other| {
+                    self.doc.nodes[other.0]
+                        .name
+                        .as_ref()
+                        .is_some_and(|seen| seen.local == name.local && seen.uri == name.uri)
+                }),
+            };
+            if duplicate {
                 return Err(self.error(
                     position,
                     format!(
@@ -1041,6 +1098,28 @@ mod tests {
         assert!(Document::from_str("&amp;<a/>").is_err());
         assert!(Document::from_str("<!-- only a comment -->").is_err());
         assert!(Document::from_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBF<a/>").is_err());
+    }
+
+    /// Duplicate detection switches from a scan to a set on wide tags; both
+    /// sides of the switch have to reject.
+    #[test]
+    fn duplicates_are_found_on_tags_of_any_width() {
+        for width in [2, LINEAR_LIMIT, LINEAR_LIMIT + 1, 3 * LINEAR_LIMIT] {
+            let list = |f: &dyn Fn(usize) -> String| (0..width).map(f).collect::<String>();
+            let attributes = list(&|i| format!(" a{i}='v'"));
+            let prefixed = list(&|i| format!(" p:a{i}='v'"));
+            let declarations = list(&|i| format!(" xmlns:n{i}='urn:{i}'"));
+            let open = "<a xmlns:p='urn:p' xmlns:q='urn:p'";
+
+            assert!(Document::from_str(&format!("<a{attributes}{declarations}/>")).is_ok());
+            assert!(Document::from_str(&format!("<a{attributes} a0='w'/>")).is_err());
+            assert!(Document::from_str(&format!("<a{declarations} xmlns:n0='urn:x'/>")).is_err());
+            for repeated in [0, width - 1] {
+                let source = format!("{open}{prefixed} q:a{repeated}='w'/>");
+                assert!(Document::from_str(&source).is_err(), "{source}");
+            }
+            assert!(Document::from_str(&format!("{open}{prefixed} q:other='w'/>")).is_ok());
+        }
     }
 
     #[test]

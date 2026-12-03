@@ -83,6 +83,11 @@ Still open:
 
 ## Maintenance (2026-12-03)
 
+- [ ] **Axis predicates are slower in 0.19.0.** The `xpath_axes_500`
+  benchmarks run 11–18% slower than 0.18.0, about 1–2 ns per node tested.
+  Parsing, streaming, schema compilation and whole-document validation were
+  within 3% on the same machine. Profile `filter_by_predicate` and
+  `predicate_matches`.
 - [ ] **TypeScript 7 on the website.** Waits for `svelte-check`, whose peer
   range stops at TypeScript 6.
 - [ ] **Report to Lily Design System.** `CodeBlock` puts its template
