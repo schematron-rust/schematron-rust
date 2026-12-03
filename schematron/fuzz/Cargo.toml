@@ -49,6 +49,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "fuzz_svrl"
+path = "fuzz_targets/fuzz_svrl.rs"
+test = false
+doc = false
+bench = false
+
 # RCA-ENF-4: a backstop. Any operator the lints miss panics, which is detectable,
 # instead of wrapping, which is not. RCA-P-1 still forbids the panic.
 [profile.release]

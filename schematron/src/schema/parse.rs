@@ -281,10 +281,20 @@ impl Parser<'_> {
                     let rule_index = pattern.rules.len();
                     pattern.rules.push(self.rule(child, &location, rule_index)?);
                 }
-                "param" => pattern.params.push(Param {
-                    name: self.required_attribute(child, "name", &location)?,
-                    value: self.required_attribute(child, "value", &location)?,
-                }),
+                "param" => {
+                    let name = self.required_attribute(child, "name", &location)?;
+                    if name.is_empty() {
+                        return Err(Error::schema(
+                            "param",
+                            Some(location),
+                            "<param> @name cannot be empty",
+                        ));
+                    }
+                    pattern.params.push(Param {
+                        name,
+                        value: self.required_attribute(child, "value", &location)?,
+                    });
+                }
                 "p" => pattern.paragraphs.push(self.paragraph(child)),
                 other => {
                     return Err(Error::schema(
@@ -784,7 +794,14 @@ mod tests {
                 "abstract pattern needs an @id",
             ),
             ("<pattern is-a='base'><param value='x'/></pattern>", "@name"),
+            (
+                "<pattern is-a='base'><param name='' value='x'/></pattern>",
+                "empty",
+            ),
             ("<pattern is-a='base'><param name='x'/></pattern>", "@value"),
+            ("<key match='a' use='@id'/>", "@name"),
+            ("<key name='k' use='@id'/>", "@match"),
+            ("<key name='k' match='a'/>", "@use"),
             (
                 "<pattern is-a='base'><rule context='a'/></pattern>",
                 "may contain only <param>",

@@ -74,7 +74,7 @@
   </ul>
 
   <p>
-    The <a href={REPO + '/blob/main/CHANGELOG.md'}>changelog</a> has the
+    The <a href={REPO + '/blob/main/schematron/CHANGELOG.md'}>changelog</a> has the
     release-by-release detail.
   </p>
 </section>

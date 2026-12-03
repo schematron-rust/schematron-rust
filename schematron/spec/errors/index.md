@@ -25,7 +25,7 @@ pub enum Error {
     #[error("unknown phase {phase:?}; the schema defines: {available}")]
     UnknownPhase { phase: String, available: String },
 
-    #[error("unsupported query binding {binding:?}; this crate implements XPath 1.0 (xslt, xpath)")]
+    #[error("unsupported query binding {binding:?}; supported bindings are xslt, xpath, xslt2, xpath2, xslt3, xpath3")]
     UnsupportedQueryBinding { binding: String },
 
     #[error("include cycle: {chain}")]
@@ -39,6 +39,9 @@ pub enum Error {
 
     #[error("streaming validation is not possible: {message}")]
     Streaming { message: String },
+
+    #[error("invalid option {option}: {message}")]
+    InvalidOption { option: &'static str, message: String },
 }
 ```
 

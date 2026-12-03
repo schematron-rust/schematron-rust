@@ -9,8 +9,8 @@
 
 use super::context::EvalContext;
 use super::decimal::{self, Exact};
-use super::eval::{cast_item, EvalError};
-use super::numeric;
+use super::eval::{cast_item, compare_atomic_items, EvalError};
+use super::numeric::{self, round_half_up};
 use super::temporal::{
     adjust_to_timezone, from_unix_seconds, Duration, DurationKind, Temporal, TemporalKind,
 };
@@ -387,25 +387,23 @@ fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<V
             ))
         }
         "substring" => substring(args, document).map(Value::String),
-        "string-length" => count_double(string_argument(args, context).chars().count()),
+        "string-length" => count_double(string_argument(name, args, context)?.chars().count()),
         "normalize-space" => Ok(Value::String(normalize_space(&string_argument(
-            args, context,
-        )))),
+            name, args, context,
+        )?))),
         "translate" => Ok(Value::String(translate(
             &args[0].to_xpath_string(document),
             &args[1].to_xpath_string(document),
             &args[2].to_xpath_string(document),
         ))),
 
-        "boolean" => Ok(Value::Boolean(args[0].to_boolean())),
-        "not" => Ok(Value::Boolean(!args[0].to_boolean())),
+        "boolean" | "not" => {
+            let value = args[0].effective_boolean_value().map_err(EvalError::new)?;
+            Ok(Value::Boolean(if name == "not" { !value } else { value }))
+        }
         "true" => Ok(Value::Boolean(true)),
         "false" => Ok(Value::Boolean(false)),
-        "lang" => Ok(Value::Boolean(lang(
-            &args[0].to_xpath_string(document),
-            document,
-            context.node,
-        ))),
+        "lang" => lang_function(args, context),
 
         "number" => number_function(args, context),
         // Folded from `0.0` rather than `.sum()`: Rust's `Sum` for `f64` starts
@@ -416,6 +414,7 @@ fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<V
         // invisible until something divides by it, and then `1 div sum(none)`
         // is -Infinity instead of Infinity.
         "sum" => {
+            reject_function_item("sum()", &args[0])?;
             let items = aggregate_items(name, &args[0], context.version)?;
             // All-exact input stays exact. The empty sum keeps the double
             // `0` below, which XPath 1.0 requires and 2.0 prints the same.
@@ -434,7 +433,7 @@ fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<V
                     .fold(0.0, |a, b| a + b),
             ))
         }
-        "floor" | "ceiling" | "round" => rounding(name, &args[0], document),
+        "floor" | "ceiling" | "round" => Ok(rounding(name, &args[0], document)),
 
         "current" => Ok(Value::NodeSet(vec![context.current])),
 
@@ -455,18 +454,21 @@ fn call_v2(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Valu
     let document = context.document;
     match name {
         "matches" => {
-            let regex = compile_regex(&args[1].to_xpath_string(document), args.get(2), document)?;
+            let regex = compile_regex(name, args, document)?;
             Ok(Value::Boolean(
                 regex.is_match(&args[0].to_xpath_string(document)),
             ))
         }
         "replace" => {
-            let regex = compile_regex(&args[1].to_xpath_string(document), args.get(3), document)?;
+            let regex = compile_regex(name, args, document)?;
             let input = args[0].to_xpath_string(document);
-            let replacement = translate_replacement(&args[2].to_xpath_string(document));
-            Ok(Value::String(
-                regex.replace_all(&input, replacement.as_str()).into_owned(),
-            ))
+            let replacement =
+                translate_replacement(&args[2].to_xpath_string(document), regex.captures_len())?;
+            Ok(Value::String(replace_bounded(
+                &regex,
+                &input,
+                &replacement,
+            )?))
         }
         "upper-case" => Ok(Value::String(
             args[0].to_xpath_string(document).to_uppercase(),
@@ -498,18 +500,28 @@ fn call_v2(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Valu
         "exists" => Ok(Value::Boolean(!sequence_items(&args[0]).is_empty())),
         "empty" => Ok(Value::Boolean(sequence_items(&args[0]).is_empty())),
         "string-join" => {
+            reject_function_item("string-join()", &args[0])?;
             let items = sequence_items(&args[0]);
             let separator = args[1].to_xpath_string(document);
-            let parts: Vec<String> = items
-                .iter()
-                .map(|item| item.to_xpath_string(document))
-                .collect();
-            Ok(Value::String(parts.join(&separator)))
+            let mut out = String::new();
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    super::eval::check_string_len(out.len().saturating_add(separator.len()))?;
+                    out.push_str(&separator);
+                }
+                let part = item.to_xpath_string(document);
+                super::eval::check_string_len(out.len().saturating_add(part.len()))?;
+                out.push_str(&part);
+            }
+            Ok(Value::String(out))
         }
 
         "tokenize" => {
-            let regex = compile_regex(&args[1].to_xpath_string(document), args.get(2), document)?;
+            let regex = compile_regex(name, args, document)?;
             let input = args[0].to_xpath_string(document);
+            if input.is_empty() {
+                return Ok(Value::Sequence(Vec::new()));
+            }
             Ok(Value::Sequence(
                 regex
                     .split(&input)
@@ -518,23 +530,7 @@ fn call_v2(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Valu
             ))
         }
 
-        "distinct-values" => {
-            let items = sequence_items(&args[0]);
-            // Compared by string value, and first-seen order is kept, which
-            // is what makes the result predictable. XPath 2.0 leaves the
-            // order implementation-defined.
-            let mut seen: Vec<String> = Vec::new();
-            let mut out = Vec::new();
-            for item in items {
-                let key = item.to_xpath_string(document);
-                if seen.iter().any(|existing| existing == &key) {
-                    continue;
-                }
-                seen.push(key.clone());
-                out.push(Item::String(key));
-            }
-            Ok(Value::Sequence(out))
-        }
+        "distinct-values" => distinct_values(&args[0], context),
 
         _ => call_v2_temporal(name, args, context),
     }
@@ -611,8 +607,7 @@ fn call_v2_temporal(
 /// handling — the expected `TemporalKind` from the name, the empty-sequence
 /// propagation for `$arg`, and resolving `$timezone`: omitted means the
 /// implicit timezone, present-but-empty means "remove the timezone",
-/// present-and-non-empty must be an `xs:dayTimeDuration` within ±14:00
-/// (`err:FODT0003`'s range, though this crate doesn't carry F&O error codes).
+/// present-and-non-empty must be a whole-minute `xs:dayTimeDuration` within ±14:00.
 fn adjust_to_timezone_call(
     name: &str,
     args: &[Value],
@@ -645,26 +640,20 @@ fn adjust_to_timezone_call(
 
     let target = match args.get(1) {
         None => Some(context.implicit_timezone),
-        Some(_) => match sequence_items(&args[1]).as_slice() {
+        Some(timezone) => match sequence_items(timezone).as_slice() {
             [] => None,
             [Item::Duration(duration)] if duration.kind() == DurationKind::DayTime => {
-                let rounded = (duration.to_seconds() / 60.0).round();
-                // A timezone that is not a whole number of minutes in `i32` is
-                // invalid data (RCA-DECL-5): refused like any out-of-range one.
-                let Some(minutes) =
-                    numeric::f64_to_i64(rounded).and_then(|minutes| i32::try_from(minutes).ok())
+                let seconds = duration.to_seconds();
+                let Some(minutes) = numeric::f64_to_i64(seconds)
+                    .filter(|seconds| seconds % 60 == 0)
+                    .and_then(|seconds| i32::try_from(seconds / 60).ok())
+                    .filter(|minutes| (-840..=840).contains(minutes))
                 else {
                     return Err(EvalError::new(format!(
-                        "{name}()'s timezone is {rounded} minutes, outside the valid \
-                         range of -14:00 to +14:00"
+                        "FODT0003: {name}()'s timezone of {seconds} seconds is outside the valid \
+                         range of whole-minute offsets from -14:00 to +14:00"
                     )));
                 };
-                if !(-840..=840).contains(&minutes) {
-                    return Err(EvalError::new(format!(
-                        "{name}()'s timezone is {minutes} minutes, outside the valid \
-                         range of -14:00 to +14:00"
-                    )));
-                }
                 Some(minutes)
             }
             _ => {
@@ -685,7 +674,7 @@ fn adjust_to_timezone_call(
 fn call_v2_rest(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
     let document = context.document;
     match name {
-        "index-of" => index_of(args, document),
+        "index-of" => index_of(args, context),
 
         "reverse" => {
             let mut items = sequence_items(&args[0]);
@@ -781,20 +770,12 @@ fn call_v2_rest(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result
             Ok(Value::Sequence(items))
         }
 
-        // Atomizes: a node becomes its typed value, everything else passes
-        // through. This crate does no schema-aware processing, so a node's
-        // typed value is always untyped atomic — which, like every untyped
-        // value elsewhere in this engine (see the divergences table in
-        // spec/xpath2/), is represented as a plain string.
         "data" => {
-            let items = sequence_items(&args[0]);
+            reject_function_item("data()", &args[0])?;
             Ok(Value::Sequence(
-                items
-                    .iter()
-                    .map(|item| match item {
-                        Item::Node(_) => Item::String(item.to_xpath_string(document)),
-                        _ => item.clone(),
-                    })
+                sequence_items(&args[0])
+                    .into_iter()
+                    .map(|item| item.atomize_node(document))
                     .collect(),
             ))
         }
@@ -802,7 +783,7 @@ fn call_v2_rest(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result
         // Structural equality: same length, and each pair of items
         // deep-equal — never an error, unlike `eq`, because mismatched
         // types or counts are simply not equal rather than a type error.
-        "deep-equal" => Ok(deep_equal_call(args, context)),
+        "deep-equal" => deep_equal_call(args, context),
 
         "resolve-uri" => resolve_uri_call(args, context),
 
@@ -953,15 +934,22 @@ fn resolve_uri_call(args: &[Value], context: &EvalContext<'_>) -> Result<Value, 
 
 /// `deep-equal($sequence, $sequence)`, split out to keep `call_v2_rest`
 /// short.
-fn deep_equal_call(args: &[Value], context: &EvalContext<'_>) -> Value {
+fn deep_equal_call(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
+    for arg in args {
+        if arg.contains_function_item() {
+            return Err(EvalError::new(
+                "FOTY0015: deep-equal() cannot compare a function item",
+            ));
+        }
+    }
     let a = sequence_items(&args[0]);
     let b = sequence_items(&args[1]);
-    Value::Boolean(
+    Ok(Value::Boolean(
         a.len() == b.len()
             && a.iter()
                 .zip(b.iter())
-                .all(|(x, y)| deep_equal_item(x, y, context.document)),
-    )
+                .all(|(x, y)| deep_equal_item(x, y, context)),
+    ))
 }
 
 /// Whether two items are deep-equal, per `fn:deep-equal`.
@@ -970,13 +958,17 @@ fn deep_equal_call(args: &[Value], context: &EvalContext<'_>) -> Value {
 /// — that is the whole difference between the two functions — and `NaN`
 /// deep-equals `NaN`, also unlike `eq`. A node compares structurally via
 /// [`deep_equal_node`], never against an atomic value.
-fn deep_equal_item(a: &Item, b: &Item, document: &Document) -> bool {
+fn deep_equal_item(a: &Item, b: &Item, context: &EvalContext<'_>) -> bool {
     match (a, b) {
-        (Item::Node(x), Item::Node(y)) => deep_equal_node(*x, *y, document),
+        (Item::Node(x), Item::Node(y)) => deep_equal_node(*x, *y, context.document),
         (Item::String(x), Item::String(y)) => x == y,
-        (Item::Number(x, _), Item::Number(y, _)) => (x.is_nan() && y.is_nan()) || x == y,
+        (Item::Number(x, tx), Item::Number(y, ty)) => numeric::compare((*x, *tx), (*y, *ty))
+            .map_or_else(|| x.is_nan() && y.is_nan(), std::cmp::Ordering::is_eq),
         (Item::Boolean(x), Item::Boolean(y)) => x == y,
-        (Item::Temporal(x), Item::Temporal(y)) => x.kind() == y.kind() && x == y,
+        (Item::Temporal(x), Item::Temporal(y)) => {
+            x.kind() == y.kind()
+                && x.compare_in(y, context.implicit_timezone) == Some(std::cmp::Ordering::Equal)
+        }
         (Item::Duration(x), Item::Duration(y)) => x == y,
         _ => false,
     }
@@ -1030,26 +1022,47 @@ fn deep_equal_node(a: NodeId, b: NodeId, document: &Document) -> bool {
             }) {
                 return false;
             }
-            let (children_a, children_b) = (document.children(a), document.children(b));
-            children_a.len() == children_b.len()
-                && children_a
-                    .iter()
-                    .zip(children_b.iter())
-                    .all(|(&x, &y)| deep_equal_node(x, y, document))
+            deep_equal_children(a, b, document)
         }
-        NodeKind::Root => {
-            let (children_a, children_b) = (document.children(a), document.children(b));
-            children_a.len() == children_b.len()
-                && children_a
-                    .iter()
-                    .zip(children_b.iter())
-                    .all(|(&x, &y)| deep_equal_node(x, y, document))
-        }
+        NodeKind::Root => deep_equal_children(a, b, document),
         NodeKind::Text | NodeKind::Comment => document.string_value(a) == document.string_value(b),
         NodeKind::Attribute | NodeKind::Namespace | NodeKind::ProcessingInstruction => {
             names_match() && document.string_value(a) == document.string_value(b)
         }
     }
+}
+
+/// Compares element/root children per XPath 2.0 F&O §15.3.1: comments and
+/// processing instructions are ignored, and adjacent text nodes are coalesced.
+fn deep_equal_children(a: NodeId, b: NodeId, document: &Document) -> bool {
+    enum Child {
+        Element(NodeId),
+        Text(String),
+    }
+    let normalize = |parent: NodeId| -> Vec<Child> {
+        let mut out = Vec::new();
+        for &child in document.children(parent) {
+            match document.kind(child) {
+                NodeKind::Comment | NodeKind::ProcessingInstruction => {}
+                NodeKind::Text => {
+                    if let Some(Child::Text(previous)) = out.last_mut() {
+                        previous.push_str(document.value(child));
+                    } else {
+                        out.push(Child::Text(document.value(child).to_string()));
+                    }
+                }
+                _ => out.push(Child::Element(child)),
+            }
+        }
+        out
+    };
+    let (children_a, children_b) = (normalize(a), normalize(b));
+    children_a.len() == children_b.len()
+        && children_a.iter().zip(&children_b).all(|pair| match pair {
+            (Child::Element(x), Child::Element(y)) => deep_equal_node(*x, *y, document),
+            (Child::Text(x), Child::Text(y)) => x == y,
+            _ => false,
+        })
 }
 
 /// `subsequence($sequence, $start)` and `subsequence($sequence, $start,
@@ -1117,22 +1130,118 @@ fn as_f64(value: usize) -> Result<f64, EvalError> {
         .ok_or_else(|| EvalError::new("a count is too large to be an exact xs:double"))
 }
 
-/// `index-of($sequence, $wanted)`: the one-based positions of the items whose
-/// string value equals `$wanted`.
-fn index_of(args: &[Value], document: &Document) -> Result<Value, EvalError> {
-    let items = sequence_items(&args[0]);
-    let wanted = args[1].to_xpath_string(document);
-    numbered(items.iter(), 1)
-        .filter(|numbered_item| {
-            numbered_item
-                .as_ref()
-                .map_or(true, |(_, item)| item.to_xpath_string(document) == wanted)
-        })
-        .map(|numbered_item| {
-            numbered_item.map(|(position, _)| Item::Number(position, NumericType::Double))
-        })
-        .collect::<Result<Vec<_>, EvalError>>()
-        .map(Value::Sequence)
+/// Hashes both signs of zero alike and maps every NaN to the same key.
+fn distinct_double_bits(number: f64) -> u64 {
+    if number == 0.0 {
+        0
+    } else if number.is_nan() {
+        f64::NAN.to_bits()
+    } else {
+        number.to_bits()
+    }
+}
+
+/// Keeps the first atomized item equal to each value under XPath promotion.
+fn distinct_values(value: &Value, context: &EvalContext<'_>) -> Result<Value, EvalError> {
+    use std::collections::HashSet;
+
+    #[derive(Hash, PartialEq, Eq)]
+    enum Key {
+        String(String),
+        Boolean(bool),
+        Exact(rust_decimal::Decimal),
+        Double(u64),
+        Temporal(TemporalKind, u64),
+        TemporalLexical(TemporalKind, String),
+        Duration(i64, u64),
+    }
+
+    let mut seen = HashSet::new();
+    let mut exact_as_double = HashSet::new();
+    let mut out = Vec::new();
+    for item in sequence_items(value) {
+        let item = item.atomize_node(context.document);
+        let keep = match &item {
+            Item::String(s) => seen.insert(Key::String(s.clone())),
+            Item::Boolean(b) => seen.insert(Key::Boolean(*b)),
+            Item::Number(number, ty) => {
+                let bits = distinct_double_bits(*number);
+                // Two different decimals can share a double. Only a retained
+                // floating-point item may suppress both of those exact values.
+                if let Some(exact) = Exact::of(*ty) {
+                    let keep =
+                        !seen.contains(&Key::Double(bits)) && seen.insert(Key::Exact(exact.value));
+                    if keep {
+                        exact_as_double.insert(bits);
+                    }
+                    keep
+                } else {
+                    !exact_as_double.contains(&bits) && seen.insert(Key::Double(bits))
+                }
+            }
+            Item::Temporal(t) => match t
+                .to_seconds_in(context.implicit_timezone)
+                .filter(|seconds| !seconds.is_nan())
+            {
+                Some(seconds) => {
+                    seen.insert(Key::Temporal(t.kind(), distinct_double_bits(seconds)))
+                }
+                None => seen.insert(Key::TemporalLexical(t.kind(), t.to_lexical())),
+            },
+            Item::Duration(d) => {
+                let seconds = d.to_seconds();
+                seconds.is_nan()
+                    || seen.insert(Key::Duration(d.to_months(), distinct_double_bits(seconds)))
+            }
+            other => {
+                return Err(EvalError::new(format!(
+                    "distinct-values() cannot atomize a {}",
+                    other.type_name()
+                )))
+            }
+        };
+        if keep {
+            out.push(item);
+        }
+    }
+    Ok(Value::Sequence(out))
+}
+
+/// The one-based integer positions of items equal to the atomized search value.
+fn index_of(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
+    for arg in args {
+        reject_function_item("index-of()", arg)?;
+    }
+    let [wanted]: [Item; 1] = sequence_items(&args[1])
+        .try_into()
+        .map_err(|items: Vec<Item>| {
+            EvalError::new(format!(
+                "index-of() requires exactly one search item, but got {}",
+                items.len()
+            ))
+        })?;
+    let wanted = wanted.atomize_node(context.document);
+    let mut positions = Vec::new();
+    for (position, item) in (1_usize..).zip(sequence_items(&args[0])) {
+        let item = item.atomize_node(context.document);
+        let equal = match (&item, &wanted) {
+            (Item::Duration(x), Item::Duration(y)) => x == y,
+            _ => {
+                compare_atomic_items(&item, &wanted, context.implicit_timezone)
+                    == Ok(Some(std::cmp::Ordering::Equal))
+            }
+        };
+        if equal {
+            positions.push(
+                Exact {
+                    value: position.into(),
+                    integer: true,
+                }
+                .into_item(),
+            );
+        }
+    }
+    Ok(Value::Sequence(positions))
 }
 
 /// A count as an `xs:double` value, for the functions that report one.
@@ -1159,38 +1268,91 @@ fn reject_function_item(name: &str, value: &Value) -> Result<(), EvalError> {
     Ok(())
 }
 
+/// `lang()`, split out to keep `call_known` under the line-count lint.
+fn lang_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
+    if let Some(item) = &context.context_item {
+        return Err(EvalError::new(format!(
+            "lang() requires a node context item, not a {}",
+            item.type_name()
+        )));
+    }
+    Ok(Value::Boolean(lang(
+        &args[0].to_xpath_string(context.document),
+        context.document,
+        context.node,
+    )))
+}
+
 /// `string()`, split out to keep `call` under the line-count lint.
 fn string_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
     if let Some(value) = args.first() {
         reject_function_item("string()", value)?;
+        return Ok(Value::String(value.to_xpath_string(context.document)));
     }
-    Ok(Value::String(match args.first() {
-        Some(value) => value.to_xpath_string(context.document),
-        None => context.document.string_value(context.node),
-    }))
+    Ok(Value::String(context_item_string("string()", context)?))
 }
 
 /// `concat()`, split out to keep `call` under the line-count lint.
 fn concat_function(args: &[Value], document: &Document) -> Result<Value, EvalError> {
+    let mut total = 0_usize;
+    let mut parts = Vec::with_capacity(args.len());
     for arg in args {
         reject_function_item("concat()", arg)?;
+        let part = arg.to_xpath_string(document);
+        total = total.saturating_add(part.len());
+        super::eval::check_string_len(total)?;
+        parts.push(part);
     }
-    Ok(Value::String(
-        args.iter()
-            .map(|a| a.to_xpath_string(document))
-            .collect::<String>(),
-    ))
+    Ok(Value::String(parts.concat()))
+}
+
+/// Applies `regex` replacement while bounding the output size against
+/// geometric expansion.
+fn replace_bounded(
+    regex: &regex::Regex,
+    input: &str,
+    replacement: &str,
+) -> Result<String, EvalError> {
+    let mut out = String::new();
+    let mut last = 0;
+    let mut expanded = String::new();
+    for captures in regex.captures_iter(input) {
+        let matched = captures.get(0).expect("group 0 always exists");
+        let prefix = &input[last..matched.start()];
+        expanded.clear();
+        captures.expand(replacement, &mut expanded);
+        let next = out
+            .len()
+            .saturating_add(prefix.len())
+            .saturating_add(expanded.len());
+        super::eval::check_string_len(next)?;
+        out.push_str(prefix);
+        out.push_str(&expanded);
+        last = matched.end();
+    }
+    let tail = &input[last..];
+    super::eval::check_string_len(out.len().saturating_add(tail.len()))?;
+    out.push_str(tail);
+    Ok(out)
 }
 
 /// `number()`, split out to keep `call` under the line-count lint.
 fn number_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
     if let Some(value) = args.first() {
         reject_function_item("number()", value)?;
+        return Ok(double(value.to_number(context.document)));
     }
-    Ok(double(match args.first() {
-        Some(value) => value.to_number(context.document),
-        None => parse_number(&context.document.string_value(context.node)),
-    }))
+    if let Some(item) = &context.context_item {
+        if matches!(item, Item::Function(_)) {
+            return Err(EvalError::new(
+                "number() cannot convert a function item; it has no string or numeric value",
+            ));
+        }
+        return Ok(double(item.to_number(context.document)));
+    }
+    Ok(double(parse_number(
+        &context.document.string_value(context.node),
+    )))
 }
 
 /// The items in an XPath 2.0 value. Every value is a sequence in that data
@@ -1234,8 +1396,24 @@ fn node_argument(
     context: &EvalContext<'_>,
 ) -> Result<Option<NodeId>, EvalError> {
     match args.first() {
-        None => Ok(Some(context.node)),
+        None => {
+            if let Some(item) = &context.context_item {
+                return Err(EvalError::new(format!(
+                    "{name}() requires a node context item, not a {}",
+                    item.type_name()
+                )));
+            }
+            Ok(Some(context.node))
+        }
         Some(Value::NodeSet(nodes)) => Ok(nodes.first().copied()),
+        Some(Value::Sequence(items)) => match items.as_slice() {
+            [] => Ok(None),
+            [Item::Node(node), ..] => Ok(Some(*node)),
+            [other, ..] => Err(EvalError::new(format!(
+                "{name}() requires a node-set argument, but was given a {}",
+                other.type_name()
+            ))),
+        },
         Some(other) => Err(EvalError::new(format!(
             "{name}() requires a node-set argument, but was given a {}",
             other.type_name()
@@ -1243,10 +1421,26 @@ fn node_argument(
     }
 }
 
-fn string_argument(args: &[Value], context: &EvalContext<'_>) -> String {
+fn context_item_string(name: &str, context: &EvalContext<'_>) -> Result<String, EvalError> {
+    if let Some(item) = &context.context_item {
+        if matches!(item, Item::Function(_)) {
+            return Err(EvalError::new(format!(
+                "{name} cannot convert a function item; it has no string or numeric value"
+            )));
+        }
+        return Ok(item.to_xpath_string(context.document));
+    }
+    Ok(context.document.string_value(context.node))
+}
+
+fn string_argument(
+    name: &str,
+    args: &[Value],
+    context: &EvalContext<'_>,
+) -> Result<String, EvalError> {
     match args.first() {
-        Some(value) => value.to_xpath_string(context.document),
-        None => context.document.string_value(context.node),
+        Some(value) => Ok(value.to_xpath_string(context.document)),
+        None => context_item_string(&format!("{name}()"), context),
     }
 }
 
@@ -1277,12 +1471,20 @@ fn clock(kind: TemporalKind, context: &EvalContext<'_>) -> Result<Value, EvalErr
     Ok(Value::Sequence(vec![Item::Temporal(now)]))
 }
 
+fn is_empty_input(value: &Value) -> bool {
+    matches!(value, Value::Sequence(items) if items.is_empty())
+        || matches!(value, Value::NodeSet(nodes) if nodes.is_empty())
+}
+
 /// `xs:date()`, `xs:dateTime()`, `xs:time()`.
 fn cast_temporal(
     args: &[Value],
     kind: TemporalKind,
     document: &Document,
 ) -> Result<Value, EvalError> {
+    if is_empty_input(&args[0]) {
+        return Ok(Value::Sequence(Vec::new()));
+    }
     // An argument that is already this type passes through unchanged.
     if let Some([Item::Temporal(temporal)]) = args[0].as_sequence() {
         if temporal.kind() == kind {
@@ -1300,6 +1502,9 @@ fn cast_duration(
     kind: DurationKind,
     document: &Document,
 ) -> Result<Value, EvalError> {
+    if is_empty_input(&args[0]) {
+        return Ok(Value::Sequence(Vec::new()));
+    }
     if let Some([Item::Duration(duration)]) = args[0].as_sequence() {
         if duration.kind() == kind {
             return Ok(args[0].clone());
@@ -1318,6 +1523,9 @@ fn duration_component(name: &str, args: &[Value], document: &Document) -> Result
     let component = name
         .strip_suffix("-from-duration")
         .ok_or_else(|| EvalError::new(format!("unknown function {name}()")))?;
+    if is_empty_input(&args[0]) {
+        return Ok(Value::Sequence(Vec::new()));
+    }
 
     // Years and months belong to one subtype, the rest to the other.
     let kind = match component {
@@ -1370,6 +1578,28 @@ fn duration_component(name: &str, args: &[Value], document: &Document) -> Result
     Ok(double(value * sign))
 }
 
+/// Extracts a typed temporal value of `kind`, rejecting a different temporal
+/// kind rather than leaking `Temporal`'s internal reference date, or casts an
+/// untyped value.
+fn temporal_argument(
+    name: &str,
+    value: &Value,
+    kind: TemporalKind,
+    document: &Document,
+) -> Result<Temporal, EvalError> {
+    if let Some([Item::Temporal(temporal)]) = value.as_sequence() {
+        if temporal.kind() != kind {
+            return Err(EvalError::new(format!(
+                "{name}() requires {}, not {}",
+                kind.as_str(),
+                temporal.kind().as_str()
+            )));
+        }
+        return Ok(*temporal);
+    }
+    Temporal::parse(&value.to_xpath_string(document), kind).map_err(EvalError::new)
+}
+
 /// `timezone-from-date()` and its companions.
 ///
 /// Returns the value's **own** timezone as a dayTimeDuration, or the empty
@@ -1385,16 +1615,11 @@ fn timezone_of(name: &str, args: &[Value], document: &Document) -> Result<Value,
         "time" => TemporalKind::Time,
         other => return Err(EvalError::new(format!("unknown type {other:?}"))),
     };
+    if is_empty_input(&args[0]) {
+        return Ok(Value::Sequence(Vec::new()));
+    }
 
-    let temporal = match args[0].as_sequence().and_then(|items| match items {
-        [Item::Temporal(temporal)] => Some(*temporal),
-        _ => None,
-    }) {
-        Some(temporal) => temporal,
-        None => {
-            Temporal::parse(&args[0].to_xpath_string(document), kind).map_err(EvalError::new)?
-        }
-    };
+    let temporal = temporal_argument(name, &args[0], kind, document)?;
 
     Ok(match temporal.offset_minutes() {
         None => Value::Sequence(Vec::new()),
@@ -1415,17 +1640,12 @@ fn component_of(name: &str, args: &[Value], document: &Document) -> Result<Value
         "time" => TemporalKind::Time,
         other => return Err(EvalError::new(format!("unknown component type {other:?}"))),
     };
+    if is_empty_input(&args[0]) {
+        return Ok(Value::Sequence(Vec::new()));
+    }
 
     // The argument may already be typed, or be an untyped value to cast.
-    let temporal = match args[0].as_sequence().and_then(|items| match items {
-        [Item::Temporal(temporal)] => Some(*temporal),
-        _ => None,
-    }) {
-        Some(temporal) => temporal,
-        None => {
-            Temporal::parse(&args[0].to_xpath_string(document), kind).map_err(EvalError::new)?
-        }
-    };
+    let temporal = temporal_argument(name, &args[0], kind, document)?;
 
     let value = match component {
         "year" => numeric::i64_to_f64(temporal.year())
@@ -1460,16 +1680,16 @@ fn numbers_of(args: &[Value], document: &Document) -> Vec<f64> {
 
 /// `floor()`, `ceiling()` and `round()`: exact for an exact number, keeping
 /// its type, and on the double otherwise.
-fn rounding(name: &str, value: &Value, document: &Document) -> Result<Value, EvalError> {
+fn rounding(name: &str, value: &Value, document: &Document) -> Value {
     if let Some(exact) = Exact::of_value(value) {
         return exact_rounding(name, exact);
     }
     let number = value.to_number(document);
-    Ok(double(match name {
+    double(match name {
         "floor" => number.floor(),
         "ceiling" => number.ceil(),
         _ => round_half_up(number),
-    }))
+    })
 }
 
 /// `avg()`: exact when every input is, and on doubles otherwise.
@@ -1498,23 +1718,22 @@ fn exact_sequence(value: &Value) -> Option<Vec<Exact>> {
 }
 
 /// `floor()`, `ceiling()` and `round()` of an exact number, keeping its type.
-fn exact_rounding(name: &str, exact: Exact) -> Result<Value, EvalError> {
-    let rounded = match name {
-        "floor" => Some(exact.value.floor()),
-        "ceiling" => Some(exact.value.ceil()),
-        // Halfway goes towards positive infinity, as for doubles.
-        _ => exact
-            .value
-            .checked_add(rust_decimal::Decimal::new(5, 1))
-            .map(|half_up| half_up.floor()),
+fn exact_rounding(name: &str, exact: Exact) -> Value {
+    use rust_decimal::RoundingStrategy;
+
+    let value = match name {
+        "floor" => exact.value.floor(),
+        "ceiling" => exact.value.ceil(),
+        _ => {
+            let ties = if exact.value.is_sign_negative() {
+                RoundingStrategy::MidpointTowardZero
+            } else {
+                RoundingStrategy::MidpointAwayFromZero
+            };
+            exact.value.round_dp_with_strategy(0, ties)
+        }
     };
-    rounded
-        .map(|value| Exact { value, ..exact }.into_value())
-        .ok_or_else(|| {
-            EvalError::new(format!(
-                "FOAR0002: {name}() is outside the range of xs:decimal"
-            ))
-        })
+    Exact { value, ..exact }.into_value()
 }
 
 /// `min()` or `max()` of an all-exact sequence. The result is an
@@ -1575,16 +1794,44 @@ fn extreme(args: &[Value], document: &Document, pick: fn(f64, f64) -> f64) -> f6
 /// differences. A pattern that does not compile is an error naming the
 /// pattern, never a silently false test.
 fn compile_regex(
-    pattern: &str,
-    flags: Option<&Value>,
+    name: &str,
+    args: &[Value],
     document: &Document,
 ) -> Result<regex::Regex, EvalError> {
-    let flags = flags.map_or_default(|value| value.to_xpath_string(document));
-    build_regex(pattern, &flags).map_err(EvalError::new)
+    let pattern = args[1].to_xpath_string(document);
+    let flags_index = if name == "replace" { 3 } else { 2 };
+    let flags = args
+        .get(flags_index)
+        .map_or_default(|value| value.to_xpath_string(document));
+    let regex = build_regex(&pattern, &flags).map_err(EvalError::new)?;
+    if name != "matches" && regex.is_match("") {
+        return Err(EvalError::new(format!(
+            "FORX0003: {name}() pattern {pattern:?} matches the empty string"
+        )));
+    }
+    Ok(regex)
 }
 
-/// Builds a regular expression from an XPath 2.0 pattern and flag string.
+/// Maximum compiled regular expressions kept in the per-thread cache.
+///
+/// Bounding the cache prevents a hostile document or schema with unbounded
+/// dynamic patterns from growing memory indefinitely, while avoiding repeated
+/// `RegexBuilder::build()` work inside predicates and loops.
+const MAX_REGEX_CACHE: usize = 64;
+
+thread_local! {
+    static REGEX_CACHE: std::cell::RefCell<std::collections::HashMap<(String, String), regex::Regex>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Builds a regular expression from an XPath 2.0 pattern and flag string,
+/// reusing recently compiled patterns on the current thread.
 fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
+    let key = (pattern.to_string(), flags.to_string());
+    if let Some(cached) = REGEX_CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
+        return Ok(cached);
+    }
+
     let mut builder = regex::RegexBuilder::new(pattern);
     for flag in flags.chars() {
         match flag {
@@ -1602,24 +1849,71 @@ fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
             }
             other => {
                 return Err(format!(
-                    "unknown regular expression flag {other:?}; XPath 2.0 defines \
+                    "FORX0001: unknown regular expression flag {other:?}; XPath 2.0 defines \
                      i, m, s and x"
                 ))
             }
         }
     }
 
-    builder
-        .build()
-        .map_err(|error| format!("the regular expression {pattern:?} did not compile: {error}"))
+    let compiled = builder.build().map_err(|error| {
+        format!("FORX0002: the regular expression {pattern:?} did not compile: {error}")
+    })?;
+    REGEX_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= MAX_REGEX_CACHE {
+            cache.clear();
+        }
+        cache.insert(key, compiled.clone());
+    });
+    Ok(compiled)
 }
 
-/// Rewrites XPath 2.0's `$1` group references into the `regex` crate's form.
-///
-/// The two agree on `$1`, but XPath escapes a literal dollar as `\$` while
-/// the crate uses `$$`.
-fn translate_replacement(replacement: &str) -> String {
-    replacement.replace("\\$", "$$$$")
+/// Translates XPath capture references and escapes before matching, because
+/// an invalid replacement is a dynamic error even if the input has no match.
+fn translate_replacement(replacement: &str, captures_len: usize) -> Result<String, EvalError> {
+    let mut translated = String::with_capacity(replacement.len());
+    let mut chars = replacement.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => match chars.next() {
+                Some('$') => translated.push_str("$$"),
+                Some('\\') => translated.push('\\'),
+                _ => {
+                    return Err(EvalError::new(
+                        r"FORX0004: a backslash in a replace() replacement must escape $ or \",
+                    ))
+                }
+            },
+            '$' => {
+                let rest = chars.as_str();
+                let mut digits = rest.bytes().take_while(u8::is_ascii_digit);
+                let first = digits.next().ok_or_else(|| {
+                    EvalError::new("FORX0004: $ in a replace() replacement must precede a digit")
+                })?;
+                let mut group = usize::from(first - b'0');
+                let mut consumed = 1;
+                // XPath keeps the longest available capture number. A single
+                // missing group expands to empty, and leading zeroes are ignored.
+                for digit in digits {
+                    let next = group
+                        .saturating_mul(10)
+                        .saturating_add(usize::from(digit - b'0'));
+                    if group != 0 && next >= captures_len {
+                        break;
+                    }
+                    group = next;
+                    consumed += 1;
+                }
+                chars = rest[consumed..].chars();
+                translated.push_str("${");
+                translated.push_str(&group.to_string());
+                translated.push('}');
+            }
+            literal => translated.push(literal),
+        }
+    }
+    Ok(translated)
 }
 
 /// `document()`: the root nodes of external documents, by URI.
@@ -1647,6 +1941,10 @@ fn document_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value,
             .iter()
             .map(|&node| context.document.string_value(node))
             .collect(),
+        Value::Sequence(items) => items
+            .iter()
+            .map(|item| item.to_xpath_string(context.document))
+            .collect(),
         other => vec![other.to_xpath_string(context.document)],
     };
 
@@ -1656,7 +1954,26 @@ fn document_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value,
     // `document()` call can name its own neighbours.
     let base: Option<String> = match args.get(1) {
         None => None,
-        Some(Value::NodeSet(nodes)) => {
+        Some(value) => {
+            let nodes: Vec<NodeId> = match value {
+                Value::NodeSet(nodes) => nodes.clone(),
+                Value::Sequence(items) => items
+                    .iter()
+                    .map(|item| match item {
+                        Item::Node(node) => Ok(*node),
+                        other => Err(EvalError::new(format!(
+                            "document(): the second argument must be a node-set, not {}",
+                            other.type_name()
+                        ))),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+                other => {
+                    return Err(EvalError::new(format!(
+                        "document(): the second argument must be a node-set, not {}",
+                        other.type_name()
+                    )))
+                }
+            };
             let first = nodes
                 .iter()
                 .copied()
@@ -1680,12 +1997,6 @@ fn document_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value,
                 }
             }
         }
-        Some(other) => {
-            return Err(EvalError::new(format!(
-                "document(): the second argument must be a node-set, not {}",
-                other.type_name()
-            )))
-        }
     };
 
     let mut roots: Vec<NodeId> = uris
@@ -1701,8 +2012,7 @@ fn document_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value,
 
 /// `key(name, value)`: the nodes a named index holds under a value.
 ///
-/// A node-set second argument looks up **each** of its string values, which
-/// is the existential behaviour the rest of XPath uses — so
+/// Each item in the second argument supplies a lookup value, so
 /// `key('parts', line/@ref)` finds every referenced part at once.
 fn key_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
     let Some(keys) = context.keys else {
@@ -1722,18 +2032,15 @@ fn key_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value, Eval
         )));
     }
 
-    let wanted: Vec<String> = match &args[1] {
-        Value::NodeSet(nodes) => nodes
-            .iter()
-            .map(|&node| context.document.string_value(node))
-            .collect(),
-        other => vec![other.to_xpath_string(context.document)],
-    };
-
-    let mut found: Vec<NodeId> = wanted
-        .iter()
-        .flat_map(|value| keys.lookup(&name, value))
-        .collect();
+    let current_root = context.document.root_of(context.node);
+    let mut found = Vec::new();
+    args[1].for_each_key_value(context.document, |value| {
+        found.extend(
+            keys.lookup(&name, &value)
+                .into_iter()
+                .filter(|&node| context.document.root_of(node) == current_root),
+        );
+    })?;
     found.sort_unstable_by_key(|&node| context.document.order(node));
     found.dedup();
     Ok(Value::NodeSet(found))
@@ -1751,6 +2058,14 @@ fn id_function(args: &[Value], context: &EvalContext<'_>) -> Vec<NodeId> {
             .iter()
             .flat_map(|&n| {
                 xml_tokens(&document.string_value(n))
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .collect(),
+        Some(Value::Sequence(items)) => items
+            .iter()
+            .flat_map(|item| {
+                xml_tokens(&item.to_xpath_string(document))
                     .map(ToString::to_string)
                     .collect::<Vec<_>>()
             })
@@ -1810,15 +2125,6 @@ fn substring(args: &[Value], document: &Document) -> Result<String, EvalError> {
     keep_positions(text, 1, start, end).map(String::from_iter)
 }
 
-/// XPath's `round()`: halfway cases go towards positive infinity, so
-/// `round(-0.5)` is `0`, not `-1`.
-fn round_half_up(value: f64) -> f64 {
-    if value.is_nan() || value.is_infinite() {
-        return value;
-    }
-    (value + 0.5).floor()
-}
-
 /// Collapses internal whitespace runs and trims the ends.
 fn normalize_space(input: &str) -> String {
     xml_tokens(input).collect::<Vec<_>>().join(" ")
@@ -1827,18 +2133,19 @@ fn normalize_space(input: &str) -> String {
 /// `translate()`: character-wise mapping, with characters beyond the end of
 /// the replacement string removed rather than replaced.
 fn translate(text: &str, from: &str, to: &str) -> String {
-    let from: Vec<char> = from.chars().collect();
-    let to: Vec<char> = to.chars().collect();
+    let mut map: std::collections::HashMap<char, Option<char>> = std::collections::HashMap::new();
+    let mut to_chars = to.chars();
+    for src in from.chars() {
+        let replacement = to_chars.next();
+        // First occurrence wins, and a character past the end of `to` is
+        // mapped to `None` (deleted).
+        map.entry(src).or_insert(replacement);
+    }
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        match from.iter().position(|&f| f == c) {
-            // First occurrence wins, and a character past the end of `to` is
-            // deleted.
-            Some(index) => {
-                if let Some(&replacement) = to.get(index) {
-                    out.push(replacement);
-                }
-            }
+        match map.get(&c) {
+            Some(Some(replacement)) => out.push(*replacement),
+            Some(None) => {}
             None => out.push(c),
         }
     }
@@ -2321,7 +2628,7 @@ mod tests {
         assert!(component_of("year-from-wrong", &string, &document).is_err());
         assert!(component_of("wrong-from-date", &string, &document).is_err());
         assert!(node_argument("name", &[Value::String("x".into())], &context).is_err());
-        assert_eq!(string_argument(&[], &context), "");
+        assert_eq!(string_argument("string-length", &[], &context).unwrap(), "");
 
         let context_v3 = context.with_version(XPathVersion::V3);
         assert!(call_v3("not-a-function", &[], &context_v3).is_err());
@@ -2568,5 +2875,349 @@ mod tests {
             vec!['a']
         );
         assert!(numbered(vec!['a', 'b'], 1_usize << 53).any(|numbered_item| numbered_item.is_err()));
+    }
+
+    #[test]
+    fn empty_sequence_and_temporal_helpers_handle_empty_and_invalid_inputs() {
+        let document = Document::from_str("<root/>").unwrap();
+        let variables = Variables::new();
+        let namespaces = Namespaces::new();
+        let context = EvalContext::new(
+            &document,
+            document.document_element().unwrap(),
+            &variables,
+            &namespaces,
+        )
+        .with_version(XPathVersion::V3);
+        let empty = Value::Sequence(Vec::new());
+
+        assert_eq!(
+            cast_temporal(std::slice::from_ref(&empty), TemporalKind::Date, &document).unwrap(),
+            empty
+        );
+        assert_eq!(
+            cast_duration(
+                std::slice::from_ref(&empty),
+                DurationKind::DayTime,
+                &document
+            )
+            .unwrap(),
+            empty
+        );
+        assert_eq!(
+            timezone_of(
+                "timezone-from-date",
+                std::slice::from_ref(&empty),
+                &document
+            )
+            .unwrap(),
+            empty
+        );
+        assert_eq!(
+            component_of("year-from-date", std::slice::from_ref(&empty), &document).unwrap(),
+            empty
+        );
+        assert_eq!(
+            duration_component(
+                "days-from-duration",
+                std::slice::from_ref(&empty),
+                &document
+            )
+            .unwrap(),
+            empty
+        );
+        assert!(adjust_to_timezone_call(
+            "adjust-date-to-timezone",
+            &[Value::String("not-a-date".into())],
+            &context,
+        )
+        .is_err());
+        assert!(adjust_to_timezone_call(
+            "adjust-bad-to-timezone",
+            std::slice::from_ref(&empty),
+            &context,
+        )
+        .is_err());
+        assert!(adjust_to_timezone_call(
+            "adjust-date-to-timezone",
+            &[Value::String("2024-01-01".into())],
+            &context,
+        )
+        .is_ok());
+        assert!(adjust_to_timezone_call(
+            "adjust-dateTime-to-timezone",
+            &[Value::String("2024-01-01T12:00:00".into())],
+            &context,
+        )
+        .is_ok());
+        assert!(adjust_to_timezone_call(
+            "adjust-time-to-timezone",
+            &[Value::String("12:00:00".into())],
+            &context,
+        )
+        .is_ok());
+        assert_eq!(
+            adjust_to_timezone_call(
+                "adjust-date-to-timezone",
+                std::slice::from_ref(&empty),
+                &context
+            )
+            .unwrap(),
+            empty
+        );
+    }
+
+    #[test]
+    fn timezone_and_component_helpers_reject_unknown_names_and_cover_kinds() {
+        let document = Document::from_str("<root/>").unwrap();
+        let empty = Value::Sequence(Vec::new());
+
+        assert!(timezone_of("bad", std::slice::from_ref(&empty), &document).is_err());
+        assert!(timezone_of("timezone-from-bad", std::slice::from_ref(&empty), &document).is_err());
+        assert!(timezone_of(
+            "timezone-from-date",
+            &[Value::String("bad".into())],
+            &document,
+        )
+        .is_err());
+        assert!(duration_component("bad", &[Value::String("P1D".into())], &document).is_err());
+        assert!(timezone_of(
+            "timezone-from-dateTime",
+            &[Value::String("2024-01-01T12:00:00Z".into())],
+            &document,
+        )
+        .is_ok());
+        assert!(timezone_of(
+            "timezone-from-time",
+            &[Value::String("12:00:00Z".into())],
+            &document,
+        )
+        .is_ok());
+
+        assert!(component_of("bad", std::slice::from_ref(&empty), &document).is_err());
+        assert!(component_of("year-from-bad", std::slice::from_ref(&empty), &document).is_err());
+        assert!(component_of(
+            "bad-from-date",
+            &[Value::String("2024-01-01".into())],
+            &document,
+        )
+        .is_err());
+        assert!(component_of(
+            "year-from-dateTime",
+            &[Value::String("2024-01-01T12:00:00Z".into())],
+            &document,
+        )
+        .is_ok());
+        assert!(component_of(
+            "hours-from-time",
+            &[Value::String("12:34:56".into())],
+            &document,
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn unit_functions_cover_call_known_v2_rest_and_v3_dispatch() {
+        let document = Document::from_str("<root id='a'>1</root>").unwrap();
+        let variables = Variables::new();
+        let namespaces = Namespaces::new();
+        let root = document.document_element().unwrap();
+        let ctx = EvalContext::new(&document, root, &variables, &namespaces)
+            .with_version(XPathVersion::V3);
+        let one_two = Value::Sequence(vec![
+            Item::Number(1.0, NumericType::Double),
+            Item::Number(2.0, NumericType::Double),
+        ]);
+        let one = Value::Sequence(vec![Item::Number(1.0, NumericType::Double)]);
+        let named_fn = Value::Sequence(vec![Item::Function(FunctionItem::Named {
+            name: "string".into(),
+            arity: 1,
+        })]);
+        let inline_fn = Value::Sequence(vec![Item::Function(FunctionItem::Inline {
+            params: vec!["x".into()],
+            body: crate::xpath::parse("true()").unwrap().into(),
+            captured: Variables::new(),
+        })]);
+        let binary_fn = Value::Sequence(vec![Item::Function(FunctionItem::Inline {
+            params: vec!["a".into(), "b".into()],
+            body: crate::xpath::parse("$a").unwrap().into(),
+            captured: Variables::new(),
+        })]);
+
+        for (name, args) in [
+            ("local-name", vec![]),
+            ("namespace-uri", vec![]),
+            ("name", vec![]),
+            ("string", vec![]),
+            ("string-length", vec![]),
+            ("normalize-space", vec![]),
+            ("boolean", vec![Value::Number(1.0, NumericType::Double)]),
+            ("not", vec![Value::Boolean(true)]),
+            ("number", vec![Value::String("1".into())]),
+            ("sum", vec![one_two.clone()]),
+            ("current", vec![]),
+            (
+                "insert-before",
+                vec![one_two.clone(), double(2.0), double(3.0)],
+            ),
+            (
+                "insert-before",
+                vec![one_two.clone(), double(99.0), double(3.0)],
+            ),
+            ("one-or-more", vec![one.clone()]),
+            ("exactly-one", vec![one.clone()]),
+            ("for-each", vec![one.clone(), named_fn.clone()]),
+            ("filter", vec![one.clone(), inline_fn.clone()]),
+            (
+                "fold-left",
+                vec![one.clone(), double(0.0), binary_fn.clone()],
+            ),
+            (
+                "fold-right",
+                vec![one.clone(), double(0.0), binary_fn.clone()],
+            ),
+            ("for-each-pair", vec![one.clone(), one.clone(), binary_fn]),
+            (
+                "function-lookup",
+                vec![Value::String("string".into()), double(1.0)],
+            ),
+            ("function-arity", vec![named_fn.clone()]),
+            ("function-name", vec![named_fn.clone()]),
+            ("function-name", vec![inline_fn]),
+        ] {
+            assert!(call(name, &args, &ctx).is_ok(), "{name}");
+        }
+        assert!(call("sum", std::slice::from_ref(&named_fn), &ctx).is_err());
+        assert!(call("data", std::slice::from_ref(&named_fn), &ctx).is_err());
+        assert!(call(
+            "insert-before",
+            &[one_two, double(f64::NAN), double(3.0)],
+            &ctx
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn unit_functions_cover_call_known_and_v3_contract_errors() {
+        let document = Document::from_str("<root/>").unwrap();
+        let variables = Variables::new();
+        let namespaces = Namespaces::new();
+        let root = document.document_element().unwrap();
+        let ctx = EvalContext::new(&document, root, &variables, &namespaces)
+            .with_version(XPathVersion::V3);
+        let one = Value::Sequence(vec![Item::Number(1.0, NumericType::Double)]);
+        let two_items = Value::Sequence(vec![
+            Item::Number(1.0, NumericType::Integer(rust_decimal::Decimal::ONE)),
+            Item::Number(2.0, NumericType::Integer(rust_decimal::Decimal::TWO)),
+        ]);
+        let mut fn_ctx = ctx.clone();
+        fn_ctx.context_item = Some(Item::Function(FunctionItem::Named {
+            name: "string".into(),
+            arity: 1,
+        }));
+
+        assert!(call("sum", std::slice::from_ref(&two_items), &ctx).is_ok());
+        assert!(call(
+            "sum",
+            &[double(1.0)],
+            &ctx.clone().with_version(XPathVersion::V1)
+        )
+        .is_err());
+        assert!(call("string-length", &[], &fn_ctx).is_err());
+        assert!(call("normalize-space", &[], &fn_ctx).is_err());
+        for (name, args) in [
+            ("local-name", vec![double(1.0)]),
+            ("namespace-uri", vec![double(1.0)]),
+            ("name", vec![double(1.0)]),
+            ("boolean", vec![two_items]),
+            ("for-each", vec![one.clone(), double(1.0)]),
+            ("filter", vec![one.clone(), double(1.0)]),
+            ("fold-left", vec![one.clone(), double(0.0), double(1.0)]),
+            ("fold-right", vec![one.clone(), double(0.0), double(1.0)]),
+            ("for-each-pair", vec![one.clone(), one, double(1.0)]),
+            ("function-arity", vec![double(1.0)]),
+            ("function-name", vec![double(1.0)]),
+        ] {
+            assert!(call(name, &args, &ctx).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn unit_functions_cover_temporal_duration_and_id_branches() {
+        let document = Document::from_str("<root id='a'>a</root>").unwrap();
+        let variables = Variables::new();
+        let namespaces = Namespaces::new();
+        let root = document.document_element().unwrap();
+        let ctx = EvalContext::new(&document, root, &variables, &namespaces)
+            .with_version(XPathVersion::V3);
+
+        assert_eq!(id_function(&[Value::NodeSet(vec![root])], &ctx).len(), 1);
+        assert_eq!(
+            id_function(&[Value::Sequence(vec![Item::String("a".into())])], &ctx).len(),
+            1
+        );
+
+        assert!(duration_component(
+            "days-from-duration",
+            &[Value::String("bad".into())],
+            &document
+        )
+        .is_err());
+        assert!(duration_component(
+            "days-from-duration",
+            &[Value::String("-P1DT2H3M4S".into())],
+            &document
+        )
+        .is_ok());
+        let huge_ym = Value::Sequence(vec![Item::Duration(Duration::from_months(1_i64 << 58))]);
+        assert!(duration_component("years-from-duration", &[huge_ym], &document).is_err());
+
+        let typed_date = Value::Sequence(vec![Item::Temporal(
+            Temporal::parse("2024-01-01", TemporalKind::Date).unwrap(),
+        )]);
+        let tz_ok = Value::Sequence(vec![Item::Duration(Duration::from_seconds(7200.0))]);
+        let tz_bad = Value::Sequence(vec![Item::Duration(Duration::from_seconds(72_000.0))]);
+        assert!(adjust_to_timezone_call(
+            "adjust-date-to-timezone",
+            &[typed_date.clone(), tz_ok.clone()],
+            &ctx
+        )
+        .is_ok());
+        assert!(adjust_to_timezone_call(
+            "adjust-date-to-timezone",
+            &[typed_date.clone(), tz_bad],
+            &ctx
+        )
+        .is_err());
+        assert!(adjust_to_timezone_call(
+            "adjust-date-to-timezone",
+            &[typed_date, Value::String("x".into())],
+            &ctx
+        )
+        .is_err());
+        let huge_dt = Value::Sequence(vec![Item::Temporal(
+            Temporal::parse("999999999999999999-01-01T00:00:00Z", TemporalKind::DateTime).unwrap(),
+        )]);
+        assert!(
+            adjust_to_timezone_call("adjust-dateTime-to-timezone", &[huge_dt, tz_ok], &ctx)
+                .is_err()
+        );
+
+        assert!(component_of("year-from-date", &[Value::String("bad".into())], &document).is_err());
+        let huge_date = Value::Sequence(vec![Item::Temporal(
+            Temporal::parse("10000000000000000-01-01", TemporalKind::Date).unwrap(),
+        )]);
+        assert!(component_of("year-from-date", &[huge_date], &document).is_err());
+        for (name, val) in [
+            ("month-from-date", "2024-01-02"),
+            ("day-from-date", "2024-01-02"),
+            ("minutes-from-time", "12:34:56"),
+            ("seconds-from-time", "12:34:56"),
+        ] {
+            assert!(
+                component_of(name, &[Value::String(val.into())], &document).is_ok(),
+                "{name}"
+            );
+        }
     }
 }

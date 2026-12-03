@@ -560,9 +560,12 @@ impl Document {
                 }
             }
             NodeKind::Namespace => {
-                out.push_str("namespace::");
-                if let Some(name) = self.name(id) {
-                    out.push_str(&name.local);
+                let local = self.name(id).map_or("", |name| name.local.as_str());
+                if local.is_empty() {
+                    out.push_str("namespace::*[local-name()='']");
+                } else {
+                    out.push_str("namespace::");
+                    out.push_str(local);
                 }
             }
             NodeKind::Element => {
@@ -629,16 +632,19 @@ fn name_predicate(local: &str, uri: &str) -> String {
     )
 }
 
-/// An XPath 1.0 string literal.
-///
-/// The language has no escape inside a literal, so the only lever is the
-/// choice of delimiter. A value holding both kinds of quote cannot be written
-/// at all; a namespace URI or an XML name never does.
+/// An XPath 1.0 string literal (or `concat(…)` when `value` contains both
+/// single and double quotes).
 fn xpath_literal(value: &str) -> String {
-    if value.contains('\'') {
+    if !value.contains('\'') {
+        format!("'{value}'")
+    } else if !value.contains('"') {
         format!("\"{value}\"")
     } else {
-        format!("'{value}'")
+        let parts: Vec<String> = value
+            .split('\'')
+            .map(|piece| format!("'{piece}'"))
+            .collect();
+        format!("concat({})", parts.join(", \"'\", "))
     }
 }
 
@@ -837,7 +843,7 @@ mod tests {
 
         out.clear();
         d.push_location_step(NodeId(3), &mut out);
-        assert_eq!(out, "namespace::");
+        assert_eq!(out, "namespace::*[local-name()='']");
         assert_eq!(xpath_literal("it's"), "\"it's\"");
     }
 }

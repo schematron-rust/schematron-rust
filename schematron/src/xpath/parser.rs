@@ -490,25 +490,14 @@ impl Parser {
         })
     }
 
-    /// `MultiplicativeExpr := UnaryExpr (('*'|'div'|'mod') UnaryExpr)*`
+    /// `MultiplicativeExpr := TypeExpr (('*'|'div'|'mod') TypeExpr)*`
     fn parse_multiplicative(&mut self) -> Result<Expr, ParseError> {
-        self.parse_chain(Self::parse_unary, |kind| match kind {
+        self.parse_chain(Self::parse_type_operators, |kind| match kind {
             TokenKind::Multiply => Some(BinaryOp::Multiply),
             TokenKind::Div => Some(BinaryOp::Divide),
             TokenKind::Mod => Some(BinaryOp::Modulo),
             _ => None,
         })
-    }
-
-    /// `UnaryExpr := '-'* TypeExpr`
-    fn parse_unary(&mut self) -> Result<Expr, ParseError> {
-        if self.eat(&TokenKind::Minus) {
-            self.enter()?;
-            let operand = self.parse_unary();
-            self.leave();
-            return Ok(Expr::Negate(Box::new(operand?)));
-        }
-        self.parse_type_operators()
     }
 
     /// The XPath 2.0 type operators, innermost binding first.
@@ -549,6 +538,17 @@ impl Parser {
             };
         }
         Ok(value)
+    }
+
+    /// `UnaryExpr := '-'* UnionExpr`
+    fn parse_unary(&mut self) -> Result<Expr, ParseError> {
+        if self.eat(&TokenKind::Minus) {
+            self.enter()?;
+            let operand = self.parse_unary();
+            self.leave();
+            return Ok(Expr::Negate(Box::new(operand?)));
+        }
+        self.parse_union()
     }
 
     /// `SequenceType := 'empty-sequence()' | ItemType OccurrenceIndicator?`
@@ -652,7 +652,7 @@ impl Parser {
     /// unbounded chain of `=>` is a parse error rather than a risk at
     /// evaluation time.
     fn parse_arrow(&mut self) -> Result<Expr, ParseError> {
-        let mut value = self.parse_union()?;
+        let mut value = self.parse_unary()?;
         let mut chained = 0usize;
         while self.peek() == Some(&TokenKind::Arrow) {
             self.index += 1; // `=>`
@@ -883,13 +883,14 @@ impl Parser {
         Ok(steps)
     }
 
-    /// `Step := AxisSpecifier NodeTest Predicate* | '.' | '..'`
+    /// `Step := AxisSpecifier NodeTest Predicate* | '.' Predicate* | '..'`
     fn parse_step(&mut self) -> Result<Step, ParseError> {
         if self.eat(&TokenKind::Dot) {
+            let predicates = self.parse_predicates()?;
             return Ok(Step {
                 axis: Axis::SelfAxis,
                 node_test: NodeTest::AnyNode,
-                predicates: Vec::new(),
+                predicates,
             });
         }
         if self.eat(&TokenKind::DoubleDot) {
@@ -1057,14 +1058,14 @@ impl Parser {
                          written `if (test) then value else value`",
                     );
                 }
-                let then_branch = self.parse_expr()?;
+                let then_branch = self.parse_expr_single()?;
                 if !self.eat_name("else") {
                     return self.error(
                         "expected `else`; an XPath 2.0 conditional must have both \
                          branches",
                     );
                 }
-                let else_branch = self.parse_expr()?;
+                let else_branch = self.parse_expr_single()?;
 
                 Ok(Expr::If {
                     condition: Box::new(condition),
@@ -2006,5 +2007,18 @@ mod tests {
             p.steps[0].node_test,
             NodeTest::Name(NameTest::eqname("u".to_string(), "local".to_string()))
         );
+    }
+
+    #[test]
+    fn parses_wildcard_and_kind_node_tests_and_rejects_unclosed_dot_predicate() {
+        assert!(parse(".[1").is_err());
+        assert!(parse("p:*").is_ok());
+        assert!(parse("element(*)").is_ok());
+        assert!(parse("document-node()").is_ok());
+        assert!(parse("attribute(x)").is_ok());
+        assert!(parse("a instance of attribute()").is_ok());
+        assert!(parse("a instance of text()").is_ok());
+        assert!(parse("a instance of comment()").is_ok());
+        assert!(parse("string#99999999999999999999999").is_err());
     }
 }

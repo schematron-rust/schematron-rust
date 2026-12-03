@@ -6,6 +6,14 @@ crate's behavior. The crate's own release notes are
 everything else that is worth a reader noticing, starting from when this file
 was created.
 
+## 2026-11-24
+
+- **Replaced `CC-BY-NC-SA-4.0` with `CC-BY-SA-4.0`.** The seven-way license
+  grant now uses `CC-BY-SA-4.0` (ShareAlike without the NonCommercial
+  restriction) alongside MIT, Apache-2.0, BSD-3-Clause, GPL-2.0-only,
+  GPL-3.0-only, and OGL-UK-3.0. See [`LICENSE.md`](LICENSE.md) and
+  [`spec/licenses/`](spec/licenses/index.md).
+
 ## 2026-11-21
 
 - **License grant widened to seven licenses.** The crate and repository are

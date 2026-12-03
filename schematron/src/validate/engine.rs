@@ -13,8 +13,8 @@ use crate::schema::model::{Content, Let, LetValue, Pattern, Rule, SchemaModel};
 use crate::schema::Schema;
 use crate::xml::{Document, NodeId};
 use crate::xpath::{
-    evaluate, Axis, BinaryOp, Documents, EvalContext, Expr, Keys, NodeTest, PathExpr, PathStart,
-    Step, Value, Variables,
+    evaluate, evaluate_boolean, Axis, BinaryOp, Documents, EvalContext, Expr, Item, Keys, NodeTest,
+    PathExpr, PathStart, Step, Value, Variables,
 };
 
 /// How many times validation may re-run to load documents `document()` asked
@@ -25,6 +25,36 @@ use crate::xpath::{
 /// or a schema that derives a new URI from each document it loads — into an
 /// error rather than an unbounded loop.
 const MAX_DOCUMENT_PASSES: usize = 8;
+
+/// The clock and implicit timezone shared by every expression in a validation.
+#[derive(Clone, Copy)]
+struct ValidationTime {
+    instant: f64,
+    timezone_minutes: i32,
+}
+
+impl ValidationTime {
+    fn from_options(options: &ValidateOptions) -> Self {
+        Self {
+            instant: options.resolve_current_time(),
+            // RCA-IN-3: absent only — ValidateOptions::implicit_timezone defaults to UTC.
+            timezone_minutes: options.implicit_timezone.unwrap_or(UTC_OFFSET_MINUTES),
+        }
+    }
+
+    fn context<'a>(
+        self,
+        schema: &'a Schema,
+        document: &'a Document,
+        node: NodeId,
+        variables: &'a Variables,
+    ) -> EvalContext<'a> {
+        EvalContext::new(document, node, variables, schema.namespaces())
+            .with_version(schema.version())
+            .with_current_time(self.instant)
+            .with_implicit_timezone(self.timezone_minutes)
+    }
+}
 
 /// Everything that stays fixed for the length of one validation pass.
 ///
@@ -49,10 +79,7 @@ struct Run<'a> {
     /// The named indexes `key()` looks up, over `document`.
     keys: &'a Keys,
     documents: &'a Documents,
-    /// The instant the clock functions report, read once for the whole run.
-    current_time: f64,
-    /// The timezone a date with no offset is read as being in.
-    implicit_timezone: i32,
+    time: ValidationTime,
     options: &'a ValidateOptions,
 }
 
@@ -71,9 +98,11 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn rule_expression(self, source: &str) -> Result<&'a Expr> {
+    fn rule_expression(self, node: NodeId, source: &str) -> Result<&'a Expr> {
         if self.checking_wrapper {
-            self.schema.streaming_wrapper_expression(source)
+            let on_attribute = self.document.kind(node) == crate::xml::NodeKind::Attribute;
+            self.schema
+                .streaming_wrapper_expression(source, on_attribute)
         } else {
             self.schema.expression(source)
         }
@@ -81,11 +110,9 @@ impl<'a> Run<'a> {
 
     /// An evaluation context for `node`, wired to this run's registry.
     fn context(self, node: NodeId, variables: &'a Variables) -> EvalContext<'a> {
-        EvalContext::new(self.document, node, variables, self.schema.namespaces())
+        self.time
+            .context(self.schema, self.document, node, variables)
             .with_documents(self.documents)
-            .with_version(self.schema.version())
-            .with_current_time(self.current_time)
-            .with_implicit_timezone(self.implicit_timezone)
             .with_keys(self.keys)
     }
 }
@@ -100,10 +127,12 @@ pub(crate) fn validate(
     document: &Document,
     options: &ValidateOptions,
 ) -> Result<Report> {
+    options.validate()?;
+    let time = ValidationTime::from_options(options);
     if !schema.uses_document_function() {
-        return validate_once(schema, document, &Documents::new(), options);
+        return validate_once(schema, document, &Documents::new(), options, time);
     }
-    validate_loading_documents(schema, document, options)
+    validate_loading_documents(schema, document, options, time)
 }
 
 /// Validates a streamed document: one repeating record parsed, matched,
@@ -143,9 +172,7 @@ pub(crate) fn validate_streaming<R: std::io::Read>(
     }
     let keys = Keys::new(); // guaranteed empty: streaming_eligible refuses any <key>
     let documents = Documents::new();
-    let current_time = options.resolve_current_time();
-    // RCA-IN-3: absent only — 0 minutes, UTC; `RunOptions::implicit_timezone` declares that `None` means UTC.
-    let implicit_timezone = options.implicit_timezone.unwrap_or(UTC_OFFSET_MINUTES);
+    let time = ValidationTime::from_options(options);
     let mut variables = Variables::new();
     let mut failures = 0usize;
 
@@ -173,8 +200,7 @@ pub(crate) fn validate_streaming<R: std::io::Read>(
             root: reader.document().root(),
             keys: &keys,
             documents: &documents,
-            current_time,
-            implicit_timezone,
+            time,
             options,
         };
         for (pattern, out) in active.iter().zip(combined.iter_mut()) {
@@ -196,8 +222,7 @@ pub(crate) fn validate_streaming<R: std::io::Read>(
             root: reader.document().root(),
             keys: &keys,
             documents: &documents,
-            current_time,
-            implicit_timezone,
+            time,
             options,
         };
         for (pattern, out) in active.iter().zip(combined.iter_mut()) {
@@ -234,19 +259,35 @@ fn validate_loading_documents(
     schema: &Schema,
     document: &Document,
     options: &ValidateOptions,
+    time: ValidationTime,
 ) -> Result<Report> {
     // A working copy, because merging documents in mutates the arena and the
     // caller's document must not change under them.
     let mut working = document.clone();
     let mut documents = Documents::new();
 
+    // Suppress `max_failures` during discovery passes so an unloaded document
+    // causing a transient failure does not cut off discovery of remaining URIs.
+    let mut discovery_options = options.clone();
+    discovery_options.max_failures = None;
+    let pass_options = if options.max_failures.is_some() {
+        &discovery_options
+    } else {
+        options
+    };
+
     for _ in 0..MAX_DOCUMENT_PASSES {
         documents.clear_missing();
-        let report = validate_once(schema, &working, &documents, options)?;
+        let outcome = validate_once(schema, &working, &documents, pass_options, time);
 
         let wanted = documents.missing();
         if wanted.is_empty() {
-            return Ok(report);
+            return if options.max_failures.is_some() {
+                // Re-run once against the complete document set with the real cap.
+                validate_once(schema, &working, &documents, options, time)
+            } else {
+                outcome
+            };
         }
 
         for (uri, requested) in wanted {
@@ -291,9 +332,14 @@ fn validate_once(
     document: &Document,
     documents: &Documents,
     options: &ValidateOptions,
+    time: ValidationTime,
 ) -> Result<Report> {
-    options.validate()?;
-    let keys = build_keys(schema, document)?;
+    let keys = build_keys_for_roots(
+        schema,
+        document,
+        std::iter::once(document.root()).chain(documents.roots()),
+        time,
+    )?;
     let run = Run {
         schema,
         checking_wrapper: false,
@@ -301,9 +347,7 @@ fn validate_once(
         root: document.root(),
         keys: &keys,
         documents,
-        current_time: options.resolve_current_time(),
-        // RCA-IN-3: absent only — UTC; `RunOptions::implicit_timezone` declares that `None` means UTC.
-        implicit_timezone: options.implicit_timezone.unwrap_or(UTC_OFFSET_MINUTES),
+        time,
         options,
     };
     let model = schema.model();
@@ -359,7 +403,7 @@ fn run_patterns_sequentially(
     let mut out = Vec::new();
     let mut failures = 0;
     for pattern in active {
-        for (label, loaded) in pattern_targets(run, pattern)? {
+        for (label, loaded) in pattern_targets(run, pattern, variables)? {
             let target = loaded
                 .map(|loaded| Target::merge(run, &loaded))
                 .transpose()?;
@@ -428,7 +472,7 @@ fn run_patterns_in_parallel(
                         // A fresh scope per pattern, from the shared base.
                         let mut variables = variables.clone();
                         let mut failures = 0;
-                        for (label, loaded) in pattern_targets(run, pattern)? {
+                        for (label, loaded) in pattern_targets(run, pattern, &variables)? {
                             let target = loaded
                                 .map(|loaded| Target::merge(run, &loaded))
                                 .transpose()?;
@@ -469,71 +513,66 @@ fn worker_result<T>(result: std::thread::Result<Result<T>>) -> Result<T> {
     result.unwrap_or_else(|_| Err(Error::xpath_eval("validate", "a worker thread panicked")))
 }
 
-/// Builds every declared key's index over one document.
+/// Builds every declared key's index over the document under `root`. Several
+/// documents can share the same arena.
 ///
 /// Eager rather than lazy: a schema that declares a key almost certainly uses
 /// it, and building on demand would need interior mutability in the
 /// evaluation path for no real gain. The linter reports a key nothing looks
 /// up, which is the case eagerness would waste work on. See `spec/keys/`.
-fn build_keys(schema: &Schema, document: &Document) -> Result<Keys> {
-    build_keys_at(schema, document, document.root())
-}
-
-/// Builds every declared key's index over the tree under `root`, which may
-/// be one of several documents merged into `document`'s arena.
-fn build_keys_at(schema: &Schema, document: &Document, root: NodeId) -> Result<Keys> {
+fn build_keys_for_roots(
+    schema: &Schema,
+    document: &Document,
+    roots: impl IntoIterator<Item = NodeId>,
+    time: ValidationTime,
+) -> Result<Keys> {
     let mut keys = Keys::new();
     if schema.keys().is_empty() {
         return Ok(keys);
     }
 
+    let roots: Vec<NodeId> = roots.into_iter().collect();
     let variables = Variables::new();
     for key in schema.keys() {
         // Declared even when it matches nothing, so that a lookup can tell
         // "no such node" from "no such key".
         keys.declare(key.name.clone());
 
-        let matched = {
-            let expr = schema.expression(&key.match_pattern)?;
-            let rooted = root_match_expression(expr);
-            let context = EvalContext::new(document, root, &variables, schema.namespaces())
-                .with_version(schema.version());
-            match evaluate(&rooted, &context).map_err(|e| {
-                Error::xpath_eval(format!("key[@name='{}']/@match", key.name), e.message)
-            })? {
-                Value::NodeSet(nodes) => nodes,
-                other => {
-                    return Err(Error::xpath_eval(
-                        format!("key[@name='{}']/@match", key.name),
-                        format!(
-                            "a key's @match must select nodes, but this one evaluated \
-                             to a {}",
-                            other.type_name()
-                        ),
-                    ))
-                }
-            }
-        };
-
+        let match_expr = schema.expression(&key.match_pattern)?;
+        let rooted = root_match_expression(match_expr);
         let use_expr = schema.expression(&key.use_expression)?;
-        for node in matched {
-            let context = EvalContext::new(document, node, &variables, schema.namespaces())
-                .with_version(schema.version());
-            let value = evaluate(use_expr, &context).map_err(|e| {
-                Error::xpath_eval(format!("key[@name='{}']/@use", key.name), e.message)
-            })?;
 
-            // A `use` selecting several nodes indexes the matched node under
-            // each of their values, as XSLT does.
-            match value {
-                Value::NodeSet(nodes) => {
-                    for value_node in nodes {
-                        keys.insert(key.name.clone(), document.string_value(value_node), node);
+        for &root in &roots {
+            let matched = {
+                let context = time.context(schema, document, root, &variables);
+                match evaluate(&rooted, &context).map_err(|e| {
+                    Error::xpath_eval(format!("key[@name='{}']/@match", key.name), e.message)
+                })? {
+                    Value::NodeSet(nodes) => nodes,
+                    other => {
+                        return Err(Error::xpath_eval(
+                            format!("key[@name='{}']/@match", key.name),
+                            format!(
+                                "a key's @match must select nodes, but this one evaluated \
+                                 to a {}",
+                                other.type_name()
+                            ),
+                        ))
                     }
                 }
-                other => {
-                    keys.insert(key.name.clone(), other.to_xpath_string(document), node);
-                }
+            };
+
+            for node in matched {
+                let context = time.context(schema, document, node, &variables);
+                evaluate(use_expr, &context)
+                    .and_then(|value| {
+                        value.for_each_key_value(document, |entry| {
+                            keys.insert(key.name.clone(), entry, node);
+                        })
+                    })
+                    .map_err(|e| {
+                        Error::xpath_eval(format!("key[@name='{}']/@use", key.name), e.message)
+                    })?;
             }
         }
     }
@@ -594,6 +633,13 @@ fn active_patterns<'a>(model: &'a SchemaModel, phase: Option<&str>) -> Vec<&'a P
         .collect()
 }
 
+/// An external target document loaded for `pattern/@documents`, together with
+/// its rebased origin URI.
+struct LoadedTarget {
+    document: Document,
+    origin: String,
+}
+
 /// The documents a pattern runs against.
 ///
 /// Almost always just the instance document. A `@documents` pattern instead
@@ -602,7 +648,8 @@ fn active_patterns<'a>(model: &'a SchemaModel, phase: Option<&str>) -> Vec<&'a P
 fn pattern_targets(
     run: Run<'_>,
     pattern: &Pattern,
-) -> Result<Vec<(Option<String>, Option<Document>)>> {
+    variables: &Variables,
+) -> Result<Vec<(Option<String>, Option<LoadedTarget>)>> {
     let Run {
         schema, document, ..
     } = run;
@@ -611,8 +658,7 @@ fn pattern_targets(
     };
 
     let expr = schema.expression(source)?;
-    let variables = Variables::new();
-    let context = run.context(run.root, &variables);
+    let context = run.context(run.root, variables);
     let value = evaluate(expr, &context)
         .map_err(|e| Error::xpath_eval(format!("pattern/@documents: {source}"), e.message))?;
 
@@ -621,15 +667,28 @@ fn pattern_targets(
             .iter()
             .map(|&node| document.string_value(node))
             .collect(),
+        Value::Sequence(items) => items
+            .iter()
+            .map(|item| item.to_xpath_string(document))
+            .collect(),
         other => vec![other.to_xpath_string(document)],
     };
 
     let mut targets = Vec::with_capacity(uris.len());
     for uri in uris {
         let text = schema.resolver().resolve(&uri, document.base_uri())?;
-        let mut loaded = Document::from_str(&text)?;
-        loaded.set_base_uri(uri.clone());
-        targets.push((Some(uri), Some(loaded)));
+        let loaded = Document::from_str(&text)?;
+        let origin = schema
+            .resolver()
+            .rebase(&uri, document.base_uri())
+            .unwrap_or_else(|| uri.clone());
+        targets.push((
+            Some(uri),
+            Some(LoadedTarget {
+                document: loaded,
+                origin,
+            }),
+        ));
     }
     Ok(targets)
 }
@@ -648,10 +707,16 @@ struct Target {
 }
 
 impl Target {
-    fn merge(run: Run<'_>, loaded: &Document) -> Result<Self> {
+    fn merge(run: Run<'_>, loaded: &LoadedTarget) -> Result<Self> {
         let mut document = run.document.clone();
-        let root = document.append_document(loaded);
-        let keys = build_keys_at(run.schema, &document, root)?;
+        let root = document.append_document(&loaded.document);
+        document.set_base_uri(loaded.origin.clone());
+        let keys = build_keys_for_roots(
+            run.schema,
+            &document,
+            std::iter::once(root).chain(run.documents.roots()),
+            run.time,
+        )?;
         Ok(Self {
             document,
             root,
@@ -982,16 +1047,14 @@ fn fire_rule(
     };
 
     for assertion in rule.assertions() {
-        let expr = run.rule_expression(&assertion.test)?;
+        let expr = run.rule_expression(node, &assertion.test)?;
         let context = run.context(node, variables);
-        let outcome = evaluate(expr, &context)
-            .map_err(|e| {
-                Error::xpath_eval(
-                    format!("{}/@test: {}", assertion.kind.as_str(), assertion.test),
-                    e.message,
-                )
-            })?
-            .to_boolean();
+        let outcome = evaluate_boolean(expr, &context).map_err(|e| {
+            Error::xpath_eval(
+                format!("{}/@test: {}", assertion.kind.as_str(), assertion.test),
+                e.message,
+            )
+        })?;
 
         if !assertion.kind.is_reported(outcome) {
             continue;
@@ -1072,16 +1135,34 @@ fn resolve_subject(
     let Some(source) = subject else {
         return Ok(node);
     };
-    let expr = run.rule_expression(source)?;
+    let expr = run.rule_expression(node, source)?;
     let context = run.context(node, variables);
     let value = evaluate(expr, &context)
         .map_err(|e| Error::xpath_eval(format!("@subject: {source}"), e.message))?;
     // A subject that selects nothing falls back to the context node rather
     // than failing: the finding is still real, only its location is coarser.
-    Ok(value
-        .as_node_set()
-        .and_then(|nodes| nodes.first().copied())
-        .unwrap_or(node))
+    Ok(first_node(&value).unwrap_or(node))
+}
+
+/// Whether a value contains a function item (which cannot be atomized).
+fn contains_function_item(value: &Value) -> bool {
+    matches!(
+        value,
+        Value::Sequence(items) if items.iter().any(|item| matches!(item, Item::Function(_)))
+    )
+}
+
+/// The first node a value contains, accepting both XPath 1.0 node-sets and
+/// XPath 2.0+ sequences containing nodes.
+fn first_node(value: &Value) -> Option<NodeId> {
+    match value {
+        Value::NodeSet(nodes) => nodes.first().copied(),
+        Value::Sequence(items) => items.iter().find_map(|item| match item {
+            Item::Node(node) => Some(*node),
+            _ => None,
+        }),
+        _ => None,
+    }
 }
 
 /// Binds a scope's `let` variables, in order, each visible to the next.
@@ -1095,7 +1176,7 @@ fn bind_all(
     for binding in lets {
         let value = match &binding.value {
             LetValue::Expression(source) => {
-                let expr = run.rule_expression(source)?;
+                let expr = run.rule_expression(node, source)?;
                 let context = run.context(node, variables);
                 evaluate(expr, &context).map_err(|e| {
                     Error::xpath_eval(
@@ -1130,11 +1211,17 @@ fn instantiate(
             Content::Text(text) => out.push_str(text),
 
             Content::ValueOf { select } => {
-                let expr = run.rule_expression(select)?;
+                let expr = run.rule_expression(node, select)?;
                 let context = run.context(node, variables);
                 let value = evaluate(expr, &context).map_err(|e| {
                     Error::xpath_eval(format!("value-of/@select: {select}"), e.message)
                 })?;
+                if contains_function_item(&value) {
+                    return Err(Error::xpath_eval(
+                        format!("value-of/@select: {select}"),
+                        "FOTY0013: a function item cannot be atomized",
+                    ));
+                }
                 out.push_str(&value.to_xpath_string(document));
             }
 
@@ -1142,12 +1229,12 @@ fn instantiate(
                 let target = match path {
                     None => Some(node),
                     Some(path_source) => {
-                        let expr = run.rule_expression(path_source)?;
+                        let expr = run.rule_expression(node, path_source)?;
                         let context = run.context(node, variables);
                         let value = evaluate(expr, &context).map_err(|e| {
                             Error::xpath_eval(format!("name/@path: {path_source}"), e.message)
                         })?;
-                        value.as_node_set().and_then(|nodes| nodes.first().copied())
+                        first_node(&value)
                     }
                 };
                 if let Some(name) = target.and_then(|t| document.name(t)) {
@@ -1312,8 +1399,7 @@ mod tests {
             root: document.root(),
             keys: &keys,
             documents: &documents,
-            current_time: 0.0,
-            implicit_timezone: 0,
+            time: ValidationTime::from_options(&options),
             options: &options,
         };
         let mut variables = Variables::new();
@@ -1370,8 +1456,7 @@ mod tests {
             root: document.root(),
             keys: &keys,
             documents: &documents,
-            current_time: 0.0,
-            implicit_timezone: 0,
+            time: ValidationTime::from_options(&options),
             options: &options,
         };
         assert!(run_pattern_scoped_to_record(
@@ -1521,7 +1606,8 @@ mod tests {
         schema
             .expressions
             .insert("forced-use".into(), Expr::Literal("value".into()));
-        assert!(build_keys(&schema, &document)
+        assert!(schema
+            .validate(&document)
             .unwrap_err()
             .to_string()
             .contains("must select nodes"));
@@ -1533,7 +1619,8 @@ mod tests {
         schema
             .expressions
             .insert("forced-use".into(), parse("$missing").unwrap());
-        assert!(build_keys(&schema, &document)
+        assert!(schema
+            .validate(&document)
             .unwrap_err()
             .to_string()
             .contains("@use"));
@@ -1541,11 +1628,11 @@ mod tests {
         schema
             .expressions
             .insert("forced-use".into(), Expr::Literal("constant".into()));
-        assert!(build_keys(&schema, &document).is_ok());
+        assert!(schema.validate(&document).is_ok());
         schema
             .expressions
             .insert("forced-use".into(), parse("value").unwrap());
-        assert!(build_keys(&schema, &document).is_ok());
+        assert!(schema.validate(&document).is_ok());
     }
 
     #[test]
@@ -1680,7 +1767,8 @@ mod tests {
         schema
             .expressions
             .insert("forced-use".into(), Expr::Literal("x".into()));
-        assert!(build_keys(&schema, &document)
+        assert!(schema
+            .validate(&document)
             .unwrap_err()
             .to_string()
             .contains("/@match"));
@@ -1846,5 +1934,101 @@ mod tests {
             let _ = assertion_mut(&mut child);
         })
         .is_err());
+    }
+
+    #[test]
+    fn unit_engine_covers_caps_targets_subjects_messages_and_streaming_paths() {
+        use crate::schema::MemoryResolver;
+        use std::sync::Arc;
+
+        let multi = Schema::from_str(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+                 <pattern id="p1"><rule context="root/item">
+                   <assert test="false()" subject="child">first <name/> <name path="child"/> <value-of select="'v'"/></assert>
+                   <assert test="false()" subject="missing">second</assert>
+                 </rule></pattern>
+                 <pattern id="p2"><rule context="item"><assert test="false()">third</assert></rule></pattern>
+               </schema>"#,
+        )
+        .unwrap();
+        let doc = Document::from_str("<root><item><child/></item></root>").unwrap();
+        assert!(multi
+            .validate_with(
+                &doc,
+                &ValidateOptions::new().with_phase(PhaseSelection::Named("missing".into())),
+            )
+            .is_err());
+        let capped = multi
+            .validate_with(&doc, &ValidateOptions::new().with_max_failures(1))
+            .unwrap();
+        assert_eq!(capped.count_failures(), 1);
+        let full = multi.validate(&doc).unwrap();
+        assert_eq!(full.count_failures(), 3);
+
+        // Parallel pattern error propagation.
+        let par_err = Schema::from_str(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+                 <pattern id="p1"><rule context="root"><assert test="true()">ok</assert></rule></pattern>
+                 <pattern id="p2"><rule context="root"><assert test="(1 div 0) = 0">bad</assert></rule></pattern>
+               </schema>"#,
+        )
+        .unwrap();
+        assert!(par_err
+            .validate_with(&doc, &ValidateOptions::new().with_parallel_patterns(true))
+            .is_err());
+
+        // `pattern/@documents` with node-set, sequence, resolved XML, and resolver error.
+        let resolver = Arc::new(MemoryResolver::new().with("a.xml", "<a/>"));
+        for (binding, docs_expr) in [
+            ("", "@doc"),
+            (" queryBinding=\"xslt2\"", "('a.xml', 'a.xml')"),
+        ] {
+            let s = Schema::from_str_with(
+                &format!(
+                    r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron"{binding}>
+                         <pattern documents="{docs_expr}"><rule context="a"><assert test="true()">ok</assert></rule></pattern>
+                       </schema>"#
+                ),
+                &crate::SchemaOptions::new().with_resolver(resolver.clone()),
+            )
+            .unwrap();
+            assert!(s
+                .validate(&Document::from_str("<root doc='a.xml'/>").unwrap())
+                .is_ok());
+        }
+        let missing_target = Schema::from_str_with(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+                 <pattern documents="'absent.xml'"><rule context="a"><assert test="true()">ok</assert></rule></pattern>
+               </schema>"#,
+            &crate::SchemaOptions::new().with_resolver(resolver),
+        )
+        .unwrap();
+        assert!(missing_target.validate(&doc).is_err());
+
+        // Function item in <value-of> fails atomization.
+        let fn_val = Schema::from_str(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt3">
+                 <pattern><rule context="root"><assert test="false()"><value-of select="true#0"/></assert></rule></pattern>
+               </schema>"#,
+        )
+        .unwrap();
+        assert!(fn_val.validate(&doc).is_err());
+
+        // Streaming record-scoped unclaimed record + record_fired_rules: false + max_failures.
+        let stream_schema = Schema::from_str(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+                 <pattern><rule context="item"><assert test="@ok">bad</assert></rule></pattern>
+               </schema>"#,
+        )
+        .unwrap();
+        let stream_report = stream_schema
+            .validate_streaming(
+                &b"<root><other/><item ok='1'/><item/><item/></root>"[..],
+                &ValidateOptions::new()
+                    .with_record_fired_rules(false)
+                    .with_max_failures(1),
+            )
+            .unwrap();
+        assert_eq!(stream_report.count_failures(), 1);
     }
 }

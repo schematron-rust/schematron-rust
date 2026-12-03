@@ -7,7 +7,7 @@
 | Status | Active |
 | Author and owner | Joel Parker Henderson, maintainer |
 | Canonical location | `AI_STATEMENT.md` at the repository root |
-| License | The same four-way choice as the crate — see §8 |
+| License | The same seven-way choice as the crate — see §8 |
 | Review | At every release that changes the practice described here, and on any trigger in §13 |
 
 **Abstract.** This document discloses how artificial-intelligence tools are

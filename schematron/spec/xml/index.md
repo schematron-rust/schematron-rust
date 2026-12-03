@@ -80,8 +80,14 @@ Handled:
   a CDATA section or other character data there is a parse error. The
   streaming reader uses the same checks. [XML 1.0 §§2.1 and 2.8](https://www.w3.org/TR/2008/REC-xml-20081126/#sec-well-formed)
 - Namespace declarations, including default namespaces and undeclaration
-  (`xmlns=""`), with correct scoping.
-- The five predefined entities and numeric character references.
+  (`xmlns=""`), with correct scoping. Namespaces in XML 1.0 §§2–3 constraints
+  are enforced: prefixes and local names must be non-empty NCNames, prefix
+  unbinding (`xmlns:p=""`) is rejected, the `xml` prefix may only bind to
+  `http://www.w3.org/XML/1998/namespace` (and no other prefix may bind to it),
+  and neither the `xmlns` prefix nor `http://www.w3.org/2000/xmlns/` may be
+  declared.
+- The five predefined entities and legal XML 1.0 numeric character references
+  (`&#...;` and lowercase `&#x...;`, restricted to XML 1.0 §2.2 `Char`).
 - CDATA sections, merged into adjacent text.
 - Comments and processing instructions, preserved as nodes. A comment
   containing `--`, or ending `--->`, is **rejected**: XML 1.0 section 2.5

@@ -72,6 +72,29 @@ fn eval_error(test: &str, document: &str) -> String {
 }
 
 #[test]
+fn distinct_values_rejects_function_items() {
+    let message = eval_error("distinct-values(('text', true#0))", "<a/>");
+    assert_contains!(message, "function item");
+    assert_contains!(message, "distinct-values()");
+}
+
+#[test]
+fn index_of_rejects_function_items_in_either_argument() {
+    for test in ["index-of(('x', true#0), 'x')", "index-of((), true#0)"] {
+        let error = eval_error(test, "<a/>");
+        assert_contains!(error, "function item");
+        assert_contains!(error, "index-of()");
+    }
+}
+
+#[test]
+fn a_function_item_has_no_effective_boolean_value() {
+    let message = eval_error("true#0", "<a/>");
+    assert_contains!(message, "FORG0006");
+    assert_contains!(message, "function item");
+}
+
+#[test]
 fn xpath_three_functions_are_refused_under_earlier_bindings() {
     for binding in ["xslt", "xpath", "xslt2", "xpath2"] {
         let message = compile_error(binding, "count(for-each((1, 2), string-length#1))");

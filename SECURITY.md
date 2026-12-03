@@ -23,4 +23,16 @@ SLA. Reports about malformed-input panics, resource exhaustion, unintended
 file or network access, and incorrect validation that can produce a false
 clean result are all in scope.
 
+## Trust boundaries for resolvers
+
+- **`FileResolver`** (the default) reads local files relative to the schema or
+  instance base URI and refuses `http:`/`https:` URIs, so it assumes the schema
+  and any `document()` / `pattern/@documents` URIs are trusted to name local
+  files.
+- **`DirectoryResolver`** confines all local file resolution to a single
+  canonicalized root directory, refusing `../` escapes, absolute paths outside
+  the root, and symlinks pointing outside the root. Use it (or `MemoryResolver`
+  for zero filesystem access) whenever validating untrusted schemas or
+  documents whose attributes feed `document()` or `pattern/@documents`.
+
 General correctness and feature reports belong in the public issue tracker.

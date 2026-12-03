@@ -46,6 +46,13 @@ impl std::fmt::Display for EvalError {
 
 impl std::error::Error for EvalError {}
 
+/// Evaluates an expression in a boolean context, including Schematron tests.
+pub(crate) fn evaluate_boolean(expr: &Expr, context: &EvalContext<'_>) -> Result<bool, EvalError> {
+    evaluate(expr, context)?
+        .effective_boolean_value()
+        .map_err(EvalError::new)
+}
+
 /// Evaluates an expression.
 ///
 /// # Errors
@@ -119,12 +126,17 @@ pub fn evaluate(expr: &Expr, context: &EvalContext<'_>) -> Result<Value, EvalErr
             for member in members {
                 values.push(evaluate(member, context)?);
             }
-            Ok(Value::Sequence(flatten_into_sequence(values)))
+            bounded_sequence(values)
         }
 
         Expr::Range(from, to) => {
-            let from = evaluate(from, context)?.to_number(context.document);
-            let to = evaluate(to, context)?.to_number(context.document);
+            let from_value = evaluate(from, context)?;
+            let to_value = evaluate(to, context)?;
+            if value_is_empty(&from_value) || value_is_empty(&to_value) {
+                return Ok(Value::Sequence(Vec::new()));
+            }
+            let from = from_value.to_number(context.document);
+            let to = to_value.to_number(context.document);
             Ok(Value::Sequence(range_items(from, to)?))
         }
 
@@ -166,10 +178,7 @@ pub fn evaluate(expr: &Expr, context: &EvalContext<'_>) -> Result<Value, EvalErr
         } => {
             // Only the taken branch is evaluated, so a conditional can guard
             // an expression that would fail on the other side.
-            let holds = evaluate(condition, context)?
-                .effective_boolean_value()
-                .map_err(EvalError::new)?;
-            if holds {
+            if evaluate_boolean(condition, context)? {
                 evaluate(then_branch, context)
             } else {
                 evaluate(else_branch, context)
@@ -286,6 +295,9 @@ pub(crate) fn call_function_item(
             body,
             captured,
         } => {
+            let _call_depth = CallDepthGuard::enter()?;
+            let _scope = SequenceScope::enter()?;
+            spend(1)?;
             let mut scope = captured.clone();
             for (param, value) in params.iter().zip(args) {
                 scope.bind(param.clone(), value);
@@ -320,7 +332,7 @@ pub(crate) fn for_each(
         let result = call_function_item(action, vec![item_to_value(item)], context)?;
         out.push(result);
     }
-    Ok(Value::Sequence(flatten_into_sequence(out)))
+    bounded_sequence(out)
 }
 
 /// `filter($sequence, $predicate)`: keeps the items for which `predicate`'s
@@ -410,7 +422,7 @@ pub(crate) fn for_each_pair(
         let result = call_function_item(f, vec![item_to_value(x), item_to_value(y)], context)?;
         out.push(result);
     }
-    Ok(Value::Sequence(flatten_into_sequence(out)))
+    bounded_sequence(out)
 }
 
 /// `E1 ! E2` — XPath 3.0's simple map operator: evaluates `E2` once for
@@ -458,7 +470,7 @@ fn evaluate_simple_map(
         };
         out.push(evaluate(right, &inner)?);
     }
-    Ok(Value::Sequence(flatten_into_sequence(out)))
+    bounded_sequence(out)
 }
 
 /// A chain is a left fold: `a + b - c` is `(a + b) - c`, evaluated in a loop
@@ -499,16 +511,16 @@ fn apply_binary(
     // would raise an error on nodes the left operand has already ruled out.
     let eager = match op {
         BinaryOp::And => {
-            if !left.to_boolean() {
-                return Ok(Value::Boolean(false));
-            }
-            return Ok(Value::Boolean(evaluate(right, context)?.to_boolean()));
+            return Ok(Value::Boolean(
+                left.effective_boolean_value().map_err(EvalError::new)?
+                    && evaluate_boolean(right, context)?,
+            ));
         }
         BinaryOp::Or => {
-            if left.to_boolean() {
-                return Ok(Value::Boolean(true));
-            }
-            return Ok(Value::Boolean(evaluate(right, context)?.to_boolean()));
+            return Ok(Value::Boolean(
+                left.effective_boolean_value().map_err(EvalError::new)?
+                    || evaluate_boolean(right, context)?,
+            ));
         }
         // `!` evaluates `right` once per item of `left`, each with its own
         // shifted context, rather than evaluating both sides once against
@@ -539,17 +551,19 @@ fn apply_binary(
     let document = context.document;
 
     match eager {
-        Eager::Union => match (left, right) {
-            (Value::NodeSet(a), Value::NodeSet(b)) => {
-                let mut merged = a;
+        Eager::Union => match (into_node_set(left), into_node_set(right)) {
+            (Ok(mut merged), Ok(b)) => {
                 merged.extend(b);
                 Ok(Value::NodeSet(sort_and_deduplicate(merged, document)))
             }
-            (a, b) => Err(EvalError::new(format!(
-                "the union operator | requires two node-sets, but was given a {} and a {}",
-                a.type_name(),
-                b.type_name()
-            ))),
+            (left_result, right_result) => {
+                let left_type = left_result.err().unwrap_or("node-set");
+                let right_type = right_result.err().unwrap_or("node-set");
+                Err(EvalError::new(format!(
+                    "the union operator | requires two node-sets, but was given a \
+                     {left_type} and a {right_type}"
+                )))
+            }
         },
 
         Eager::NodeComparison(op) => compare_by_node(op, &left, &right, document),
@@ -593,10 +607,11 @@ fn apply_binary(
         Eager::Arithmetic(op)
             if matches!(op, BinaryOp::Add | BinaryOp::Subtract)
                 && (lone_temporal(&left).is_some()
+                    || lone_temporal(&right).is_some()
                     || lone_duration(&left).is_some()
                     || lone_duration(&right).is_some()) =>
         {
-            temporal_arithmetic(op, &left, &right)
+            temporal_arithmetic(op, &left, &right, context.implicit_timezone)
         }
 
         Eager::Arithmetic(op)
@@ -645,11 +660,10 @@ fn evaluate_concat(
     document: &Document,
 ) -> Result<Value, EvalError> {
     reject_function_item(op.as_str(), left, right)?;
-    Ok(Value::String(format!(
-        "{}{}",
-        left.to_xpath_string(document),
-        right.to_xpath_string(document)
-    )))
+    let a = left.to_xpath_string(document);
+    let b = right.to_xpath_string(document);
+    check_string_len(a.len().saturating_add(b.len()))?;
+    Ok(Value::String(a + &b))
 }
 
 /// Rejects a function item as either operand of a general comparison.
@@ -679,13 +693,16 @@ fn compare_equality(left: &Value, right: &Value, document: &Document, want_equal
 
     match (left, right) {
         // XPath 2.0: a general comparison involving a sequence is
-        // existential over its atomized items, exactly as it is for a
-        // node-set. Handled first so that every XPath 1.0 arm below is
-        // reached by precisely the values it was written for.
+        // existential over its atomized items, comparing numeric pairs
+        // numerically (preserving NaN != NaN and exact decimals) instead of
+        // collapsing everything to strings.
         (Value::Sequence(_), _) | (_, Value::Sequence(_)) => {
-            let a = comparable_strings(left, document);
-            let b = comparable_strings(right, document);
-            a.iter().any(|left| b.iter().any(|right| test(left, right)))
+            let a = left.clone().into_items();
+            let b = right.clone().into_items();
+            a.iter().any(|x| {
+                b.iter()
+                    .any(|y| general_items_equal(x, y, document) == want_equal)
+            })
         }
 
         (Value::NodeSet(a), Value::NodeSet(b)) => {
@@ -755,15 +772,22 @@ fn compare_relational(op: BinaryOp, left: &Value, right: &Value, document: &Docu
     let left = converted_left.as_ref().unwrap_or(left);
     let right = converted_right.as_ref().unwrap_or(right);
 
+    if matches!(left, Value::Sequence(_)) || matches!(right, Value::Sequence(_)) {
+        let left_items = left.clone().into_items();
+        let right_items = right.clone().into_items();
+        return left_items.iter().any(|a| {
+            right_items
+                .iter()
+                .any(|b| general_items_relational(op, a, b, document))
+        });
+    }
+
     let numbers = |value: &Value| -> Vec<f64> {
         match value {
             Value::NodeSet(nodes) => nodes
                 .iter()
                 .map(|&n| super::value::parse_number(&document.string_value(n)))
                 .collect(),
-            // XPath 2.0: existential over the sequence's items, as for a
-            // node-set.
-            Value::Sequence(items) => items.iter().map(|item| item.to_number(document)).collect(),
             other => vec![other.to_number(document)],
         }
     };
@@ -804,7 +828,7 @@ fn evaluate_for(
         };
         out.push(evaluate(body, &inner)?);
     }
-    Ok(Value::Sequence(flatten_into_sequence(out)))
+    bounded_sequence(out)
 }
 
 /// `some`/`every $v in E satisfies E`.
@@ -831,9 +855,7 @@ fn evaluate_quantified(
             variables: &scope,
             ..context.clone()
         };
-        let holds = evaluate(test, &inner)?
-            .effective_boolean_value()
-            .map_err(EvalError::new)?;
+        let holds = evaluate_boolean(test, &inner)?;
         // Both quantifiers short-circuit on the first decisive item.
         match quantifier {
             Quantifier::Some if holds => return Ok(Value::Boolean(true)),
@@ -907,9 +929,7 @@ fn compare_temporals(
 /// another of the same subtype is a number — how many of the second fit in
 /// the first. Anything else is a type error.
 ///
-/// Months are scaled as whole months, rounding half away from zero, because
-/// XPath 2.0 defines `xs:yearMonthDuration` as an integer number of months
-/// and there is no such thing as half a month.
+/// XPath scales a year-month duration to whole months using its `round()` rule.
 fn scale_duration(
     op: BinaryOp,
     left: &Value,
@@ -934,13 +954,21 @@ fn scale_duration(
                 b.kind().as_str()
             )));
         }
-        return Ok(Value::Number(
-            match a.kind() {
-                DurationKind::YearMonth => as_f64_i64(a.to_months())? / as_f64_i64(b.to_months())?,
-                DurationKind::DayTime => a.to_seconds() / b.to_seconds(),
-            },
-            NumericType::Double,
-        ));
+        let ratio = match a.kind() {
+            DurationKind::YearMonth => {
+                if b.to_months() == 0 {
+                    return Err(EvalError::new("FOAR0001: division by a zero duration"));
+                }
+                as_f64_i64(a.to_months())? / as_f64_i64(b.to_months())?
+            }
+            DurationKind::DayTime => {
+                if b.to_seconds() == 0.0 {
+                    return Err(EvalError::new("FOAR0001: division by a zero duration"));
+                }
+                a.to_seconds() / b.to_seconds()
+            }
+        };
+        return Ok(Value::Number(ratio, NumericType::Double));
     }
 
     // Otherwise one side is a duration and the other must be a number.
@@ -957,21 +985,40 @@ fn scale_duration(
         }
     };
 
-    if factor.is_nan() {
-        return Err(EvalError::new("a duration can only be scaled by a number"));
+    if !factor.is_finite() {
+        return Err(EvalError::new(
+            "FODT0002: a duration can only be scaled by a finite number",
+        ));
     }
-    let factor = if divide { 1.0 / factor } else { factor };
+    if divide && factor == 0.0 {
+        return Err(EvalError::new("FOAR0001: division of a duration by zero"));
+    }
+    let scale = |amount: f64| {
+        if divide {
+            amount / factor
+        } else {
+            amount * factor
+        }
+    };
 
     item(Item::Duration(match duration.kind() {
         DurationKind::YearMonth => {
-            let months = as_f64_i64(duration.to_months())? * factor;
-            // `NaN` was refused above; an infinite or out of range result has no
-            // month count, and no fallback is declared for it (RCA-DECL-5).
-            let rounded = numeric::f64_to_i64(months.abs().round().copysign(months))
-                .ok_or_else(month_overflow)?;
+            let months = scale(as_f64_i64(duration.to_months())?);
+            // An infinite or out of range result has no month count, and no
+            // fallback is declared for it (RCA-DECL-5).
+            let rounded =
+                numeric::f64_to_i64(numeric::round_half_up(months)).ok_or_else(month_overflow)?;
             Duration::from_months(rounded)
         }
-        DurationKind::DayTime => Duration::from_seconds(duration.to_seconds() * factor),
+        DurationKind::DayTime => {
+            let scaled = scale(duration.to_seconds());
+            if !scaled.is_finite() {
+                return Err(EvalError::new(
+                    "FODT0002: scaled day-time duration is outside the finite range",
+                ));
+            }
+            Duration::from_seconds(scaled)
+        }
     }))
 }
 
@@ -1192,22 +1239,35 @@ fn numeric_type_matches(ty: NumericType, local: &str) -> bool {
 /// Reading the lexical form is what XML Schema specifies for untyped input,
 /// and untyped is what a Schematron schema nearly always has in front of it.
 pub(super) fn cast_item(item: &Item, type_name: &str, document: &Document) -> Result<Item, String> {
+    if matches!(item, Item::Function(_)) {
+        return Err("FOTY0013: a function item cannot be cast".to_string());
+    }
     let local = type_name.rsplit(':').next().unwrap_or(type_name);
     let text = item.to_xpath_string(document);
     let reject = || format!("{text:?} cannot be cast to {type_name}");
 
     Ok(match local {
         "string" | "untypedAtomic" | "anyAtomicType" => Item::String(text),
-        "boolean" => match text.trim() {
-            "true" | "1" => Item::Boolean(true),
-            "false" | "0" => Item::Boolean(false),
-            _ => return Err(reject()),
+        "boolean" => match item {
+            Item::Number(n, _) => Item::Boolean(!n.is_nan() && *n != 0.0),
+            _ => match text.trim() {
+                "true" | "1" => Item::Boolean(true),
+                "false" | "0" => Item::Boolean(false),
+                _ => return Err(reject()),
+            },
         },
         "double" | "float" => {
-            let number = super::value::parse_number(&text);
-            if number.is_nan() && text.trim() != "NaN" {
-                return Err(reject());
-            }
+            let number = match item {
+                Item::Boolean(b) => {
+                    if *b {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                }
+                Item::Number(n, _) => *n,
+                _ => parse_xsd_double(&text).ok_or_else(reject)?,
+            };
             let numeric_type = if local == "float" {
                 NumericType::Float
             } else {
@@ -1219,7 +1279,16 @@ pub(super) fn cast_item(item: &Item, type_name: &str, document: &Document) -> Re
         // double, so `xs:decimal('0.1')` is exactly 0.1. A value too large
         // for the representation is refused, as XPath 2.0's FOCA0001 does.
         "decimal" => {
-            let exact = super::decimal::parse_lexical(&text).ok_or_else(reject)?;
+            let exact = match item {
+                Item::Boolean(b) => {
+                    if *b {
+                        rust_decimal::Decimal::ONE
+                    } else {
+                        rust_decimal::Decimal::ZERO
+                    }
+                }
+                _ => super::decimal::parse_lexical(&text).ok_or_else(reject)?,
+            };
             super::decimal::Exact {
                 value: exact,
                 integer: false,
@@ -1227,13 +1296,27 @@ pub(super) fn cast_item(item: &Item, type_name: &str, document: &Document) -> Re
             .into_item()
         }
         "integer" | "long" | "int" | "short" | "byte" => {
-            let number = super::value::parse_number(&text);
-            if number.is_nan() || number.fract() != 0.0 {
-                return Err(reject());
-            }
-            let exact = super::decimal::parse_lexical(&text).ok_or_else(reject)?;
+            let exact = match item {
+                Item::Boolean(b) => {
+                    if *b {
+                        rust_decimal::Decimal::ONE
+                    } else {
+                        rust_decimal::Decimal::ZERO
+                    }
+                }
+                Item::Number(n, ty) => {
+                    if let Some(exact) = Exact::of(*ty) {
+                        exact.value.trunc().normalize()
+                    } else {
+                        rust_decimal::Decimal::try_from(n.trunc())
+                            .map_err(|_| reject())?
+                            .normalize()
+                    }
+                }
+                _ => parse_xsd_integer(&text).ok_or_else(reject)?,
+            };
             super::decimal::Exact {
-                value: exact.trunc().normalize(),
+                value: exact,
                 integer: true,
             }
             .into_item()
@@ -1261,6 +1344,38 @@ pub(super) fn cast_item(item: &Item, type_name: &str, document: &Document) -> Re
         ),
         other => return Err(format!("{other} is not a type this crate can cast to")),
     })
+}
+
+/// Parses an XML Schema `xs:double` / `xs:float` lexical value: optional sign,
+/// decimal digits with optional exponent, or `INF`, `+INF`, `-INF`, `NaN`.
+fn parse_xsd_double(text: &str) -> Option<f64> {
+    let trimmed = text.trim_matches(crate::xml::is_xml_space);
+    match trimmed {
+        "INF" | "+INF" => Some(f64::INFINITY),
+        "-INF" => Some(f64::NEG_INFINITY),
+        "NaN" => Some(f64::NAN),
+        _ => {
+            if trimmed.is_empty()
+                || !trimmed
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.' | b'e' | b'E'))
+            {
+                return None;
+            }
+            trimmed.parse::<f64>().ok()
+        }
+    }
+}
+
+/// Parses a strict XML Schema `xs:integer` lexical value: optional sign and
+/// one or more ASCII digits, with no decimal point or exponent.
+fn parse_xsd_integer(text: &str) -> Option<rust_decimal::Decimal> {
+    let trimmed = text.trim_matches(crate::xml::is_xml_space);
+    let unsigned = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
+    if unsigned.is_empty() || !unsigned.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    super::decimal::parse_lexical(trimmed)
 }
 
 /// Joins a cast's framing to the specific reason it failed.
@@ -1343,7 +1458,12 @@ fn lone_duration(value: &Value) -> Option<Duration> {
 /// durations of different subtypes — is a type error rather than a number,
 /// because XPath 2.0 gives it no meaning and inventing one would hide a
 /// mistake. See `spec/xpath2/`.
-fn temporal_arithmetic(op: BinaryOp, left: &Value, right: &Value) -> Result<Value, EvalError> {
+fn temporal_arithmetic(
+    op: BinaryOp,
+    left: &Value,
+    right: &Value,
+    implicit_timezone: i32,
+) -> Result<Value, EvalError> {
     let subtract = op == BinaryOp::Subtract;
     let item = |item: Item| Ok(Value::Sequence(vec![item]));
 
@@ -1371,29 +1491,19 @@ fn temporal_arithmetic(op: BinaryOp, left: &Value, right: &Value) -> Result<Valu
             }
             // An instant too far from the epoch to be an exact `f64` has no
             // difference to report, and no fallback is declared for it.
-            let (Some(a), Some(b)) = (a.to_seconds(), b.to_seconds()) else {
+            let (Some(a), Some(b)) = (
+                a.to_seconds_in(implicit_timezone),
+                b.to_seconds_in(implicit_timezone),
+            ) else {
                 return Err(temporal_range());
             };
             item(Item::Duration(Duration::from_seconds(a - b)))
         }
 
         // date +/- duration, moving the date.
-        (Some(temporal), None, _, Some(duration)) => {
-            let signed = if subtract { -1 } else { 1 };
-            item(Item::Temporal(match duration.kind() {
-                DurationKind::YearMonth => {
-                    let months = duration
-                        .to_months()
-                        .checked_mul(i64::from(signed))
-                        .ok_or_else(month_overflow)?;
-                    add_months(&temporal, months).ok_or_else(temporal_range)?
-                }
-                DurationKind::DayTime => {
-                    add_seconds(&temporal, duration.to_seconds() * f64::from(signed))
-                        .ok_or_else(temporal_range)?
-                }
-            }))
-        }
+        (Some(temporal), None, _, Some(duration)) => item(Item::Temporal(
+            add_duration_to_temporal(&temporal, &duration, subtract)?,
+        )),
 
         // duration +/- duration, of the same subtype.
         (None, None, Some(a), Some(b)) => {
@@ -1425,22 +1535,40 @@ fn temporal_arithmetic(op: BinaryOp, left: &Value, right: &Value) -> Result<Valu
         }
 
         // duration + date is legal in XPath 2.0; the operands commute.
-        (None, Some(temporal), Some(duration), None) if !subtract => {
-            item(Item::Temporal(match duration.kind() {
-                DurationKind::YearMonth => {
-                    add_months(&temporal, duration.to_months()).ok_or_else(temporal_range)?
-                }
-                DurationKind::DayTime => {
-                    add_seconds(&temporal, duration.to_seconds()).ok_or_else(temporal_range)?
-                }
-            }))
-        }
+        (None, Some(temporal), Some(duration), None) if !subtract => item(Item::Temporal(
+            add_duration_to_temporal(&temporal, &duration, false)?,
+        )),
 
         _ => Err(EvalError::new(format!(
             "`{}` has no meaning for these operands; see spec/xpath2/ for the \
              date and duration arithmetic that is defined",
             op.as_str()
         ))),
+    }
+}
+
+/// Moves `temporal` by `duration` (subtracting when `subtract` is true).
+fn add_duration_to_temporal(
+    temporal: &Temporal,
+    duration: &Duration,
+    subtract: bool,
+) -> Result<Temporal, EvalError> {
+    let signed = if subtract { -1 } else { 1 };
+    match duration.kind() {
+        DurationKind::YearMonth => {
+            if temporal.kind() == TemporalKind::Time {
+                return Err(EvalError::new(
+                    "cannot add or subtract an xs:yearMonthDuration and an xs:time",
+                ));
+            }
+            let months = duration
+                .to_months()
+                .checked_mul(i64::from(signed))
+                .ok_or_else(month_overflow)?;
+            add_months(temporal, months).ok_or_else(temporal_range)
+        }
+        DurationKind::DayTime => add_seconds(temporal, duration.to_seconds() * f64::from(signed))
+            .ok_or_else(temporal_range),
     }
 }
 
@@ -1491,7 +1619,17 @@ fn compare_by_value(
 
     let a = single(&left_items, "left")?;
     let b = single(&right_items, "right")?;
-    let ordering = compare_items(&a, &b, op, document, implicit_timezone)?;
+    if matches!(op, BinaryOp::ValueEqual | BinaryOp::ValueNotEqual) {
+        if let (Item::Duration(x), Item::Duration(y)) = (&a, &b) {
+            let equal = x == y;
+            return Ok(Value::Boolean(if op == BinaryOp::ValueEqual {
+                equal
+            } else {
+                !equal
+            }));
+        }
+    }
+    let ordering = compare_items(a, b, op, document, implicit_timezone)?;
 
     Ok(Value::Boolean(match op {
         BinaryOp::ValueEqual => ordering == Some(std::cmp::Ordering::Equal),
@@ -1519,46 +1657,41 @@ fn compare_by_value(
 /// `None` means the two are incomparable but not an error, which happens only
 /// for NaN.
 fn compare_items(
-    a: &Item,
-    b: &Item,
+    a: Item,
+    b: Item,
     op: BinaryOp,
     document: &Document,
     implicit_timezone: i32,
 ) -> Result<Option<std::cmp::Ordering>, EvalError> {
-    // A node atomizes to its string value, which is untyped and therefore
-    // compares as a string — the rule that makes `@n eq 1` an error.
-    let atomize = |item: &Item| -> Item {
-        match item {
-            Item::Node(node) => Item::String(document.string_value(*node)),
-            other => other.clone(),
-        }
-    };
-    let (a, b) = (atomize(a), atomize(b));
+    let (a, b) = (a.atomize_node(document), b.atomize_node(document));
 
-    match (&a, &b) {
+    compare_atomic_items(&a, &b, implicit_timezone).map_err(|(left, right)| {
+        EvalError::new(format!(
+            "`{}` compares a {left} with a {right}, and a value comparison requires the \
+             same type on both sides. Everything in an XML document is untyped \
+             and so counts as a string; cast it, or use `{}`, which coerces.",
+            op.as_str(),
+            general_counterpart(op)
+        ))
+    })
+}
+
+/// Orders atomized operands. Incomparable types are an error for value
+/// comparisons and a non-match for `index-of()`. NaN is unordered.
+pub(super) fn compare_atomic_items(
+    a: &Item,
+    b: &Item,
+    implicit_timezone: i32,
+) -> Result<Option<Ordering>, (&'static str, &'static str)> {
+    match (a, b) {
         (Item::String(x), Item::String(y)) => Ok(Some(x.cmp(y))),
-        (Item::Number(_, tx), Item::Number(_, ty))
-            if Exact::of(*tx).is_some() && Exact::of(*ty).is_some() =>
-        {
-            Ok(Exact::of(*tx)
-                .zip(Exact::of(*ty))
-                .map(|(x, y)| x.value.cmp(&y.value)))
-        }
-        (Item::Number(x, _), Item::Number(y, _)) => Ok(x.partial_cmp(y)),
+        (Item::Number(x, tx), Item::Number(y, ty)) => Ok(numeric::compare((*x, *tx), (*y, *ty))),
         (Item::Boolean(x), Item::Boolean(y)) => Ok(Some(x.cmp(y))),
         (Item::Temporal(x), Item::Temporal(y)) if x.kind() == y.kind() => {
             Ok(x.compare_in(y, implicit_timezone))
         }
         (Item::Duration(x), Item::Duration(y)) if x.kind() == y.kind() => Ok(x.partial_cmp(y)),
-        _ => Err(EvalError::new(format!(
-            "`{}` compares a {} with a {}, and a value comparison requires the \
-             same type on both sides. Everything in an XML document is untyped \
-             and so counts as a string; cast it, or use `{}`, which coerces.",
-            op.as_str(),
-            a.type_name(),
-            b.type_name(),
-            general_counterpart(op)
-        ))),
+        _ => Err((a.type_name(), b.type_name())),
     }
 }
 
@@ -1630,6 +1763,13 @@ fn temporal_operands(
     let mut out = Vec::new();
     for item in value.clone().into_items() {
         if let Some(temporal) = item.as_temporal() {
+            if temporal.kind() != kind {
+                return Err(EvalError::new(format!(
+                    "cannot compare a {} with a {}",
+                    kind.as_str(),
+                    temporal.kind().as_str()
+                )));
+            }
             out.push(*temporal);
             continue;
         }
@@ -1674,10 +1814,71 @@ fn temporal_kind_of(left: &Value, right: &Value) -> TemporalKind {
 /// pattern, so a thread-local is the right scope, and it is touched only by
 /// these rare constructs rather than on the hot path.
 const MAX_SEQUENCE_WORK: u64 = 10_000_000;
+const MAX_CALL_DEPTH: usize = 64;
+const MAX_SEQUENCE_ITEMS: usize = 1_000_000;
+
+/// Maximum byte length produced by XPath string-building operations (16 MiB).
+pub(crate) const MAX_STRING_BYTES: usize = 16 * 1024 * 1024;
 
 thread_local! {
     static SEQUENCE_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static SEQUENCE_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static CALL_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Guards recursive calls to inline function items against overflowing the stack.
+struct CallDepthGuard;
+
+impl CallDepthGuard {
+    fn enter() -> Result<Self, EvalError> {
+        CALL_DEPTH.with(|depth| {
+            let current = depth.get();
+            if current >= MAX_CALL_DEPTH {
+                return Err(EvalError::new(format!(
+                    "inline function calls are nested more than {MAX_CALL_DEPTH} levels deep"
+                )));
+            }
+            depth.set(current + 1);
+            Ok(Self)
+        })
+    }
+}
+
+impl Drop for CallDepthGuard {
+    fn drop(&mut self) {
+        CALL_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
+/// Refuses string-building results that would exceed [`MAX_STRING_BYTES`].
+pub(crate) fn check_string_len(len: usize) -> Result<(), EvalError> {
+    if len > MAX_STRING_BYTES {
+        return Err(EvalError::new(format!(
+            "string result of {len} bytes exceeds the limit of {MAX_STRING_BYTES} bytes"
+        )));
+    }
+    Ok(())
+}
+
+fn value_item_count(value: &Value) -> usize {
+    match value {
+        Value::Sequence(items) => items.len(),
+        Value::NodeSet(nodes) => nodes.len(),
+        _ => 1,
+    }
+}
+
+fn bounded_sequence(values: Vec<Value>) -> Result<Value, EvalError> {
+    let total = values
+        .iter()
+        .map(value_item_count)
+        .fold(0_usize, usize::saturating_add);
+    if total > MAX_SEQUENCE_ITEMS {
+        return Err(EvalError::new(format!(
+            "a sequence of {total} items exceeds the limit of {MAX_SEQUENCE_ITEMS}"
+        )));
+    }
+    Ok(Value::Sequence(flatten_into_sequence(values)))
 }
 
 /// Enters a multiplying construct, starting a fresh budget at the outermost
@@ -1742,7 +1943,7 @@ fn spend_len(len: usize) -> Result<(), EvalError> {
         .and_then(spend)
 }
 
-const MAX_RANGE: f64 = 1_000_000.0;
+const MAX_RANGE: u64 = 1_000_000;
 
 /// The items of `from to to`, ascending.
 ///
@@ -1759,12 +1960,20 @@ fn range_items(from: f64, to: f64) -> Result<Vec<Item>, EvalError> {
     if from > to {
         return Ok(Vec::new());
     }
+    // Step in exact `i64` rather than `f64 += 1.0`, which cannot advance
+    // once `|current| >= 2^53` and would loop forever.
+    let (Some(start), Some(end)) = (numeric::f64_to_i64(from), numeric::f64_to_i64(to)) else {
+        return Err(EvalError::new(
+            "the bounds of a `to` range are outside the exact integer range",
+        ));
+    };
 
     // A range is materialised, so an absurd one would exhaust memory.
-    if to - from >= MAX_RANGE {
+    let span = end.abs_diff(start);
+    if span >= MAX_RANGE {
         return Err(EvalError::new(format!(
-            "a `to` range of {} items exceeds the limit of {MAX_RANGE:.0}",
-            to - from + 1.0
+            "a `to` range of {} items exceeds the limit of {MAX_RANGE}",
+            span.saturating_add(1)
         )));
     }
 
@@ -1772,40 +1981,54 @@ fn range_items(from: f64, to: f64) -> Result<Vec<Item>, EvalError> {
     // fresh budget rather than drawing on one that was never opened, and a
     // range inside a `for` shares that loop's budget.
     let _scope = SequenceScope::enter()?;
-    // `to - from` is below `MAX_RANGE` here, so the count is a small whole number.
-    let count = numeric::f64_to_u64(to - from + 1.0).ok_or_else(over_budget)?;
-    spend(count)?;
+    // `span < MAX_RANGE`, so `span + 1` cannot overflow `u64`.
+    spend(span + 1)?;
 
     let mut items = Vec::new();
-    let mut current = from;
-    while current <= to {
-        // XPath 2.0 types a range's items as `xs:integer`. `current` is
-        // integral here; fallback: `xs:double`, for a bound beyond the
-        // `i64` range, where no exact integer could be formed anyway.
-        let numeric_type = numeric::f64_to_i64(current).map_or(NumericType::Double, |integer| {
-            NumericType::Integer(rust_decimal::Decimal::from(integer))
-        });
-        items.push(Item::Number(current, numeric_type));
-        current += 1.0;
+    for integer in start..=end {
+        items.push(
+            Exact {
+                value: rust_decimal::Decimal::from(integer),
+                integer: true,
+            }
+            .into_item(),
+        );
     }
     Ok(items)
 }
 
-/// The string values a value contributes to a general comparison.
+/// General equality (`=` / `!=`) between two atomized sequence items.
 ///
-/// A sequence or node-set contributes one per item; a scalar contributes one.
-fn comparable_strings(value: &Value, document: &Document) -> Vec<String> {
-    match value {
-        Value::Sequence(items) => items
-            .iter()
-            .map(|item| item.to_xpath_string(document))
-            .collect(),
-        Value::NodeSet(nodes) => nodes
-            .iter()
-            .map(|&node| document.string_value(node))
-            .collect(),
-        other => vec![other.to_xpath_string(document)],
+/// Numeric pairs (and a number compared against an untyped XML node) compare
+/// numerically so `NaN = NaN` is false and exact decimals keep full precision.
+fn general_items_equal(left: &Item, right: &Item, document: &Document) -> bool {
+    match (left, right) {
+        (Item::Number(a, at), Item::Number(b, bt)) => {
+            numeric::compare((*a, *at), (*b, *bt)) == Some(Ordering::Equal)
+        }
+        (Item::Number(n, nt), Item::Node(node)) | (Item::Node(node), Item::Number(n, nt)) => {
+            let text = document.string_value(*node);
+            if let Some(exact) = Exact::of(*nt) {
+                decimal::parse_lexical(&text).is_some_and(|parsed| parsed == exact.value)
+            } else {
+                super::value::parse_number(&text) == *n
+            }
+        }
+        (Item::Boolean(a), Item::Boolean(b)) => a == b,
+        _ => left.to_xpath_string(document) == right.to_xpath_string(document),
     }
+}
+
+/// General relational comparison (`<`, `<=`, `>`, `>=`) between two sequence
+/// items, keeping exact decimal precision when both items are exact numbers.
+fn general_items_relational(op: BinaryOp, left: &Item, right: &Item, document: &Document) -> bool {
+    let ordering = match (left, right) {
+        (Item::Number(a, at), Item::Number(b, bt)) => numeric::compare((*a, *at), (*b, *bt)),
+        _ => left
+            .to_number(document)
+            .partial_cmp(&right.to_number(document)),
+    };
+    ordering.is_some_and(|ord| ordering_satisfies(op, ord))
 }
 
 /// Sorts a node-set into document order and removes duplicates.
@@ -1830,39 +2053,116 @@ fn sort_and_deduplicate(mut nodes: Vec<NodeId>, document: &Document) -> Vec<Node
 /// (`self::node()`, unpredicated, with no further steps) — anything
 /// wanting an axis to walk is an error, because there is no node to walk
 /// it from.
+fn value_is_empty(value: &Value) -> bool {
+    match value {
+        Value::NodeSet(nodes) => nodes.is_empty(),
+        Value::Sequence(items) => items.is_empty(),
+        _ => false,
+    }
+}
+
+/// Extracts all nodes from a `Value::NodeSet` or a node-only `Value::Sequence`.
+fn into_node_set(value: Value) -> Result<Vec<NodeId>, &'static str> {
+    match value {
+        Value::NodeSet(nodes) => Ok(nodes),
+        Value::Sequence(items) => items
+            .into_iter()
+            .map(|item| match item {
+                Item::Node(node) => Ok(node),
+                other => Err(other.type_name()),
+            })
+            .collect(),
+        other => Err(other.type_name()),
+    }
+}
+
 fn evaluate_path_or_context_item(
     path: &PathExpr,
     context: &EvalContext<'_>,
 ) -> Result<Value, EvalError> {
     if let Some(item) = &context.context_item {
         if matches!(path.start, PathStart::Context) {
-            return if is_bare_context_item_step(&path.steps) {
-                Ok(item_to_value(item.clone()))
-            } else {
-                Err(EvalError::new(format!(
+            return match path.steps.as_slice() {
+                [Step {
+                    axis: Axis::SelfAxis,
+                    node_test: NodeTest::AnyNode,
+                    predicates,
+                }] => {
+                    if predicates.is_empty() {
+                        Ok(item_to_value(item.clone()))
+                    } else {
+                        let mut items = vec![item.clone()];
+                        for predicate in predicates {
+                            items = filter_items_by_predicate(items, predicate, context)?;
+                        }
+                        Ok(Value::Sequence(items))
+                    }
+                }
+                _ => Err(EvalError::new(format!(
                     "this step needs the context item to be a node, but it is a {} \
                      — the simple map operator `!` is mapping over a sequence that \
                      is not all nodes",
                     item.type_name()
-                )))
+                ))),
             };
+        }
+    }
+    if path.steps.is_empty() {
+        if let PathStart::Expr(expr, predicates) = &path.start {
+            let value = evaluate(expr, context)?;
+            if let Value::NodeSet(nodes) = value {
+                let mut nodes = sort_and_deduplicate(nodes, context.document);
+                for predicate in predicates {
+                    nodes = filter_by_predicate(nodes, predicate, context)?;
+                }
+                return Ok(Value::NodeSet(nodes));
+            }
+            if !context.version.is_v2() {
+                return Err(EvalError::new(format!(
+                    "a path can only continue from a node-set, but the left side is a {}",
+                    value.type_name()
+                )));
+            }
+            let mut items = value.into_items();
+            for predicate in predicates {
+                items = filter_items_by_predicate(items, predicate, context)?;
+            }
+            return Ok(Value::Sequence(items));
         }
     }
     Ok(Value::NodeSet(evaluate_path(path, context)?))
 }
 
-/// Whether `steps` is exactly what a bare `.` parses to: `self::node()`,
-/// once, with no predicates. The only shape a relative path may take when
-/// the context item is not a node — see [`evaluate_path_or_context_item`].
-fn is_bare_context_item_step(steps: &[Step]) -> bool {
-    matches!(
-        steps,
-        [Step {
-            axis: Axis::SelfAxis,
-            node_test: NodeTest::AnyNode,
-            predicates,
-        }] if predicates.is_empty()
-    )
+/// Applies one predicate to an XPath 2.0+ item sequence, preserving item types
+/// and order.
+fn filter_items_by_predicate(
+    items: Vec<Item>,
+    predicate: &Expr,
+    context: &EvalContext<'_>,
+) -> Result<Vec<Item>, EvalError> {
+    let size = items.len();
+    let mut kept = Vec::new();
+    for (index, item) in items.into_iter().enumerate() {
+        let mut inner = EvalContext {
+            position: index + 1,
+            size,
+            ..context.clone()
+        };
+        match &item {
+            Item::Node(node) => {
+                inner.node = *node;
+                inner.context_item = None;
+            }
+            _ => {
+                inner.context_item = Some(item.clone());
+            }
+        }
+        let value = evaluate(predicate, &inner)?;
+        if predicate_matches(&value, index + 1)? {
+            kept.push(item);
+        }
+    }
+    Ok(kept)
 }
 
 fn evaluate_path(path: &PathExpr, context: &EvalContext<'_>) -> Result<Vec<NodeId>, EvalError> {
@@ -1874,17 +2174,32 @@ fn evaluate_path(path: &PathExpr, context: &EvalContext<'_>) -> Result<Vec<NodeI
         PathStart::Context => vec![context.node],
         PathStart::Expr(expr, predicates) => {
             let value = evaluate(expr, context)?;
-            let Value::NodeSet(nodes) = value else {
-                return Err(EvalError::new(format!(
-                    "a path can only continue from a node-set, but the left side is a {}",
-                    value.type_name()
-                )));
-            };
-            let mut nodes = sort_and_deduplicate(nodes, context.document);
-            for predicate in predicates {
-                nodes = filter_by_predicate(nodes, predicate, context)?;
+            match value {
+                Value::NodeSet(nodes) => {
+                    let mut nodes = sort_and_deduplicate(nodes, context.document);
+                    for predicate in predicates {
+                        nodes = filter_by_predicate(nodes, predicate, context)?;
+                    }
+                    nodes
+                }
+                Value::Sequence(mut items) => {
+                    for predicate in predicates {
+                        items = filter_items_by_predicate(items, predicate, context)?;
+                    }
+                    let nodes = into_node_set(Value::Sequence(items)).map_err(|type_name| {
+                        EvalError::new(format!(
+                            "a path can only continue from a node-set, but the left side is a {type_name}"
+                        ))
+                    })?;
+                    sort_and_deduplicate(nodes, context.document)
+                }
+                other => {
+                    return Err(EvalError::new(format!(
+                        "a path can only continue from a node-set, but the left side is a {}",
+                        other.type_name()
+                    )))
+                }
             }
-            nodes
         }
     };
 
@@ -1921,13 +2236,17 @@ fn evaluate_step(
     Ok(sort_and_deduplicate(output, document))
 }
 
-/// Whether the number `n` of a numeric predicate names the one-based `position`.
-///
-/// A position above 2^53 has no exact `f64` to compare with, so it is refused
-/// rather than compared as a rounded number.
-fn position_matches(n: f64, position: usize) -> Result<bool, EvalError> {
+/// A single numeric item selects by position. All other predicates use their
+/// effective boolean value, which can itself be a type error.
+fn predicate_matches(value: &Value, position: usize) -> Result<bool, EvalError> {
+    let Some((number, ty)) = value.singleton_number() else {
+        return value.effective_boolean_value().map_err(EvalError::new);
+    };
+    if let Some(exact) = Exact::of(ty) {
+        return Ok(exact.value == rust_decimal::Decimal::from(position));
+    }
     numeric::usize_to_f64(position)
-        .map(|position| (n - position).abs() < f64::EPSILON)
+        .map(|position| number == position)
         .ok_or_else(|| EvalError::new("a context position is too large to compare with a number"))
 }
 
@@ -1942,12 +2261,8 @@ fn filter_by_predicate(
     // Positions count from 1 and never pass `size`, so none can overflow.
     for (position, node) in (1..=size).zip(nodes) {
         let inner = context.focus(node, position, size);
-        // A numeric predicate is shorthand for `position() = n`.
-        let keep = evaluate(predicate, &inner).and_then(|value| match value {
-            Value::Number(n, _) => position_matches(n, position),
-            other => Ok(other.to_boolean()),
-        })?;
-        if keep {
+        let value = evaluate(predicate, &inner)?;
+        if predicate_matches(&value, position)? {
             kept.push(node);
         }
     }
@@ -2116,9 +2431,13 @@ pub(crate) fn matches_node_test(
             if kind != principal_kind(axis) {
                 return false;
             }
-            // On the namespace axis the "name" of a node is its prefix.
+            // On the namespace axis the "name" of a node is its prefix, in no
+            // namespace: a prefixed name test (`namespace::p:foo`) or non-empty
+            // EQName (`namespace::Q{urn:x}foo`) matches no namespace node.
             if axis == Axis::Namespace {
-                return document.name(node).is_some_and(|n| n.local == name.local);
+                return name.prefix.is_none()
+                    && name.uri.as_deref().is_none_or(str::is_empty)
+                    && document.name(node).is_some_and(|n| n.local == name.local);
             }
             // An EQName (`Q{uri}local`) already carries its namespace URI —
             // nothing to resolve — and treats an empty braced URI literal
@@ -2406,6 +2725,7 @@ mod tests {
         assert_eq!(text(DOC, "b[2]"), "two");
         assert_eq!(text(DOC, "b[last()]"), "two");
         assert_eq!(number(DOC, "count(b[position() = 1])"), 1.0);
+        assert_eq!(number(DOC, "count(b[0.9999999999999999])"), 0.0);
     }
 
     #[test]
@@ -2516,6 +2836,13 @@ mod tests {
         assert_eq!(number(DOC, "ceiling(1.1)"), 2.0);
         assert_eq!(number(DOC, "round(1.5)"), 2.0);
         assert_eq!(number(DOC, "round(-1.5)"), -1.0);
+        assert_eq!(number(DOC, "1 div round(-0.5)"), f64::NEG_INFINITY);
+        assert_eq!(number(DOC, "1 div round(-0)"), f64::NEG_INFINITY);
+        assert_eq!(number(DOC, "round(0.49999999999999994)"), 0.0);
+        assert_eq!(
+            number(DOC, "round(4503599627370497)"),
+            4_503_599_627_370_497.0
+        );
     }
 
     #[test]
@@ -2670,10 +2997,6 @@ mod tests {
 
         assert!(siblings(&document, attribute, true).is_empty());
         assert!(siblings(&document, root, true).is_empty());
-        assert_eq!(
-            comparable_strings(&Value::NodeSet(vec![element]), &document),
-            [""]
-        );
         assert!(!matches_node_test(
             &document,
             p_element,
@@ -2846,13 +3169,13 @@ mod tests {
         let time = Value::Sequence(vec![Item::Temporal(
             Temporal::parse("12:00:00", TemporalKind::Time).unwrap(),
         )]);
-        assert!(temporal_arithmetic(BinaryOp::Add, &date, &later).is_err());
-        assert!(temporal_arithmetic(BinaryOp::Subtract, &date, &time).is_err());
+        assert!(temporal_arithmetic(BinaryOp::Add, &date, &later, 0).is_err());
+        assert!(temporal_arithmetic(BinaryOp::Subtract, &date, &time, 0).is_err());
         let day = Value::Sequence(vec![Item::Duration(Duration::from_seconds(86_400.0))]);
         let month = Value::Sequence(vec![Item::Duration(Duration::from_months(1))]);
-        assert!(temporal_arithmetic(BinaryOp::Add, &day, &month).is_err());
-        assert!(temporal_arithmetic(BinaryOp::Subtract, &day, &date).is_err());
-        assert!(temporal_arithmetic(BinaryOp::Add, &day, &date).is_ok());
+        assert!(temporal_arithmetic(BinaryOp::Add, &day, &month, 0).is_err());
+        assert!(temporal_arithmetic(BinaryOp::Subtract, &day, &date, 0).is_err());
+        assert!(temporal_arithmetic(BinaryOp::Add, &day, &date, 0).is_ok());
 
         assert!(std::panic::catch_unwind(|| {
             let _ = compare_by_node(
@@ -3010,10 +3333,15 @@ mod tests {
 
     #[cfg(target_pointer_width = "64")]
     #[test]
-    fn a_numeric_predicate_beyond_2_pow_53_has_no_exact_position() {
-        assert!(position_matches(3.0, 3).unwrap());
-        assert!(!position_matches(3.0, 4).unwrap());
-        assert!(position_matches(3.0, (1_usize << 53) + 1).is_err());
+    fn positions_beyond_2_pow_53_can_be_compared_with_exact_numbers() {
+        let position = (1_usize << 53) + 1;
+        let double = Value::Number(3.0, NumericType::Double);
+        assert!(predicate_matches(&double, position).is_err());
+        let exact = Exact {
+            value: rust_decimal::Decimal::from(position),
+            integer: true,
+        };
+        assert!(predicate_matches(&exact.into_value(), position).unwrap());
     }
 
     #[test]
@@ -3038,6 +3366,7 @@ mod tests {
             "for $i in (1, 2) return $i",
             "some $i in (1, 2) satisfies true()",
             "1 to 2",
+            "(function($x) { $x })(1)",
         ] {
             let expression = parse(source).unwrap();
             SEQUENCE_DEPTH.with(|depth| depth.set(u32::MAX));
@@ -3054,5 +3383,126 @@ mod tests {
     #[test]
     fn a_range_with_equal_infinite_bounds_has_no_countable_length() {
         assert!(range_items(f64::INFINITY, f64::INFINITY).is_err());
+    }
+
+    #[test]
+    fn unit_eval_covers_higher_order_comparisons_ranges_and_axes() {
+        let document = Document::from_str(r#"<r xmlns:p="urn:p"><a/><b/></r>"#).unwrap();
+        let variables = Variables::new();
+        let namespaces = Namespaces::new();
+        let root = document.document_element().unwrap();
+        let ctx = EvalContext::new(&document, root, &variables, &namespaces)
+            .with_version(XPathVersion::V3);
+
+        for ok in [
+            "for-each((1, 2), function($x) { $x + 1 })",
+            "for-each((1, 2), string#1)",
+            "filter((1, 2, 3), function($x) { $x > 1 })",
+            "fold-left((1, 2), 0, function($a, $b) { $a + $b })",
+            "fold-right((1, 2), 0, function($a, $b) { $a + $b })",
+            "for-each-pair((1, 2), (3, 4), function($a, $b) { $a + $b })",
+            "a ! name(.)",
+            "for $i in (1, 2) return $i + 1",
+            "some $i in (1, 2) satisfies $i = 2",
+            "some $i in (1, 2) satisfies false()",
+            "every $i in (1, 2) satisfies $i = 1",
+            "every $i in (1, 2) satisfies true()",
+            "5 to 1",
+            "count(namespace::*)",
+            "a <= 2",
+            "a is a and a << b and b >> a",
+            "empty(() is a) and empty(a is ())",
+            "empty(() eq 1) and empty(1 eq ())",
+            "xs:dayTimeDuration('PT1S') eq xs:dayTimeDuration('PT1S')",
+            "xs:dayTimeDuration('PT1S') ne xs:dayTimeDuration('PT2S')",
+            "1 eq 1 and 1 ne 2 and 1 lt 2 and 1 le 2 and 2 gt 1 and 2 ge 1",
+        ] {
+            assert!(evaluate(&parse(ok).unwrap(), &ctx).is_ok(), "{ok}");
+        }
+
+        for err in [
+            "1(2)",
+            "(function($x) { $x })(1, 2)",
+            "let $f := function($g) { $g($g) } return $f($f)",
+            "for-each((1), function($x) { 1 div 0 })",
+            "filter((1), function($x) { 1 div 0 })",
+            "fold-left((1), 0, function($a, $b) { 1 div 0 })",
+            "fold-right((1), 0, function($a, $b) { 1 div 0 })",
+            "for-each-pair((1), (2), function($a, $b) { 1 div 0 })",
+            "1 to 1000001",
+            "for $a in 1 to 5000 return (1 to 5000)",
+            "1 is a",
+            "a is 1",
+            "(1, 2) eq 1",
+            "'a' eq 1",
+        ] {
+            assert!(evaluate(&parse(err).unwrap(), &ctx).is_err(), "{err}");
+        }
+        // Exhaust `spend(1)?` directly inside `call_function_item`.
+        let call_expr = parse("(function($x) { $x })(1)").unwrap();
+        let outer = SequenceScope::enter().unwrap();
+        SEQUENCE_WORK.with(|work| work.set(0));
+        assert!(evaluate(&call_expr, &ctx).is_err());
+        drop(outer);
+    }
+
+    #[test]
+    fn unit_eval_covers_type_ops_item_types_and_casts() {
+        let document = Document::from_str("<r><a/></r>").unwrap();
+        let variables = Variables::new();
+        let namespaces = Namespaces::new();
+        let root = document.document_element().unwrap();
+        let ctx = EvalContext::new(&document, root, &variables, &namespaces)
+            .with_version(XPathVersion::V3);
+
+        for ok in [
+            "1 treat as xs:integer",
+            "'1' cast as xs:integer",
+            "'1' castable as xs:integer",
+            "not('bad' castable as xs:integer)",
+            "1 cast as xs:string",
+            "1 cast as xs:boolean",
+            "0 cast as xs:boolean",
+            "'true' cast as xs:boolean",
+            "'false' cast as xs:boolean",
+            "true() cast as xs:double",
+            "false() cast as xs:double",
+            "1 cast as xs:double",
+            "'1.5' cast as xs:double",
+            "1 cast as xs:float",
+            "true() cast as xs:decimal",
+            "false() cast as xs:decimal",
+            "'1.5' cast as xs:decimal",
+            "true() cast as xs:integer",
+            "false() cast as xs:integer",
+            "1.5 cast as xs:integer",
+            "xs:double(1.5) cast as xs:integer",
+            "'42' cast as xs:integer",
+            "1 instance of item()",
+            "a instance of node()",
+            "a instance of element()",
+            "a instance of element(a)",
+            "not(a instance of xs:string)",
+            "not(true#0 instance of xs:string)",
+            "'s' instance of xs:string",
+            "true() instance of xs:boolean",
+            "1 instance of xs:integer",
+            "xs:date('2020-01-01') instance of xs:date",
+            "xs:dayTimeDuration('PT1S') instance of xs:dayTimeDuration",
+        ] {
+            assert!(evaluate(&parse(ok).unwrap(), &ctx).is_ok(), "{ok}");
+        }
+
+        for err in [
+            "'x' treat as xs:integer",
+            "'bad' cast as xs:integer",
+            "true#0 cast as xs:string",
+            "'bad' cast as xs:boolean",
+            "'bad' cast as xs:double",
+            "'bad' cast as xs:decimal",
+            "xs:double('INF') cast as xs:integer",
+        ] {
+            assert!(evaluate(&parse(err).unwrap(), &ctx).is_err(), "{err}");
+        }
     }
 }

@@ -681,7 +681,7 @@ fn chains_fold_from_the_left_and_never_regroup() {
         ("2 * 3 + 4 * 5 - 1", "25"),
         // Comparison chains compare the previous result.
         ("string(1 + 2 = 3 = true())", "true"),
-        ("string(1 < 2 < 3)", "true"),
+        ("string(1 &lt; 2 &lt; 3)", "true"),
         // `3 > 2 > 1` is `(3 > 2) > 1`, which is `true > 1`, which is false.
         ("string(3 > 2 > 1)", "false"),
         ("string(3 > 2 > 0)", "true"),

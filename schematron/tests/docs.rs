@@ -26,12 +26,8 @@ use schematron::Schema;
 fn markdown_files() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = vec![root.join("README.md")];
-    let mut specs: Vec<PathBuf> = fs::read_dir(root.join("spec"))
-        .expect("spec/ should exist")
-        .filter_map(std::result::Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|e| e == "md"))
-        .collect();
+    let mut specs = Vec::new();
+    collect_markdown(&root.join("spec"), &mut specs);
     specs.sort();
     files.extend(specs);
     files

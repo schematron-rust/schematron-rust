@@ -8,11 +8,12 @@
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::path::Path;
 use std::rc::Rc;
 
 use super::document::Document;
-use super::node::{NodeData, NodeId, NodeKind, QName, XML_NAMESPACE};
+use super::node::{NodeData, NodeId, NodeKind, QName, XMLNS_NAMESPACE, XML_NAMESPACE};
 use crate::error::{Error, Result};
 
 /// The maximum element nesting depth accepted.
@@ -55,6 +56,10 @@ pub(crate) struct Builder<'a> {
     /// Index into `ns_stack` marking where each open element's declarations begin.
     ns_marks: Vec<usize>,
     source: PositionSource<'a>,
+    /// Whether any event has been seen yet (XMLDecl must come first).
+    prolog_started: bool,
+    /// Whether a `<!DOCTYPE ...>` declaration has already been seen.
+    saw_doctype: bool,
 }
 
 impl<'a> Builder<'a> {
@@ -68,6 +73,8 @@ impl<'a> Builder<'a> {
             }],
             ns_marks: Vec::new(),
             source,
+            prolog_started: false,
+            saw_doctype: false,
         }
     }
 
@@ -106,8 +113,17 @@ impl<'a> Builder<'a> {
 
     /// Splits `prefix:local` and resolves the prefix.
     fn qname(&self, raw: &str, is_attribute: bool, position: usize) -> Result<QName> {
+        if raw.is_empty() {
+            return Err(self.error(position, "element or attribute name cannot be empty"));
+        }
         match raw.split_once(':') {
             Some((prefix, local)) => {
+                if prefix.is_empty() || local.is_empty() || local.contains(':') {
+                    return Err(self.error(
+                        position,
+                        format!("invalid qualified name {raw:?}: prefix and local name must be non-empty NCNames"),
+                    ));
+                }
                 let uri = self.lookup(prefix).map(ToString::to_string);
                 if uri.is_none() {
                     return Err(self.error(
@@ -145,29 +161,36 @@ impl<'a> Builder<'a> {
     fn declare_namespaces(&mut self, start: &BytesStart<'_>, position: usize) -> Result<()> {
         // XML 1.0 WFC "Unique Att Spec": no attribute name, namespace
         // declarations included, may appear twice in one tag. quick-xml's own
-        // check is off (`with_checks(false)`), so it is made here, once per
-        // tag, before anything is bound.
-        let mut names: Vec<String> = Vec::new();
+        // check is off (`with_checks(false)`), so it is made here with a set
+        // to stay linear in the number of attributes.
+        let mut names: HashSet<String> = HashSet::new();
         for attribute in start.attributes().with_checks(false) {
             let attribute =
                 attribute.map_err(|e| self.error(position, format!("malformed attribute: {e}")))?;
             let key = attribute.key.as_ref();
-            if names.iter().any(|seen| seen == key) {
+            if !names.insert(key.to_string()) {
                 return Err(self.error(
                     position,
                     format!("duplicate attribute {key}: an attribute name may appear only once in a tag"),
                 ));
             }
-            names.push(key.to_string());
             let prefix = if key == "xmlns" {
                 ""
             } else if let Some(rest) = key.strip_prefix("xmlns:") {
+                if rest.is_empty() || rest.contains(':') {
+                    return Err(self.error(
+                        position,
+                        format!("invalid namespace declaration {key:?}: prefix must be a non-empty NCName"),
+                    ));
+                }
                 rest
             } else {
                 continue;
             };
             let uri =
                 decode_value(&attribute.value).map_err(|message| self.error(position, message))?;
+            validate_namespace_binding(prefix, &uri)
+                .map_err(|message| self.error(position, message))?;
             self.ns_stack.push(NsFrame {
                 prefix: prefix.to_string(),
                 uri,
@@ -181,13 +204,12 @@ impl<'a> Builder<'a> {
     /// XPath wants one node per *visible* binding: nearest declaration wins,
     /// and an undeclared prefix contributes nothing.
     fn attach_namespace_nodes(&mut self, element: NodeId) {
-        let mut seen: Vec<String> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
         let mut visible: Vec<(String, String)> = Vec::new();
         for frame in self.ns_stack.iter().rev() {
-            if seen.iter().any(|p| p == &frame.prefix) {
+            if !seen.insert(frame.prefix.as_str()) {
                 continue;
             }
-            seen.push(frame.prefix.clone());
             if !frame.uri.is_empty() {
                 visible.push((frame.prefix.clone(), frame.uri.clone()));
             }
@@ -210,6 +232,7 @@ impl<'a> Builder<'a> {
         start: &BytesStart<'_>,
         position: usize,
     ) -> Result<()> {
+        let mut expanded: HashSet<(Option<String>, String)> = HashSet::new();
         for attribute in start.attributes().with_checks(false) {
             let attribute =
                 attribute.map_err(|e| self.error(position, format!("malformed attribute: {e}")))?;
@@ -221,13 +244,7 @@ impl<'a> Builder<'a> {
             // Namespaces in XML 1.0 section 6.3: two attributes with
             // different prefixes bound to the same URI are the same
             // attribute.
-            let element_attributes = &self.doc.nodes[element.0].attributes;
-            if element_attributes.iter().any(|&other| {
-                self.doc.nodes[other.0]
-                    .name
-                    .as_ref()
-                    .is_some_and(|seen| seen.local == name.local && seen.uri == name.uri)
-            }) {
+            if !expanded.insert((name.uri.clone(), name.local.clone())) {
                 return Err(self.error(
                     position,
                     format!(
@@ -274,6 +291,9 @@ impl<'a> Builder<'a> {
 /// such as `&#9;` is kept as the character it names. That is why the
 /// replacement runs on the raw text, before references are expanded.
 fn decode_value(raw: &str) -> std::result::Result<String, String> {
+    if raw.contains('<') {
+        return Err("attribute value cannot contain an unescaped '<'".to_string());
+    }
     let normalized: String = normalize_line_ends(raw)
         .chars()
         .map(|c| if c == '\t' || c == '\n' { ' ' } else { c })
@@ -315,6 +335,43 @@ fn unescape(input: &str) -> std::result::Result<String, String> {
     Ok(out)
 }
 
+/// Enforces Namespaces in XML 1.0 §§2–3 reserved prefix and URI constraints.
+fn validate_namespace_binding(prefix: &str, uri: &str) -> std::result::Result<(), String> {
+    if prefix == "xmlns" {
+        return Err("the reserved prefix \"xmlns\" cannot be declared".to_string());
+    }
+    if uri == XMLNS_NAMESPACE {
+        return Err(format!(
+            "the reserved namespace {XMLNS_NAMESPACE:?} cannot be bound"
+        ));
+    }
+    if prefix == "xml" && uri != XML_NAMESPACE {
+        return Err(format!(
+            "the reserved prefix \"xml\" may only be bound to {XML_NAMESPACE:?}"
+        ));
+    }
+    if prefix != "xml" && uri == XML_NAMESPACE {
+        return Err(format!(
+            "the reserved namespace {XML_NAMESPACE:?} may only be bound to prefix \"xml\""
+        ));
+    }
+    if !prefix.is_empty() && uri.is_empty() {
+        return Err(format!(
+            "namespace prefix {prefix:?} cannot be bound to an empty URI in XML 1.0"
+        ));
+    }
+    Ok(())
+}
+
+/// XML 1.0 §2.2 `[2] Char`: legal Unicode scalar values (excluding NUL,
+/// disallowed C0 controls, and U+FFFE / U+FFFF; surrogates are excluded by `char`).
+fn is_xml_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\t' | '\n' | '\r' | '\u{20}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
+    )
+}
+
 /// Resolves one entity reference's name — the text between `&` and `;`,
 /// e.g. `"amp"` or `"#65"` — to the character it denotes. Shared by
 /// [`unescape`], for attribute values (still delivered as one raw,
@@ -329,21 +386,27 @@ fn resolve_entity(name: &str) -> std::result::Result<char, String> {
         "quot" => Ok('"'),
         "apos" => Ok('\''),
         _ => {
-            let code =
-                if let Some(hex) = name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")) {
-                    u32::from_str_radix(hex, 16).ok()
-                } else if let Some(dec) = name.strip_prefix('#') {
-                    dec.parse::<u32>().ok()
-                } else {
-                    None
-                };
-            code.and_then(char::from_u32).ok_or_else(|| {
-                format!(
-                    "unknown entity reference &{name};: only the predefined entities and \
-                     numeric character references are expanded, because DTD entity \
-                     declarations are not processed"
-                )
-            })
+            // XML 1.0 §4.1 [66] CharRef: lowercase `#x` + hex digits, or `#` + decimal digits.
+            let code = if let Some(hex) = name.strip_prefix("#x") {
+                (!hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .then(|| u32::from_str_radix(hex, 16).ok())
+                    .flatten()
+            } else if let Some(dec) = name.strip_prefix('#') {
+                (!dec.is_empty() && dec.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| dec.parse::<u32>().ok())
+                    .flatten()
+            } else {
+                None
+            };
+            code.and_then(char::from_u32)
+                .filter(|&ch| is_xml_char(ch))
+                .ok_or_else(|| {
+                    format!(
+                        "invalid or unknown entity reference &{name};: only predefined entities \
+                         and legal XML 1.0 numeric character references are expanded, because DTD \
+                         entity declarations are not processed"
+                    )
+                })
         }
     }
 }
@@ -446,7 +509,13 @@ pub(crate) fn decode_bytes(bytes: &[u8]) -> Result<String> {
         message,
     };
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        return String::from_utf8(bytes[3..].to_vec())
+        let rest = &bytes[3..];
+        if rest.starts_with(&[0xEF, 0xBB, 0xBF]) {
+            return Err(parse_error(
+                "document has a duplicate UTF-8 byte-order mark".to_string(),
+            ));
+        }
+        return String::from_utf8(rest.to_vec())
             .map_err(|e| parse_error(format!("invalid UTF-8: {e}")));
     }
     if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
@@ -476,7 +545,30 @@ pub(crate) fn decode_bytes(bytes: &[u8]) -> Result<String> {
 
 /// Opens an element: declares its namespaces, creates the node, then attaches
 /// its namespace nodes and attribute nodes in document order.
-pub(crate) fn start_element(
+pub(crate) fn open_element(
+    builder: &mut Builder<'_>,
+    open: &mut Vec<NodeId>,
+    parent: NodeId,
+    start: &BytesStart<'_>,
+    position: usize,
+    empty: bool,
+) -> Result<()> {
+    if open.len() > MAX_DEPTH {
+        return Err(builder.error(
+            position,
+            format!("element nesting deeper than the limit of {MAX_DEPTH}"),
+        ));
+    }
+    let element = start_element(builder, parent, start, position)?;
+    if empty {
+        end_element(builder);
+    } else {
+        open.push(element);
+    }
+    Ok(())
+}
+
+fn start_element(
     builder: &mut Builder<'_>,
     parent: NodeId,
     start: &BytesStart<'_>,
@@ -534,30 +626,36 @@ pub(crate) fn handle_event(
         Event::Start(_) | Event::Empty(_) if parent == builder.doc.root && *saw_element => {
             return Err(builder.error(position, "document has more than one document element"));
         }
-        Event::Decl(_) | Event::DocType(_) if *saw_element => {
-            return Err(builder.error(position, "declaration after the document element began"));
+        Event::Decl(_) if builder.prolog_started => {
+            return Err(builder.error(
+                position,
+                "XML declaration must appear first at the start of the document",
+            ));
+        }
+        Event::DocType(_) if *saw_element || builder.saw_doctype => {
+            return Err(builder.error(position, "duplicate or misplaced DOCTYPE declaration"));
         }
 
         // The XML declaration carries no node. A DOCTYPE is skipped: the
         // crate does no DTD processing, and says so plainly rather than
         // half-honouring it. See spec/conformance/.
-        Event::Decl(_) | Event::DocType(_) => {}
+        Event::Decl(_) => {
+            builder.prolog_started = true;
+        }
+        Event::DocType(_) => {
+            builder.saw_doctype = true;
+            builder.prolog_started = true;
+        }
 
         Event::Start(start) => {
-            if open.len() > MAX_DEPTH {
-                return Err(builder.error(
-                    position,
-                    format!("element nesting deeper than the limit of {MAX_DEPTH}"),
-                ));
-            }
-            let element = start_element(builder, parent, &start, position)?;
-            open.push(element);
+            builder.prolog_started = true;
+            open_element(builder, open, parent, &start, position, false)?;
             *saw_element = true;
         }
 
         Event::Empty(start) => {
-            start_element(builder, parent, &start, position)?;
-            end_element(builder);
+            builder.prolog_started = true;
+            open_element(builder, open, parent, &start, position, true)?;
             *saw_element = true;
         }
 
@@ -568,7 +666,11 @@ pub(crate) fn handle_event(
         }
 
         Event::Text(text) => {
+            builder.prolog_started = true;
             let raw = normalize_line_ends(text.as_ref());
+            if raw.contains("]]>") {
+                return Err(builder.error(position, "character data cannot contain ']]>'"));
+            }
             let decoded = unescape(&raw).map_err(|m| builder.error(position, m))?;
             // Whitespace outside the document element is not a text node.
             if parent == builder.doc.root {
@@ -583,6 +685,7 @@ pub(crate) fn handle_event(
         }
 
         Event::CData(cdata) => {
+            builder.prolog_started = true;
             let raw = normalize_line_ends(cdata.as_ref()).into_owned();
             if parent == builder.doc.root {
                 return Err(builder.error(position, "CDATA outside the document element"));
@@ -591,12 +694,14 @@ pub(crate) fn handle_event(
         }
 
         Event::Comment(comment) => {
+            builder.prolog_started = true;
             let raw = normalize_line_ends(comment.as_ref()).into_owned();
             let id = builder.push_node(NodeKind::Comment, parent);
             builder.doc.nodes[id.0].value = raw;
         }
 
         Event::PI(pi) => {
+            builder.prolog_started = true;
             let raw = normalize_line_ends(pi.as_ref()).into_owned();
             let (target, content) = match raw.find(super::is_xml_space) {
                 Some(i) => (
@@ -605,6 +710,12 @@ pub(crate) fn handle_event(
                 ),
                 None => (raw.clone(), String::new()),
             };
+            if target.is_empty() || target.eq_ignore_ascii_case("xml") {
+                return Err(builder.error(
+                    position,
+                    format!("invalid processing instruction target {target:?}"),
+                ));
+            }
             let id = builder.push_node(NodeKind::ProcessingInstruction, parent);
             builder.doc.nodes[id.0].name = Some(QName::local(target));
             builder.doc.nodes[id.0].value = content;
@@ -740,8 +851,8 @@ mod tests {
 
     #[test]
     fn expands_predefined_entities() {
-        let d = doc("<a>&lt;&amp;&gt;&quot;&apos;&#65;&#x42;&#X43;</a>");
-        assert_eq!(d.string_value(d.document_element().unwrap()), "<&>\"'ABC");
+        let d = doc("<a>&lt;&amp;&gt;&quot;&apos;&#65;&#x42;&#x63;</a>");
+        assert_eq!(d.string_value(d.document_element().unwrap()), "<&>\"'ABc");
     }
 
     #[test]
@@ -891,6 +1002,14 @@ mod tests {
         assert!(Document::from_str("<a broken></a>").is_err());
         assert!(Document::from_str("<a broken/>").is_err());
         assert!(Document::from_str("<a p:x='1'/>").is_err());
+        assert!(Document::from_str("<a x='1' x='2'/>").is_err());
+        assert!(Document::from_str("<a xmlns:='urn:a'/>").is_err());
+        assert!(Document::from_str("<a xmlns:p='http://www.w3.org/2000/xmlns/'/>").is_err());
+        assert!(
+            Document::from_str("<a xmlns:p='urn:a' xmlns:q='urn:a' p:x='1' q:x='2'/>").is_err()
+        );
+        assert!(Document::from_str("<a>]]></a>").is_err());
+        assert!(Document::from_str("<a><?xMl foo?></a>").is_err());
         assert!(Document::from_str("<a>before &amp</a>").is_err());
 
         let start = quick_xml::events::BytesStart::from_content("a broken", 1);
@@ -921,6 +1040,7 @@ mod tests {
         assert!(Document::from_str("<![CDATA[x]]><a/>").is_err());
         assert!(Document::from_str("&amp;<a/>").is_err());
         assert!(Document::from_str("<!-- only a comment -->").is_err());
+        assert!(Document::from_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBF<a/>").is_err());
     }
 
     #[test]

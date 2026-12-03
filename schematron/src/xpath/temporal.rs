@@ -147,16 +147,22 @@ impl Duration {
             Some(time) => parse_duration_fields(time, "HMS").ok_or_else(reject)?,
             None => Vec::new(),
         };
+        // Each subtype accepts only its own designators, even when their value is zero.
+        match kind {
+            DurationKind::YearMonth
+                if date_fields.iter().any(|&(_, u)| u == 'D') || !time_fields.is_empty() =>
+            {
+                return Err(reject());
+            }
+            DurationKind::DayTime if date_fields.iter().any(|&(_, u)| matches!(u, 'Y' | 'M')) => {
+                return Err(reject());
+            }
+            _ => {}
+        }
+
         // Out-of-range field values are invalid data (RCA-DECL-5): rejected, not clamped.
         let (months, seconds) =
             duration_totals(&date_fields, &time_fields, negative).ok_or_else(reject)?;
-
-        // Each subtype accepts only its own fields.
-        match kind {
-            DurationKind::YearMonth if seconds != 0.0 => return Err(reject()),
-            DurationKind::DayTime if months != 0 => return Err(reject()),
-            _ => {}
-        }
 
         let sign = if negative { -1.0 } else { 1.0 };
         Ok(match kind {
@@ -226,8 +232,10 @@ impl fmt::Display for Duration {
 }
 
 impl PartialEq for Duration {
+    /// XPath 2.0 F&O §10.4.5 (`op:duration-equal`): two durations are equal
+    /// when both their month and second totals match, so `P0M` equals `PT0S`.
     fn eq(&self, other: &Self) -> bool {
-        self.kind == other.kind && self.months == other.months && self.seconds == other.seconds
+        self.months == other.months && self.seconds == other.seconds
     }
 }
 
@@ -268,8 +276,18 @@ fn parse_duration_fields(text: &str, units: &str) -> Option<Vec<(f64, char)>> {
         if previous_unit.is_some_and(|previous| position <= previous) || digits.is_empty() {
             return None;
         }
+        // Only seconds may carry a fractional part, with digits on both sides of `.`.
+        if let Some((int_part, frac_part)) = digits.split_once('.') {
+            if c != 'S' || int_part.is_empty() || frac_part.is_empty() || frac_part.contains('.') {
+                return None;
+            }
+        }
+        let parsed: f64 = digits.parse().unwrap_or(f64::NAN);
+        if !parsed.is_finite() {
+            return None;
+        }
         previous_unit = Some(position);
-        fields.push((digits.parse().ok()?, c));
+        fields.push((parsed, c));
         digits.clear();
     }
     // Trailing digits with no unit.
@@ -311,6 +329,9 @@ fn duration_totals(
             'S' => seconds += value,
             _ => return None,
         }
+    }
+    if !seconds.is_finite() {
+        return None;
     }
     year_months
         .checked_add(month_part)
@@ -430,7 +451,7 @@ pub fn adjust_to_timezone(temporal: &Temporal, new_offset: Option<i32>) -> Optio
 const TIME_REFERENCE: (i64, u32, u32) = (1972, 12, 31);
 
 /// Which of the three types a [`Temporal`] holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TemporalKind {
     /// `xs:date`
@@ -595,13 +616,20 @@ impl Temporal {
         if !is_valid_civil(year, month, day) {
             return Err(reject());
         }
+        // A time keeps its reference date. Only a dateTime carries the
+        // end-of-day spelling into the following local calendar date.
+        let (year, month, day) = if hour == 24 && kind == TemporalKind::DateTime {
+            next_day(year, month, day).ok_or_else(reject)?
+        } else {
+            (year, month, day)
+        };
 
         Ok(Temporal {
             kind,
             year,
             month,
             day,
-            hour,
+            hour: hour % 24,
             minute,
             second,
             offset_minutes: offset,
@@ -676,9 +704,14 @@ impl Temporal {
     pub fn to_lexical(&self) -> String {
         let mut out = String::new();
         if matches!(self.kind, TemporalKind::Date | TemporalKind::DateTime) {
+            if self.year < 0 {
+                out.push('-');
+            }
             out.push_str(&format!(
                 "{:04}-{:02}-{:02}",
-                self.year, self.month, self.day
+                self.year.unsigned_abs(),
+                self.month,
+                self.day
             ));
         }
         if self.kind == TemporalKind::DateTime {
@@ -691,7 +724,12 @@ impl Temporal {
                 // `f64` without a fraction, so this is the integer padded.
                 out.push_str(&format!("{:02}", self.second));
             } else {
-                out.push_str(&format!("{:09.6}", self.second));
+                let mut formatted = format!("{:09.6}", self.second);
+                if formatted.starts_with("60") {
+                    formatted = "59.999999".to_string();
+                }
+                let trimmed = formatted.trim_end_matches('0').trim_end_matches('.');
+                out.push_str(trimmed);
             }
         }
         match self.offset_minutes {
@@ -750,18 +788,25 @@ fn split_timezone(text: &str) -> Option<(&str, Option<i32>)> {
         };
         if !body.is_empty() {
             let (hours_text, after_hours) = rest.split_at_checked(2)?;
-            let hours: i32 = hours_text.parse().ok()?;
             let Some(minutes_text) = after_hours.strip_prefix(':') else {
                 return Some((text, None));
             };
-            let minutes: i32 = minutes_text.parse().ok()?;
-            if hours > 14 || minutes > 59 {
+            let hours = two_digits(hours_text)?;
+            let minutes = two_digits(minutes_text)?;
+            if hours > 14 || minutes > 59 || (hours == 14 && minutes != 0) {
                 return None;
             }
             return Some((body, Some(offset_minutes(hours, minutes, sign))));
         }
     }
     Some((text, None))
+}
+
+fn two_digits(text: &str) -> Option<i32> {
+    let &[tens @ b'0'..=b'9', units @ b'0'..=b'9'] = text.as_bytes() else {
+        return None;
+    };
+    Some(i32::from(tens - b'0') * 10 + i32::from(units - b'0'))
 }
 
 /// The signed offset in minutes of `hours:minutes` once their ranges are checked.
@@ -774,6 +819,17 @@ fn offset_minutes(hours: i32, minutes: i32, sign: i32) -> i32 {
     (hours * 60 + minutes) * sign
 }
 
+/// Parses a strict two-digit ASCII decimal field (`00`..=`99`).
+fn parse_two_digits(text: &str) -> Option<u32> {
+    let [high, low] = text.as_bytes() else {
+        return None;
+    };
+    if !high.is_ascii_digit() || !low.is_ascii_digit() {
+        return None;
+    }
+    Some(u32::from(high - b'0') * 10 + u32::from(low - b'0'))
+}
+
 /// Parses `YYYY-MM-DD`, allowing a negative year and more than four digits.
 fn parse_date(text: &str) -> Option<(i64, u32, u32)> {
     let (negative, rest) = match text.strip_prefix('-') {
@@ -784,39 +840,53 @@ fn parse_date(text: &str) -> Option<(i64, u32, u32)> {
     if parts.len() != 3 {
         return None;
     }
-    if parts[0].len() < 4 || parts[1].len() != 2 || parts[2].len() != 2 {
+    if parts[0].len() < 4
+        || (parts[0].len() > 4 && parts[0].starts_with('0'))
+        || !parts[0].bytes().all(|b| b.is_ascii_digit())
+    {
         return None;
     }
     let year: i64 = parts[0].parse().ok()?;
-    let month: u32 = parts[1].parse().ok()?;
-    let day: u32 = parts[2].parse().ok()?;
+    let month = parse_two_digits(parts[1])?;
+    let day = parse_two_digits(parts[2])?;
     Some((if negative { -year } else { year }, month, day))
 }
 
 /// Parses `hh:mm:ss` with optional fractional seconds.
 fn parse_time(text: &str) -> Option<(u32, u32, f64)> {
+    if let Some(suffix) = text.strip_prefix("24:00:00") {
+        // Test the digits directly so a tiny nonzero fraction cannot
+        // underflow to zero and pass as midnight.
+        let midnight = suffix.is_empty()
+            || suffix.strip_prefix('.').is_some_and(|fraction| {
+                !fraction.is_empty() && fraction.bytes().all(|digit| digit == b'0')
+            });
+        return midnight.then_some((24, 0, 0.0));
+    }
     let parts: Vec<&str> = text.split(':').collect();
-    if parts.len() != 3 || parts[0].len() != 2 || parts[1].len() != 2 {
+    if parts.len() != 3 {
         return None;
     }
-    let hour: u32 = parts[0].parse().ok()?;
-    let minute: u32 = parts[1].parse().ok()?;
-    // Seconds may carry a fraction, but must have two integral digits.
+    let hour = parse_two_digits(parts[0])?;
+    let minute = parse_two_digits(parts[1])?;
+    // Seconds may carry a fraction, but must have two integral digits and at
+    // least one fractional digit after `.`.
     let seconds_text = parts[2];
-    let integral = seconds_text
-        .split('.')
-        .next()
-        .expect("splitting a string always yields one component");
-    if integral.len() != 2 || !seconds_text.chars().all(|c| c.is_ascii_digit() || c == '.') {
+    let integral = match seconds_text.split_once('.') {
+        Some((int_part, frac_part)) => {
+            if frac_part.is_empty() || !frac_part.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            int_part
+        }
+        None => seconds_text,
+    };
+    if integral.len() != 2 || !integral.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let second: f64 = seconds_text.parse().ok()?;
+    let second: f64 = seconds_text.parse().unwrap_or(f64::NAN);
 
-    // 24:00:00 is the one hour value above 23, and means midnight.
-    if hour > 24 || (hour == 24 && (minute != 0 || second != 0.0)) {
-        return None;
-    }
-    if minute > 59 || second >= 60.0 {
+    if hour > 23 || minute > 59 || !(0.0..60.0).contains(&second) {
         return None;
     }
     Some((hour, minute, second))
@@ -828,6 +898,17 @@ fn is_valid_civil(year: i64, month: u32, day: u32) -> bool {
         return false;
     }
     day <= days_in_month(year, month)
+}
+
+/// Advances a valid civil date across midnight without converting it to an instant.
+fn next_day(year: i64, month: u32, day: u32) -> Option<(i64, u32, u32)> {
+    if day < days_in_month(year, month) {
+        Some((year, month, day + 1))
+    } else if month < 12 {
+        Some((year, month + 1, 1))
+    } else {
+        Some((year.checked_add(1)?, 1, 1))
+    }
 }
 
 /// The number of days in a month, honouring the Gregorian leap rule.
@@ -913,8 +994,14 @@ fn civil_from_days(days: i64) -> Option<(i64, u32, u32)> {
 /// exactly: an instant that cannot be placed on the calendar is unknown.
 #[must_use]
 pub fn from_unix_seconds(kind: TemporalKind, seconds: f64) -> Option<Temporal> {
-    let days = (seconds / 86_400.0).floor();
-    let rest = seconds - days * 86_400.0;
+    let mut days = (seconds / 86_400.0).floor();
+    let mut rest = seconds - days * 86_400.0;
+    // Tiny negative offsets (e.g. -1e-13) round `rest` up to 86_400.0; carry
+    // into the next day so `hour` never reaches 24.
+    if rest >= 86_400.0 {
+        days += 1.0;
+        rest = 0.0;
+    }
     let date = numeric::f64_to_i64(days).and_then(civil_from_days);
     let hour =
         numeric::f64_to_i64((rest / 3_600.0).floor()).and_then(|hour| u32::try_from(hour).ok());
@@ -1170,12 +1257,12 @@ mod tests {
     fn lexical_edges_cover_fractional_seconds_negative_years_and_zero_offsets() {
         let fractional =
             Temporal::parse("2026-08-21T10:30:05.25-01:30", TemporalKind::DateTime).unwrap();
-        assert_eq!(fractional.to_string(), "2026-08-21T10:30:05.250000-01:30");
+        assert_eq!(fractional.to_string(), "2026-08-21T10:30:05.25-01:30");
         assert_eq!(
             Temporal::parse("-0044-03-15", TemporalKind::Date)
                 .unwrap()
                 .to_lexical(),
-            "-044-03-15"
+            "-0044-03-15"
         );
         assert!(Temporal::parse("10:00:00+15:00", TemporalKind::Time).is_err());
         assert!(Temporal::parse("+01:00", TemporalKind::Time).is_err());
@@ -1519,9 +1606,8 @@ mod duration_tests {
             split_timezone("2026-01-01+14:00"),
             Some(("2026-01-01", Some(840)))
         );
-        assert_eq!(
-            split_timezone("2026-01-01-14:59"),
-            Some(("2026-01-01", Some(-899)))
-        );
+        assert_eq!(split_timezone("2026-01-01-14:59"), None);
+        assert!(duration_totals(&[(1e308, 'D')], &[], false).is_none());
+        assert!(Temporal::parse("2020-04-30", TemporalKind::Date).is_ok());
     }
 }

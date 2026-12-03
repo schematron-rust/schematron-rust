@@ -44,4 +44,4 @@ pub use model::{
     Pattern, Phase, Property, QueryBinding, Rule, RuleChild, SchemaModel, SCHEMATRON_1_5_NAMESPACE,
     SCHEMATRON_NAMESPACE,
 };
-pub use resolver::{FileResolver, MemoryResolver, Resolver, SharedResolver};
+pub use resolver::{DirectoryResolver, FileResolver, MemoryResolver, Resolver, SharedResolver};

@@ -13,7 +13,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use schematron::xml::Document;
-use schematron::xpath::{evaluate, parse, EvalContext, Namespaces, Variables};
+use schematron::xpath::{evaluate, parse, EvalContext, Namespaces, Variables, XPathVersion};
 
 fuzz_target!(|data: &str| {
     let Ok(expr) = parse(data) else {
@@ -24,18 +24,21 @@ fuzz_target!(|data: &str| {
         .expect("the fixture document is well-formed");
     let variables = Variables::new();
     let namespaces = Namespaces::new();
-    let context = EvalContext::new(
-        &document,
-        document.document_element().unwrap(),
-        &variables,
-        &namespaces,
-    );
+    let root = document.document_element().unwrap();
 
-    // May legitimately fail — an unbound variable, an undeclared prefix — but
-    // must not panic. Conversions on the result must be total, too.
-    if let Ok(value) = evaluate(&expr, &context) {
-        let _ = value.to_boolean();
-        let _ = value.to_number(&document);
-        let _ = value.to_xpath_string(&document);
+    // Exercise XPath 1.0, 2.0 (exact decimal, sequences, temporal), and 3.0
+    // (inline functions, higher-order functions, arrows, simple map).
+    for version in [XPathVersion::V1, XPathVersion::V2, XPathVersion::V3] {
+        let context = EvalContext::new(&document, root, &variables, &namespaces)
+            .with_version(version)
+            .with_current_time(1_700_000_000.0);
+
+        // May legitimately fail — an unbound variable, an undeclared prefix —
+        // but must not panic or overflow the stack.
+        if let Ok(value) = evaluate(&expr, &context) {
+            let _ = value.to_boolean();
+            let _ = value.to_number(&document);
+            let _ = value.to_xpath_string(&document);
+        }
     }
 });

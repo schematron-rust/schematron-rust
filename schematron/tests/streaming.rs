@@ -740,3 +740,36 @@ fn a_chain_of_attribute_tests_is_a_streaming_wrapper_predicate_like_any_other() 
         "rule context predicate",
     );
 }
+
+#[test]
+fn streaming_propagates_option_phase_and_record_eval_errors() {
+    let schema = Schema::from_str(&schema_with(
+        r#"<pattern><rule context="order"><assert test="@ok">m</assert></rule></pattern>"#,
+    ))
+    .unwrap();
+    assert!(schema
+        .validate_streaming(
+            "<orders><order/></orders>".as_bytes(),
+            &ValidateOptions::new().with_max_failures(0),
+        )
+        .is_err());
+    assert!(schema
+        .validate_streaming(
+            "<orders><order/></orders>".as_bytes(),
+            &ValidateOptions::new().with_phase(schematron::PhaseSelection::Named("missing".into())),
+        )
+        .is_err());
+
+    let eval_err = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+             <pattern><rule context="order"><assert test="(1 div 0) = 0">m</assert></rule></pattern>
+           </schema>"#,
+    )
+    .unwrap();
+    assert!(eval_err
+        .validate_streaming(
+            "<orders><order/></orders>".as_bytes(),
+            &ValidateOptions::new(),
+        )
+        .is_err());
+}

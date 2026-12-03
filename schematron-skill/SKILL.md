@@ -60,7 +60,7 @@ Core vocabulary:
   or rule scope (innermost wins).
 - **`phase`** selects which patterns run for a given validation, so the same
   schema can offer, say, a strict phase and a lenient one.
-- **`key`** declares a named index (`<sch:key name="…" path="…" use="…"/>`)
+- **`key`** declares a named index (`<sch:key name="…" match="…" use="…"/>`)
   so a cross-reference check (`key('name', @ref)`) is linear instead of the
   quadratic cost of scanning the whole document per node.
 - **Abstract patterns/rules** (`abstract="true"`, `is-a`, `param`) let a

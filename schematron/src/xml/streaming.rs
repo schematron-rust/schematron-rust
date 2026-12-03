@@ -144,7 +144,7 @@ impl<R: Read> StreamingReader<R> {
             buf.clear();
             let event = reader
                 .read_event_into(&mut buf)
-                .map_err(|e| builder.error(0, e.to_string()))?;
+                .map_err(|e| read_error(&builder, e))?;
             match handle_event(&mut builder, &mut open, &mut saw_element, 0, event)? {
                 EventOutcome::Eof => {
                     return Err(builder.error(0, "document has no element"));
@@ -160,6 +160,9 @@ impl<R: Read> StreamingReader<R> {
             .doc
             .document_element()
             .expect("saw the document element");
+        // Finalize the skeleton so wrapper nodes have valid `subtree_end` and
+        // `sibling_position` before skeleton-level rules run.
+        builder.doc.finalize();
         let skeleton_len = builder.doc.nodes.len();
 
         Ok(Self {
@@ -205,7 +208,7 @@ impl<R: Read> StreamingReader<R> {
             let event = self
                 .reader
                 .read_event_into(&mut self.buf)
-                .map_err(|e| self.builder.error(0, e.to_string()))?;
+                .map_err(|e| read_error(&self.builder, e))?;
 
             // The very next `Start`/`Empty` seen while resting at the
             // document element's own depth is the next record — captured
@@ -244,12 +247,20 @@ impl<R: Read> StreamingReader<R> {
                 // The document element itself just closed: no more records.
                 return Ok(None);
             }
-            if self.open.len() == 2 && record.is_some() {
-                // Back down to [root, document element]: this record's
-                // whole subtree — `Start`...`End`, or a self-closing
-                // `Empty` that never left this depth to begin with — is
-                // fully parsed.
-                break;
+            if self.open.len() == 2 {
+                if record.is_some() {
+                    // Back down to [root, document element]: this record's
+                    // whole subtree — `Start`...`End`, or a self-closing
+                    // `Empty` that never left this depth to begin with — is
+                    // fully parsed.
+                    break;
+                }
+                // Discard inter-record comments, PIs, and text between records
+                // immediately so they cannot grow memory without bound.
+                self.builder.doc.nodes.truncate(self.skeleton_len);
+                self.builder.doc.nodes[self.record_parent.0]
+                    .children
+                    .clear();
             }
         }
 
@@ -277,12 +288,14 @@ impl<R: Read> StreamingReader<R> {
                 .builder
                 .error(0, "record input must be consumed before the epilog"));
         }
+        let root = self.builder.doc.root;
+        let root_children_len = self.builder.doc.nodes[root.0].children.len();
         loop {
             self.buf.clear();
             let event = self
                 .reader
                 .read_event_into(&mut self.buf)
-                .map_err(|e| self.builder.error(0, e.to_string()))?;
+                .map_err(|e| read_error(&self.builder, e))?;
             if let EventOutcome::Eof = handle_event(
                 &mut self.builder,
                 &mut self.open,
@@ -292,6 +305,12 @@ impl<R: Read> StreamingReader<R> {
             )? {
                 break;
             }
+            // Epilog comments and PIs are validated by `handle_event`, then
+            // discarded so trailing content cannot accumulate in the arena.
+            self.builder.doc.nodes.truncate(self.skeleton_len);
+            self.builder.doc.nodes[root.0]
+                .children
+                .truncate(root_children_len);
         }
         Ok(())
     }
@@ -302,6 +321,16 @@ impl<R: Read> StreamingReader<R> {
             .name(id)
             .map_or((None, String::new()), |n| (n.uri.clone(), n.local.clone()));
         (document.kind(id), uri, local)
+    }
+}
+
+fn read_error(builder: &Builder<'_>, error: quick_xml::Error) -> crate::error::Error {
+    match error {
+        quick_xml::Error::Io(io) => crate::error::Error::Io {
+            path: "<stream>".to_string(),
+            source: std::io::Error::new(io.kind(), io.to_string()),
+        },
+        other => builder.error(0, other.to_string()),
     }
 }
 
@@ -318,25 +347,39 @@ mod tests {
         }
     }
 
+    struct ToggleRead {
+        bytes: Option<&'static [u8]>,
+    }
+
+    impl Read for ToggleRead {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.bytes.take() {
+                Some(mut slice) => slice.read(buf),
+                None => Err(std::io::Error::other("expected read failure")),
+            }
+        }
+    }
+
     #[test]
     fn line_tracking_covers_read_and_buffered_consumption() {
-        let (mut reader, position) = LineTrackingReader::new(&b"a\nbc"[..]);
+        let (mut reader, position) = LineTrackingReader::new(ToggleRead {
+            bytes: Some(b"a\nbc"),
+        });
         let mut first = [0; 2];
         assert_eq!(reader.read(&mut first).unwrap(), 2);
         assert_eq!(position.get(), (2, 1));
         let buffered = reader.fill_buf().unwrap().to_vec();
         reader.consume(buffered.len());
         assert_eq!(position.get(), (2, 3));
-
-        let (mut failing, failing_position) = LineTrackingReader::new(FailingRead);
-        assert!(failing.read(&mut [0]).is_err());
-        failing.consume(1);
-        assert_eq!(failing_position.get(), (1, 1));
+        assert!(reader.read(&mut [0]).is_err());
+        reader.consume(1);
+        assert_eq!(position.get(), (2, 3));
     }
 
     #[test]
     fn streaming_structure_and_tail_errors_are_contextual() {
         assert!(StreamingReader::open(&b"<"[..]).is_err());
+        assert!(StreamingReader::open(&b"bad<a/>"[..]).is_err());
         assert!(StreamingReader::open(&b"<!-- no root -->"[..]).is_err());
 
         let mut empty = StreamingReader::open(&b"<root/>"[..]).unwrap();
@@ -345,6 +388,9 @@ mod tests {
 
         let mut unclosed = StreamingReader::open(&b"<root><record>"[..]).unwrap();
         assert!(unclosed.next_record().is_err());
+
+        let mut mismatched = StreamingReader::open(&b"<root><a></b></root>"[..]).unwrap();
+        assert!(mismatched.next_record().is_err());
 
         let mut malformed_record = StreamingReader::open(&b"<root><record x=></root>"[..]).unwrap();
         assert!(malformed_record.next_record().is_err());
@@ -355,6 +401,25 @@ mod tests {
         let mut malformed_tail = StreamingReader::open(&b"<root></root><"[..]).unwrap();
         assert!(malformed_tail.next_record().unwrap().is_none());
         assert!(malformed_tail.finish().is_err());
+
+        let mut second_root = StreamingReader::open(&b"<root/><second/>"[..]).unwrap();
+        assert!(second_root.next_record().unwrap().is_none());
+        assert!(second_root.finish().is_err());
+
+        // Inter-record and epilog comments are discarded, and I/O read errors
+        // propagate as Error::Io.
+        let mut with_comments = StreamingReader::open(
+            &b"<root><!-- between --><record/><!-- after --></root><!-- epilog -->"[..],
+        )
+        .unwrap();
+        assert!(with_comments.next_record().unwrap().is_some());
+        assert!(with_comments.next_record().unwrap().is_none());
+        with_comments.finish().unwrap();
+
+        assert!(matches!(
+            StreamingReader::open(FailingRead),
+            Err(crate::error::Error::Io { .. })
+        ));
     }
 
     #[test]

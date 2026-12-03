@@ -75,28 +75,28 @@ fn is_scheme(s: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
 }
 
-/// RFC 3986 §5.2.4: removes `.` and `..` path segments.
+/// RFC 3986 §5.2.4: removes `.` and `..` path segments in linear time.
 fn remove_dot_segments(path: &str) -> String {
-    let mut input = path.to_string();
-    let mut output = String::new();
+    let mut input = path;
+    let mut output = String::with_capacity(path.len());
 
     while !input.is_empty() {
         if let Some(rest) = input.strip_prefix("../") {
-            input = rest.to_string();
+            input = rest;
         } else if let Some(rest) = input.strip_prefix("./") {
-            input = rest.to_string();
-        } else if let Some(rest) = input.strip_prefix("/./") {
-            input = format!("/{rest}");
+            input = rest;
+        } else if input.starts_with("/./") {
+            input = &input[2..];
         } else if input == "/." {
-            input = "/".to_string();
-        } else if let Some(rest) = input.strip_prefix("/../") {
-            input = format!("/{rest}");
+            input = "/";
+        } else if input.starts_with("/../") {
+            input = &input[3..];
             remove_last_segment(&mut output);
         } else if input == "/.." {
-            input = "/".to_string();
+            input = "/";
             remove_last_segment(&mut output);
         } else if input == "." || input == ".." {
-            input.clear();
+            input = "";
         } else {
             // Move the first path segment — the leading '/', if any, plus
             // everything up to (not including) the next '/' — from input
@@ -104,7 +104,7 @@ fn remove_dot_segments(path: &str) -> String {
             let start = usize::from(input.starts_with('/'));
             let end = input[start..].find('/').map_or(input.len(), |i| start + i);
             output.push_str(&input[..end]);
-            input = input[end..].to_string();
+            input = &input[end..];
         }
     }
 

@@ -32,16 +32,65 @@ pub trait Resolver: fmt::Debug + Send + Sync {
     }
 }
 
+/// Collapses `.` and redundant `..` segments lexically without touching the filesystem.
+fn normalize_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if matches!(
+                    out.components().next_back(),
+                    Some(std::path::Component::Normal(_))
+                ) {
+                    out.pop();
+                } else {
+                    out.push(component);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 /// Joins a relative `href` onto the directory containing `base`.
 fn join(href: &str, base: Option<&str>) -> PathBuf {
     let path = Path::new(href);
-    if path.is_absolute() {
-        return path.to_path_buf();
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        match base.map(Path::new).and_then(Path::parent) {
+            Some(directory) => directory.join(path),
+            None => path.to_path_buf(),
+        }
+    };
+    normalize_path(&joined)
+}
+
+fn refuse_network_uri(href: &str) -> Result<()> {
+    let lower = href.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return Err(Error::Resolve {
+            href: href.to_string(),
+            message: "this resolver does not perform network access; \
+                      fetch the document yourself and supply it through a \
+                      custom Resolver, or vendor it next to the schema"
+                .to_string(),
+        });
     }
-    match base.map(Path::new).and_then(Path::parent) {
-        Some(directory) => directory.join(path),
-        None => path.to_path_buf(),
-    }
+    Ok(())
+}
+
+fn read_local_file(path: &Path) -> Result<String> {
+    let bytes = std::fs::read(path).map_err(|source| Error::Resolve {
+        href: path.display().to_string(),
+        message: source.to_string(),
+    })?;
+    crate::xml::decode_bytes(&bytes).map_err(|source| Error::Resolve {
+        href: path.display().to_string(),
+        message: source.to_string(),
+    })
 }
 
 /// Reads included documents from the local filesystem.
@@ -49,6 +98,9 @@ fn join(href: &str, base: Option<&str>) -> PathBuf {
 /// Relative hrefs resolve against the directory of the including document.
 /// `http:` and `https:` URIs are refused with a message that says why, rather
 /// than being silently skipped or silently fetched.
+///
+/// For untrusted schemas or documents, prefer [`DirectoryResolver`] (confined
+/// to one root directory) or [`MemoryResolver`].
 ///
 /// # Examples
 ///
@@ -72,26 +124,100 @@ impl FileResolver {
 
 impl Resolver for FileResolver {
     fn resolve(&self, href: &str, base: Option<&str>) -> Result<String> {
-        if href.starts_with("http://") || href.starts_with("https://") {
-            return Err(Error::Resolve {
-                href: href.to_string(),
-                message: "this resolver does not perform network access; \
-                          fetch the document yourself and supply it through a \
-                          custom Resolver, or vendor it next to the schema"
-                    .to_string(),
-            });
-        }
-        let href = href.strip_prefix("file://").unwrap_or(href);
+        refuse_network_uri(href)?;
+        let href = strip_file_scheme(href);
+        let base = base.map(strip_file_scheme);
         let path = join(href, base);
-        let bytes = std::fs::read(&path).map_err(|source| Error::Resolve {
-            href: path.display().to_string(),
+        read_local_file(&path)
+    }
+
+    fn rebase(&self, href: &str, base: Option<&str>) -> Option<String> {
+        let href = strip_file_scheme(href);
+        let base = base.map(strip_file_scheme);
+        Some(join(href, base).to_string_lossy().into_owned())
+    }
+}
+
+/// Reads included documents from a single root directory on the local
+/// filesystem, refusing any path that escapes that root.
+///
+/// Unlike [`FileResolver`], `DirectoryResolver` canonicalizes both its root
+/// directory and every resolved target, refusing `../` traversals, absolute
+/// paths outside the root, symbolic links pointing outside the root, and
+/// `http:`/`https:` URIs.
+///
+/// # Examples
+///
+/// ```
+/// use schematron::schema::{DirectoryResolver, Resolver};
+///
+/// let resolver = DirectoryResolver::new(std::env::temp_dir())?;
+/// assert!(resolver.resolve("https://example.com/x.sch", None).is_err());
+/// # Ok::<(), schematron::Error>(())
+/// ```
+#[derive(Debug, Clone)]
+pub struct DirectoryResolver {
+    root: PathBuf,
+}
+
+impl DirectoryResolver {
+    /// Creates a resolver confined to `root`, canonicalizing `root` up front.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Io`] if `root` does not exist or cannot be
+    /// canonicalized.
+    pub fn new<P: AsRef<Path>>(root: P) -> Result<Self> {
+        let path = root.as_ref();
+        let canonical = std::fs::canonicalize(path).map_err(|source| Error::Io {
+            path: path.display().to_string(),
+            source,
+        })?;
+        Ok(Self { root: canonical })
+    }
+
+    /// The canonicalized root directory this resolver is confined to.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn resolve_path(&self, href: &str, base: Option<&str>) -> PathBuf {
+        let href = strip_file_scheme(href);
+        let base = base.map(strip_file_scheme);
+        let joined = join(href, base);
+        if joined.is_absolute() {
+            joined
+        } else {
+            normalize_path(&self.root.join(joined))
+        }
+    }
+}
+
+impl Resolver for DirectoryResolver {
+    fn resolve(&self, href: &str, base: Option<&str>) -> Result<String> {
+        refuse_network_uri(href)?;
+        let candidate = self.resolve_path(href, base);
+        let canonical = std::fs::canonicalize(&candidate).map_err(|source| Error::Resolve {
+            href: href.to_string(),
             message: source.to_string(),
         })?;
-        crate::xml::decode_bytes(&bytes).map_err(|source| Error::Resolve {
-            href: path.display().to_string(),
-            message: source.to_string(),
-        })
+        if !canonical.starts_with(&self.root) {
+            return Err(Error::Resolve {
+                href: href.to_string(),
+                message: format!("refused path outside resolver root {}", self.root.display()),
+            });
+        }
+        read_local_file(&canonical)
     }
+
+    fn rebase(&self, href: &str, base: Option<&str>) -> Option<String> {
+        Some(self.resolve_path(href, base).to_string_lossy().into_owned())
+    }
+}
+
+fn strip_file_scheme(uri: &str) -> &str {
+    uri.strip_prefix("file://").unwrap_or(uri)
 }
 
 /// Serves documents from an in-memory map, keyed by href.

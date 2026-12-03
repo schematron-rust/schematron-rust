@@ -29,7 +29,7 @@
   </div>
   <div class="tag-row" style="justify-content: center;">
     <Tag label="No unsafe code">no <code>unsafe</code></Tag>
-    <Tag label="Cross reference tables">XXE structurally impossible</Tag>
+    <Tag label="XXE structurally impossible">XXE structurally impossible</Tag>
     <Tag label="Send and Sync schema"><code>Schema</code> is <code>Send + Sync</code></Tag>
     <Tag label="Report formats">SVRL, JSON, and text</Tag>
   </div>
@@ -237,8 +237,8 @@ cat data.xml | schematron -s rules.sch -`}</code></pre>
     <Card heading="Correctness" headingLevel={3} href="/conformance/">
       <p>
         Compared against the ISO reference implementation over the whole corpus.
-        Twenty of twenty-three cases agree exactly; the other three are
-        documented, and in each the difference is the reference's.
+        Every corpus case the reference can run agrees exactly; the documented
+        exceptions are each the reference's.
       </p>
     </Card>
     <Card heading="Performance" headingLevel={3} href="/why/#performance">

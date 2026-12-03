@@ -230,12 +230,13 @@ tests resolution rather than only length.
 | Target | Input | Property |
 |---|---|---|
 | `fuzz_xml` | arbitrary bytes | The XML parser never panics; it returns `Ok` or `Err`. |
-| `fuzz_xpath` | arbitrary UTF-8 | The XPath lexer and parser never panic. |
+| `fuzz_xpath` | arbitrary UTF-8 | The XPath lexer, parser, and evaluator (1.0, 2.0, and 3.0) never panic. |
 | `fuzz_schema` | arbitrary UTF-8 | Schema compilation never panics. |
 | `fuzz_validate` | structured: schema + document | Full validation never panics and always terminates. |
 | `fuzz_streaming` | structured: schema + document | Streaming validation never panics and always terminates; when the fuzzed schema happens to be streaming-eligible, its report matches whole-document validation's exactly. |
+| `fuzz_svrl` | arbitrary UTF-8 | `Report::from_svrl` never panics; any parsed report renders cleanly to SVRL, text, and JSON and round-trips through `Report::from_svrl`. |
 
-The invariant under test is the same for all five: **no panic, no hang, no
+The invariant under test is the same for all six: **no panic, no hang, no
 unbounded memory**. Recursion in the XPath parser and in include resolution is
 depth-limited so that deeply nested input returns an error instead of blowing
 the stack.
@@ -244,14 +245,17 @@ Each target also checks an invariant beyond "did not crash":
 
 - `fuzz_xml` walks the parsed tree and asserts it is self-consistent — every
   child's parent points back, every subtree range contains its children.
-- `fuzz_xpath` evaluates whatever parsed, and converts the result to all three
-  scalar types, so the conversions are exercised too.
+- `fuzz_xpath` evaluates whatever parsed across XPath 1.0, 2.0, and 3.0, and
+  converts the result to all three scalar types, so the conversions are
+  exercised too.
 - `fuzz_validate` asserts that SVRL this crate emits is XML this crate can
   read back.
 - `fuzz_streaming` re-validates the same input through `Schema::validate_with`
   and asserts the two reports agree, item for item — the property
   `tests/streaming.rs` states by hand, fuzzed instead of enumerated. See
   [streaming/](../streaming/index.md).
+- `fuzz_svrl` asserts that any parsed SVRL document round-trips through
+  `to_svrl()` and `Report::from_svrl()` with identical finding counts.
 
 ```sh
 cargo +nightly fuzz run fuzz_xpath -- -max_total_time=60 -report_slow_units=30

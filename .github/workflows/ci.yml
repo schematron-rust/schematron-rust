@@ -105,6 +105,8 @@ jobs:
   coverage:
     name: Coverage (100% of merged source)
     runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: stable
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -147,7 +149,7 @@ jobs:
           workspaces: schematron
 
       - name: Test
-        run: cargo test --locked --all-features
+        run: cargo test --locked --all-targets --all-features
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
 
