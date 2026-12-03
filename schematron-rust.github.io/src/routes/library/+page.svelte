@@ -166,6 +166,11 @@ let report = schema.validate_streaming(file, &ValidateOptions::new())?;`}</code>
     includes from memory, from an embedded bundle, or from a database.
   </p>
   <p>
+    The default resolver can read any local file a schema or document names.
+    For untrusted input use <code>DirectoryResolver</code>, which is confined
+    to one directory, or <code>MemoryResolver</code>, which touches no files.
+  </p>
+  <p>
     <code>cargo run --example embedded_schema</code> in the repo is a worked
     example of exactly that.
   </p>

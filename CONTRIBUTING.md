@@ -33,7 +33,8 @@ cargo doc --no-deps --all-features
 cargo +1.98 test --all-features   # the MSRV boundary
 ```
 
-All four must pass before a change is done. See
+All four must pass before a change is done. CI also runs `cargo fmt --check`
+and `cargo deny check`. See
 [`schematron/AGENTS.md`](schematron/AGENTS.md) for the full gate, and
 [`schematron-rust.github.io/README.md`](schematron-rust.github.io/README.md)
 for the site's own `pnpm` commands.

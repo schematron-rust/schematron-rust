@@ -6,6 +6,14 @@ crate's behavior. The crate's own release notes are
 everything else that is worth a reader noticing, starting from when this file
 was created.
 
+## 2026-12-03
+
+- **`schematron` 0.19.0**, a hardening release from a full audit. See its
+  [changelog](schematron/CHANGELOG.md).
+- The website moved to the `@lilydesignsystem` packages, which replace the
+  deprecated unscoped names.
+- Integration tests build as one binary, and CI type-checks the fuzz targets.
+
 ## 2026-11-24
 
 - **Replaced `CC-BY-NC-SA-4.0` with `CC-BY-SA-4.0`.** The seven-way license

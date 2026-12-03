@@ -274,6 +274,9 @@
   `spec/streaming/` for exactly what a schema and document have to look
   like, and why `--stream` refuses rather than approximates one that
   doesn't.
+- A full audit (0.19.0): bounds on recursion, ranges, string growth and
+  schema expansion, stricter XML and Namespaces conformance, correct sequence
+  handling under XPath 2.0 and 3.0, and `DirectoryResolver`
 
 ## Next
 

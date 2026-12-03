@@ -65,6 +65,31 @@
   with `Cargo.toml`, enforce it in the monorepo site tests, and publish
   canonical Open Graph title and URL metadata for share crawlers.
 
+## Audit backlog (assessed 2026-11-30)
+
+A second full audit found crash, hang and memory-exhaustion paths, silent
+wrong results and XML conformance gaps. They are fixed in 0.19.0, with
+regression tests in
+[`audit_fixes_2026_11_30.rs`](schematron/tests/audit_fixes_2026_11_30.rs). The
+[changelog](schematron/CHANGELOG.md) records the behaviour that changed.
+
+Still open:
+
+- [ ] **Pin GitHub Actions to commit SHAs.** CI and the Pages workflow use
+  major-version tags, and `dtolnay/rust-toolchain@master`. Needs a decision on
+  pinning policy; Dependabot can keep the pins current.
+- [ ] **Publish from CI with OIDC.** Blocked by the all-forges condition in
+  [`spec/trusted-publishing/`](spec/trusted-publishing/index.md).
+
+## Maintenance (2026-12-03)
+
+- [ ] **TypeScript 7 on the website.** Waits for `svelte-check`, whose peer
+  range stops at TypeScript 6.
+- [ ] **Report to Lily Design System.** `CodeBlock` puts its template
+  indentation inside the `<pre>`, and the picker tooltips shift their own
+  buttons unless the consumer positions them. The site works around both in
+  `static/assets/style.css`.
+
 ## Audit backlog (assessed 2026-11-26)
 
 Sources: the GPT-6.2 Astra (high) production audit and the Mistral Medium 3.5
