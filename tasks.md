@@ -83,6 +83,11 @@ Still open:
 
 ## Maintenance (2026-12-03)
 
+- [ ] **Answer [issue #35](https://github.com/schematron-rust/schematron-rust/issues/35).**
+  It reports a failing test, `decimal_arithmetic_is_inexact_and_yields_a_double`,
+  that is not in any commit, tag or published crate from 0.16.0 to 0.18.0. The
+  behaviour it describes as correct is what the crate does. Maintainer to reply:
+  ask which checkout it came from, or close it.
 - [ ] **Axis predicates are slower in 0.19.0.** The `xpath_axes_500`
   benchmarks run 11–18% slower than 0.18.0, about 1–2 ns per node tested.
   Parsing, streaming, schema compilation and whole-document validation were
