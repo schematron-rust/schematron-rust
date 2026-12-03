@@ -81,11 +81,14 @@ pub trait Resolver: Debug + Send + Sync {
 }
 ```
 
-Two are provided. `FileResolver` reads local files, resolving relative hrefs
+Three are provided. `FileResolver` reads local files, resolving relative hrefs
 against the including document, and refuses `http:` and `https:` URIs — the
-library never reaches the network on your behalf. `MemoryResolver` serves from
-a map, for embedding a schema and its includes in a binary, and for tests.
-Implementing your own is one method.
+library never reaches the network on your behalf. `DirectoryResolver` reads
+local files confined to a single canonicalized root directory, refusing `../`
+traversal, absolute paths, and symlinks that escape that root (recommended for
+untrusted schemas or documents). `MemoryResolver` serves from a map, for
+embedding a schema and its includes in a binary, and for tests. Implementing
+your own is one method.
 
 The resolver serves three things: `include`, `pattern/@documents`, and XPath
 `document()`. Supplying one is therefore the single place to control every
@@ -98,7 +101,7 @@ byte order. Relative references retain their including file as the base.
 | Option | Default | Effect |
 |---|---|---|
 | `phase` | `PhaseSelection::Default` | `Default`, `All`, or `Named(String)` |
-| `max_failures` | none | Stop after N failed assertions |
+| `max_failures` | none | Stop after N failed assertions (must be at least 1; 0 is rejected as `Error::InvalidOption`) |
 | `failure_flags` | empty | When not empty, only failed assertions whose effective flag (the assertion's own, or else its rule's) is in the list count toward `max_failures`. Other findings are still reported. |
 | `record_fired_rules` | `true` | Set false to skip bookkeeping for rules that found nothing |
 | `parallel_patterns` | `false` | Evaluate patterns on separate threads; the report is unchanged. See [validation/](../validation/index.md) |

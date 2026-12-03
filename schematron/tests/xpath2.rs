@@ -92,6 +92,39 @@ fn replace_rewrites_with_group_references() {
 }
 
 #[test]
+fn replace_expands_numbered_groups_and_preserves_adjacent_text() {
+    for expression in [
+        "replace('ab ab', '(a)(b)', '$1tail_$2') = 'atail_b atail_b'",
+        "replace('ab', '(a)(b)', '$23-$9-$0') = 'b3--ab'",
+        "replace('abcdefghij', '(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)', '$10x') = 'jx'",
+        "replace('ab', '(a)(b)(c)?', '$000-$01-$09-$3') = 'ab-a--'",
+        "replace('a', '(a)', '$199999999999999999999') = 'a99999999999999999999'",
+    ] {
+        assert!(check(expression, "<a/>"), "{expression}");
+    }
+}
+
+#[test]
+fn replace_accepts_escaped_dollars_and_backslashes() {
+    for expression in [
+        r"replace('x', '(x)', '\$$1') = '$x'",
+        r"replace('x', '(x)', '\\$1') = '\x'",
+        r"replace('x', '(x)', '\\\$é') = '\$é'",
+    ] {
+        assert!(check(expression, "<a/>"), "{expression}");
+    }
+}
+
+#[test]
+fn replace_reports_invalid_replacements_even_without_a_match() {
+    for replacement in ["$", "$name", "$９", r"\q", "\\"] {
+        let document = format!("<a replacement='{replacement}'/>");
+        let error = eval_error("replace('a', 'z', @replacement)", &document);
+        assert!(error.contains("FORX0004"), "{replacement:?}: {error}");
+    }
+}
+
+#[test]
 fn a_conditional_chooses_a_branch() {
     let test = "if (@type = 'credit') then number(@total) &lt; 0 else number(@total) &gt;= 0";
     assert!(check(test, r#"<a type="credit" total="-5"/>"#));
@@ -358,6 +391,50 @@ fn tokenize_splits_into_a_sequence() {
 }
 
 #[test]
+fn tokenize_empty_input_has_no_tokens_but_adjacent_separators_leave_empty_tokens() {
+    for expression in [
+        "empty(tokenize('', ','))",
+        "empty(tokenize((), ','))",
+        "deep-equal(tokenize(',a,,', ','), ('', 'a', '', ''))",
+    ] {
+        assert!(check(expression, "<a/>"), "{expression}");
+    }
+}
+
+#[test]
+fn tokenize_and_replace_reject_patterns_that_match_the_empty_string() {
+    for expression in [
+        "count(tokenize('abc', @pattern))",
+        "replace('', @pattern, '-')",
+        "count(tokenize('', ' ', 'x'))",
+        "replace('abc', ' ', '-', 'x')",
+    ] {
+        let error = eval_error(expression, "<a pattern='a*'/>");
+        assert!(error.contains("FORX0003"), "{expression}: {error}");
+    }
+    assert!(check("matches('', 'a*')", "<a/>"));
+    assert!(check("replace('b', '(a*)b', 'x$1') = 'x'", "<a/>"));
+}
+
+#[test]
+fn tokenize_reports_invalid_patterns_and_flags_when_they_are_known() {
+    for (expression, code) in [
+        ("count(tokenize('', '['))", "FORX0002"),
+        ("count(tokenize('', ',', 'z'))", "FORX0001"),
+    ] {
+        let error = compile_error("xslt2", expression);
+        assert!(error.contains(code), "{expression}: {error}");
+    }
+    for (expression, code) in [
+        ("count(tokenize('', @pattern))", "FORX0002"),
+        ("count(tokenize('', ',', @flags))", "FORX0001"),
+    ] {
+        let error = eval_error(expression, "<a pattern='[' flags='z'/>");
+        assert!(error.contains(code), "{expression}: {error}");
+    }
+}
+
+#[test]
 fn distinct_values_removes_duplicates_keeping_order() {
     assert!(check(
         "string-join(distinct-values((1, 2, 1, 3, 2)), ',') = '1,2,3'",
@@ -370,10 +447,54 @@ fn distinct_values_removes_duplicates_keeping_order() {
 }
 
 #[test]
+fn distinct_values_preserves_the_first_equal_atomic_value() {
+    for test in [
+        "deep-equal(distinct-values((@n, 1, '1', 1.0, true(), 'true')), ('1', 1, true(), 'true'))",
+        "distinct-values((1.0, 1)) instance of xs:decimal",
+        "not(distinct-values((1.0, 1)) instance of xs:integer)",
+        "distinct-values((1, 1.0)) instance of xs:integer",
+        "deep-equal(distinct-values((number('x'), number('y'), 'NaN')), (number('x'), 'NaN'))",
+        "count(distinct-values((xs:double('-0'), xs:double('0')))) = 1",
+        "deep-equal(distinct-values((9007199254740992, xs:double(9007199254740992), 9007199254740993)), (9007199254740992, 9007199254740993))",
+        "count(distinct-values((xs:double(9007199254740992), 9007199254740992, 9007199254740993))) = 1",
+        "count(distinct-values((xs:date('2020-01-01Z'), xs:dateTime('2020-01-01T00:00:00Z')))) = 2",
+        "count(distinct-values((xs:yearMonthDuration('P0M'), xs:dayTimeDuration('PT0S')))) = 1",
+        "count(distinct-values((xs:dayTimeDuration('PT1M'), xs:dayTimeDuration('PT60S'), xs:yearMonthDuration('P1M')))) = 2",
+        "empty(distinct-values(()))",
+    ] {
+        assert!(check(test, "<a n='1'/>"), "{test}");
+    }
+}
+
+#[test]
 fn index_of_reports_one_based_positions() {
     assert!(check("index-of(('a', 'b', 'c'), 'b') = 2", "<a/>"));
     assert!(check("count(index-of(('a', 'b', 'a'), 'a')) = 2", "<a/>"));
     assert!(check("count(index-of(('a', 'b'), 'z')) = 0", "<a/>"));
+}
+
+#[test]
+fn index_of_compares_atomic_values_and_returns_integer_positions() {
+    for test in [
+        "deep-equal(index-of(('1', 1, false(), 1.0, @n), 1), (2, 4))",
+        "deep-equal(index-of(('1', 1, false(), 1.0, @n), @n), (1, 5))",
+        "index-of((true(), 'true'), true()) instance of xs:integer",
+        "empty(index-of(number('NaN'), number('NaN')))",
+        "deep-equal(index-of((9007199254740992, 9007199254740993), 9007199254740993), 2)",
+        "deep-equal(index-of((xs:double(9007199254740992), 1), 9007199254740993), 1)",
+        "deep-equal(index-of(xs:dateTime('2020-01-01T01:00:00+01:00'), xs:dateTime('2020-01-01T00:00:00Z')), 1)",
+    ] {
+        assert!(check(test, "<a n='1'/>"), "{test}");
+    }
+}
+
+#[test]
+fn index_of_requires_one_search_item_even_when_the_input_is_empty() {
+    for test in ["index-of((), ())", "index-of((), (1, 2))"] {
+        let error = eval_error(test, "<a/>");
+        assert_contains!(error, "exactly one");
+        assert_contains!(error, "index-of()");
+    }
 }
 
 #[test]
@@ -585,6 +706,43 @@ fn a_multi_item_sequence_has_no_effective_boolean_value() {
     let document = Document::from_str("<a/>").unwrap();
     let error = schema.validate(&document).unwrap_err();
     assert_contains!(error.to_string(), "effective boolean value");
+}
+
+#[test]
+fn assertion_and_report_tests_require_an_effective_boolean_value() {
+    let document = Document::from_str("<a/>").unwrap();
+    for kind in ["assert", "report"] {
+        let body = format!(
+            r#"<pattern><rule context="a"><{kind} test="(1, 2)">m</{kind}></rule></pattern>"#
+        );
+        let schema = Schema::from_str(&schema_with("xslt2", &body)).unwrap();
+        let error = schema.validate(&document).unwrap_err().to_string();
+        assert_contains!(error, &format!("{kind}/@test: (1, 2)"));
+        assert_contains!(error, "FORG0006");
+    }
+}
+
+#[test]
+fn boolean_contexts_reject_undefined_values_and_preserve_short_circuiting() {
+    for expression in [
+        "boolean((1, 2))",
+        "not((1, .))",
+        "(1, 2) and false()",
+        "true() and (1, 2)",
+        "(1, 2) or true()",
+        "false() or (1, 2)",
+        "if (xs:date('2020-01-01')) then true() else false()",
+        "xs:dayTimeDuration('P1D')",
+    ] {
+        assert_contains!(eval_error(expression, "<a/>"), "FORG0006");
+    }
+    for expression in [
+        "not(false() and (1, 2))",
+        "true() or (1, 2)",
+        "boolean((., 2))",
+    ] {
+        assert!(check(expression, "<a/>"), "{expression}");
+    }
 }
 
 #[test]
@@ -1149,12 +1307,12 @@ fn is_asks_about_identity_not_content() {
 #[test]
 fn document_order_operators() {
     let doc = "<a><b/><c/></a>";
-    assert!(check("b << c", doc));
-    assert!(!check("c << b", doc));
+    assert!(check("b &lt;&lt; c", doc));
+    assert!(!check("c &lt;&lt; b", doc));
     assert!(check("c >> b", doc));
     assert!(!check("b >> c", doc));
     // A node neither precedes nor follows itself.
-    assert!(!check("b << b", doc));
+    assert!(!check("b &lt;&lt; b", doc));
     assert!(!check("b >> b", doc));
 }
 
@@ -1173,12 +1331,12 @@ fn a_node_comparison_takes_exactly_one_node() {
 #[test]
 fn an_empty_node_operand_yields_the_empty_sequence() {
     assert!(!check("missing is missing", "<a/>"));
-    assert!(!check("missing << b", "<a><b/></a>"));
+    assert!(!check("missing &lt;&lt; b", "<a><b/></a>"));
 }
 
 #[test]
 fn node_comparisons_are_refused_under_a_one_point_zero_binding() {
-    for test in ["b is c", "b << c", "b >> c"] {
+    for test in ["b is c", "b &lt;&lt; c", "b >> c"] {
         let message = compile_error("xslt", test);
         assert_contains!(message, "node comparison");
         assert_contains!(message, "xslt2");
@@ -1233,11 +1391,14 @@ fn multiplying_two_durations_is_an_error() {
 
 #[test]
 fn months_scale_as_whole_months() {
-    // There is no such thing as half a month, so the result rounds.
-    assert!(check(
+    for test in [
         "xs:yearMonthDuration('P1M') * 1.5 eq xs:yearMonthDuration('P2M')",
-        "<a/>"
-    ));
+        "xs:yearMonthDuration('P1M') * -1.5 eq xs:yearMonthDuration('-P1M')",
+        "xs:yearMonthDuration('-P3M') div 2 eq xs:yearMonthDuration('-P1M')",
+        "xs:yearMonthDuration('P49M') div 98 eq xs:yearMonthDuration('P1M')",
+    ] {
+        assert!(check(test, "<a/>"), "{test}");
+    }
 }
 
 #[test]
@@ -1259,6 +1420,10 @@ fn the_implicit_timezone_can_be_set() {
         r#"<ns prefix="xs" uri="http://www.w3.org/2001/XMLSchema"/>
            <pattern><rule context="a">
              <assert test="xs:dateTime('2026-08-21T00:00:00') eq xs:dateTime('2026-08-21T05:00:00Z')">m</assert>
+             <assert test="index-of(xs:dateTime('2026-08-21T00:00:00'), xs:dateTime('2026-08-21T05:00:00Z')) eq 1">missing instant</assert>
+             <assert test="count(distinct-values((xs:dateTime('2026-08-21T00:00:00'), xs:dateTime('2026-08-21T05:00:00Z')))) = 1">duplicate instant</assert>
+             <assert test="deep-equal(xs:dateTime('2026-08-21T00:00:00'), xs:dateTime('2026-08-21T05:00:00Z'))">same instant</assert>
+             <assert test="not(deep-equal(xs:dateTime('2026-08-21T00:00:00'), xs:dateTime('2026-08-21T00:00:00Z')))">different instants</assert>
            </rule></pattern>"#,
     );
     let schema = Schema::from_str(&source).expect("schema should compile");
@@ -1355,6 +1520,60 @@ fn adjust_to_timezone_with_one_argument_uses_the_implicit_timezone() {
 #[test]
 fn adjust_to_timezone_propagates_the_empty_sequence() {
     assert!(check("empty(adjust-dateTime-to-timezone(()))", "<a/>"));
+}
+
+#[test]
+fn timezone_offsets_require_whole_minutes_within_fourteen_hours() {
+    for (kind, value) in [
+        ("date", "2026-08-21"),
+        ("dateTime", "2026-08-21T09:00:00"),
+        ("time", "09:00:00"),
+    ] {
+        let adjust =
+            format!("adjust-{kind}-to-timezone(xs:{kind}('{value}'), xs:dayTimeDuration(@offset))");
+        for offset in ["PT30S", "-PT0.5S", "PT14H1S", "-PT14H1S"] {
+            let error = eval_error(
+                &format!("exists({adjust})"),
+                &format!("<a offset='{offset}'/>"),
+            );
+            assert!(
+                error.contains("FODT0003"),
+                "{adjust} with {offset}: {error}"
+            );
+        }
+        for (duration, offset) in [
+            ("PT14H", "+14:00"),
+            ("-PT14H", "-14:00"),
+            ("PT60S", "+00:01"),
+        ] {
+            let test = format!("string({adjust}) = '{value}{offset}'");
+            assert!(check(&test, &format!("<a offset='{duration}'/>")), "{test}");
+        }
+    }
+}
+
+#[test]
+fn timezone_offsets_in_lexical_values_obey_the_same_limits() {
+    for (kind, value) in [
+        ("date", "2026-08-21"),
+        ("dateTime", "2026-08-21T09:00:00"),
+        ("time", "09:00:00"),
+    ] {
+        for offset in ["+14:01", "-14:59", "++1:00", "+01:-2"] {
+            let document = format!("<a value='{value}{offset}'/>");
+            assert!(
+                check(&format!("not(@value castable as xs:{kind})"), &document),
+                "{value}{offset}"
+            );
+        }
+        for offset in ["+14:00", "-14:00", "+13:59"] {
+            let document = format!("<a value='{value}{offset}'/>");
+            assert!(
+                check(&format!("@value castable as xs:{kind}"), &document),
+                "{value}{offset}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1554,20 +1773,32 @@ fn exact_arithmetic_follows_xpath_two_promotion() {
         "string(2.0) = '2'",
         "string(xs:decimal('0012.3400')) = '12.34'",
         "xs:decimal(xs:double(0.1)) = 0.1",
-        "string(xs:integer('10.0')) = '10'",
+        "string(xs:integer(10.0)) = '10'",
         "deep-equal(0.1 + 0.2, 0.3)",
         "0.3 = (for $x in (0.1, 0.2) return $x + 0.1)",
         "every $x in (1 to 3) satisfies $x instance of xs:integer",
         "count((1, 2)) instance of xs:double",
         // General comparisons, each operator, exactly.
-        "0.1 + 0.2 <= 0.3",
+        "0.1 + 0.2 &lt;= 0.3",
         "0.3 >= 0.1 + 0.2",
-        "not(0.1 + 0.2 < 0.3)",
+        "not(0.1 + 0.2 &lt; 0.3)",
         "not(0.1 + 0.2 > 0.3)",
-        "123456789012345678 < 123456789012345679",
+        "123456789012345678 &lt; 123456789012345679",
         "123456789012345679 > 123456789012345678",
     ] {
         assert!(check(test, "<a n='2'/>"), "{test}");
+    }
+}
+
+#[test]
+fn deep_equal_compares_each_numeric_pair_at_its_promoted_precision() {
+    for test in [
+        "not(deep-equal((1, 9007199254740992), (1, 9007199254740993)))",
+        "not(deep-equal(1.00000000000000000001, 1.00000000000000000002))",
+        "deep-equal(9007199254740993, 9007199254740993.0)",
+        "deep-equal(9007199254740993, xs:double(9007199254740992))",
+    ] {
+        assert!(check(test, "<a/>"), "{test}");
     }
 }
 
@@ -1590,6 +1821,10 @@ fn exact_aggregates_and_rounding_keep_their_type() {
         "string(ceiling(1.25)) = '2'",
         "string(round(2.5)) = '3'",
         "string(round(-2.5)) = '-2'",
+        "round(-2.51) = -3",
+        "round(79228162514264337593543950335) = 79228162514264337593543950335",
+        "round(-79228162514264337593543950335) = -79228162514264337593543950335",
+        "round(7922816251426433759354395033.5) = 7922816251426433759354395034",
         "floor(1.5) instance of xs:decimal",
         "round(1) instance of xs:integer",
         // Not all exact: the double path, as before.
@@ -1603,6 +1838,27 @@ fn exact_aggregates_and_rounding_keep_their_type() {
 }
 
 #[test]
+fn node_predicates_use_single_numbers_as_positions() {
+    let document = "<a><item>first</item><item>second</item></a>";
+    for test in [
+        "string-join(item[2 to 2], ',') = 'second'",
+        "string-join((item)[reverse(xs:double(2))], ',') = 'second'",
+        "empty(item[1.00000000000000000001])",
+        "empty(item[reverse(1.00000000000000000001)])",
+        "count(item[reverse('yes')]) = 2",
+        "empty(item[()])",
+    ] {
+        assert!(check(test, document), "{test}");
+    }
+}
+
+#[test]
+fn a_multi_number_predicate_is_an_evaluation_error() {
+    let message = eval_error("exists(item[(1, 2)])", "<a><item/></a>");
+    assert_contains!(message, "no effective boolean value");
+}
+
+#[test]
 fn exact_division_by_zero_and_overflow_are_errors() {
     for (test, code) in [
         ("1 div 0 = 0", "FOAR0001"),
@@ -1611,7 +1867,6 @@ fn exact_division_by_zero_and_overflow_are_errors() {
         ("79228162514264337593543950335 * 2 = 0", "FOAR0002"),
         ("sum((79228162514264337593543950335, 1)) = 0", "FOAR0002"),
         ("avg((79228162514264337593543950335, 1)) = 0", "FOAR0002"),
-        ("round(79228162514264337593543950335) = 0", "FOAR0002"),
     ] {
         assert_contains!(evaluation_fails(test, "<a/>").unwrap(), code);
     }
@@ -1966,6 +2221,46 @@ fn sequence_functions_compare_and_atomize_exactly() {
 }
 
 #[test]
+fn end_of_day_times_denote_midnight() {
+    for test in [
+        "xs:time('24:00:00') eq xs:time('00:00:00')",
+        "hours-from-time(xs:time('24:00:00.000Z')) = 0",
+        "string(xs:time('24:00:00+05:30')) = '00:00:00+05:30'",
+        "not('24:00:00.' castable as xs:time)",
+        "not('24:+0:00' castable as xs:time)",
+        "not('24:00:00.0001' castable as xs:time)",
+    ] {
+        assert!(check(test, "<a/>"), "{test}");
+    }
+}
+
+#[test]
+fn end_of_day_date_times_advance_the_local_calendar_date() {
+    for (input, expected) in [
+        ("2024-02-28T24:00:00.0+05:30", "2024-02-29T00:00:00+05:30"),
+        ("2024-02-29T24:00:00", "2024-03-01T00:00:00"),
+        ("2100-02-28T24:00:00", "2100-03-01T00:00:00"),
+        ("2026-12-31T24:00:00Z", "2027-01-01T00:00:00Z"),
+        (
+            "9223372036854775807-12-30T24:00:00",
+            "9223372036854775807-12-31T00:00:00",
+        ),
+    ] {
+        let test = format!("string(xs:dateTime(@value)) = '{expected}'");
+        assert!(check(&test, &format!("<a value='{input}'/>")), "{input}");
+    }
+    for input in ["2023-02-29T24:00:00", "9223372036854775807-12-31T24:00:00"] {
+        assert!(
+            check(
+                "not(@value castable as xs:dateTime)",
+                &format!("<a value='{input}'/>")
+            ),
+            "{input}"
+        );
+    }
+}
+
+#[test]
 fn date_and_time_arithmetic_is_exact_across_offsets_and_centuries() {
     for test in [
         // A timezone offset is kept, not applied twice or in reverse.
@@ -2002,5 +2297,5 @@ fn node_order_operators_lex_at_any_offset() {
     // `>>` and `<<` are two characters wherever they appear.
     assert!(check("b[2] >> b[1]", "<a><b/><b/></a>"));
     assert!(check("not(b[1] >> b[2])", "<a><b/><b/></a>"));
-    assert!(check("b[1] << b[2]", "<a><b/><b/></a>"));
+    assert!(check("b[1] &lt;&lt; b[2]", "<a><b/><b/></a>"));
 }

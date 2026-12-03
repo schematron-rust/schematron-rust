@@ -123,21 +123,21 @@ struct Cli {
     allow_unknown_query_binding: bool,
 
     /// Print the schema's phases and exit.
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["lint", "portability", "explain", "documents"])]
     list_phases: bool,
 
     /// Check the schema for constructs that are legal but probably wrong,
     /// then exit. No document is needed.
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["list_phases", "portability", "explain", "documents"])]
     lint: bool,
 
     /// Report constructs that behave differently under other Schematron
     /// processors, then exit. Not mistakes; see spec/linting/.
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["list_phases", "lint", "explain", "documents"])]
     portability: bool,
 
     /// Print the compiled schema — patterns, rules, contexts, tests — and exit.
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["list_phases", "lint", "portability", "documents"])]
     explain: bool,
 
     /// Suppress the report; use the exit code only.
@@ -197,11 +197,15 @@ fn run(cli: &Cli) -> Result<u8, Exit> {
         .map_err(|e| Exit::new(EXIT_SCHEMA, e.to_string()))?;
 
     if cli.list_phases {
-        print_phases(&schema);
+        if !cli.quiet {
+            write_output(cli.output.as_deref(), &render_phases(&schema))?;
+        }
         return Ok(EXIT_VALID);
     }
     if cli.explain {
-        print!("{}", explain(&schema));
+        if !cli.quiet {
+            write_output(cli.output.as_deref(), &explain(&schema))?;
+        }
         return Ok(EXIT_VALID);
     }
     if cli.lint || cli.portability {
@@ -246,10 +250,11 @@ fn run(cli: &Cli) -> Result<u8, Exit> {
     }
 
     let record_fired_rules = !cli.quiet
-        && if cli.format == Format::Svrl {
-            !cli.svrl_findings_only
-        } else {
-            cli.verbose
+        && match cli.format {
+            Format::Svrl => !cli.svrl_findings_only,
+            #[cfg(feature = "serde")]
+            Format::Json => true,
+            Format::Text => cli.verbose,
         };
     let mut validate_options = ValidateOptions::new()
         .with_phase(
@@ -377,9 +382,12 @@ fn render(report: &Report, cli: &Cli, path: &str) -> String {
             report.to_svrl_with(&options)
         }
         #[cfg(feature = "serde")]
-        Format::Json => report
-            .to_json()
-            .expect("serializing a report to JSON cannot fail"),
+        Format::Json => format!(
+            "{}\n",
+            report
+                .to_json()
+                .expect("serializing a report to JSON cannot fail")
+        ),
     }
 }
 
@@ -451,22 +459,22 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-fn print_phases(schema: &Schema) {
+fn render_phases(schema: &Schema) -> String {
     let phases: Vec<&str> = schema.phases().collect();
     if phases.is_empty() {
-        println!("This schema declares no phases; every pattern always runs.");
-        return;
+        return "This schema declares no phases; every pattern always runs.\n".to_string();
     }
-    println!("Phases:");
+    let mut out = String::from("Phases:\n");
     for phase in phases {
         let marker = if schema.default_phase() == Some(phase) {
             "  (default)"
         } else {
             ""
         };
-        println!("  {phase}{marker}");
+        out.push_str(&format!("  {phase}{marker}\n"));
     }
-    println!("\nAlso accepted: #ALL, #DEFAULT");
+    out.push_str("\nAlso accepted: #ALL, #DEFAULT\n");
+    out
 }
 
 /// Renders the compiled schema, which is the fastest way to see what a schema
@@ -532,9 +540,17 @@ mod tests {
 
     struct FailingIo;
 
-    impl Read for FailingIo {
-        fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
-            Err(std::io::Error::other("expected read failure"))
+    enum TestIo {
+        Bytes(&'static [u8]),
+        Fail,
+    }
+
+    impl Read for TestIo {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            match self {
+                Self::Bytes(slice) => slice.read(buffer),
+                Self::Fail => Err(std::io::Error::other("expected read failure")),
+            }
         }
     }
 
@@ -553,6 +569,7 @@ mod tests {
             r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" defaultPhase="quick">
                  <phase id="quick"><active pattern="p"/></phase>
                  <pattern id="p">
+                   <title>Quick checks</title>
                    <rule context="a"><assert test="b" flag="error">m</assert></rule>
                    <rule context="*"><assert test="true()">n</assert></rule>
                  </pattern>
@@ -650,8 +667,9 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "result");
         std::fs::remove_file(path).unwrap();
         assert!(write_output(Some("missing-parent/output.txt"), "result").is_err());
-        assert!(read_document_stream(FailingIo).is_err());
-        assert!(read_document_stream(&b"not xml"[..]).is_err());
+        assert!(read_document_stream(TestIo::Fail).is_err());
+        assert!(read_document_stream(TestIo::Bytes(b"<a/>")).is_ok());
+        assert!(read_document_stream(TestIo::Bytes(b"not xml")).is_err());
         assert!(write_stdout(FailingIo, "result").is_err());
         FailingIo.flush().unwrap();
 
@@ -661,7 +679,17 @@ mod tests {
             message: "fixed".into(),
             help: None,
         };
-        assert!(render_lints(&[without_help]).contains("fixed"));
+        let with_help = Lint {
+            kind: schematron::LintKind::ConstantTest,
+            location: "pattern[2]".into(),
+            message: "fixed".into(),
+            help: Some(
+                "A help sentence long enough to wrap cleanly across more than sixty-eight characters when formatted."
+                    .into(),
+            ),
+        };
+        assert!(render_lints(std::slice::from_ref(&without_help)).contains("1 lint\n"));
+        assert!(render_lints(&[without_help, with_help]).contains("2 lints\n"));
     }
 
     #[test]
@@ -687,20 +715,28 @@ mod tests {
         let schema_arg = schema_path.to_str().unwrap();
         let document_arg = document_path.to_str().unwrap();
 
-        for extra in ["--list-phases", "--explain"] {
-            let cli = Cli::try_parse_from(["schematron", "-s", schema_arg, extra]).unwrap();
-            assert_eq!(run(&cli).unwrap(), EXIT_VALID);
+        for extra in ["--list-phases", "--explain", "--lint"] {
+            let cli = Cli::try_parse_from([
+                "schematron",
+                "-s",
+                schema_arg,
+                extra,
+                "--output",
+                output_path.to_str().unwrap(),
+            ])
+            .unwrap();
+            assert!(matches!(run(&cli).unwrap(), EXIT_VALID | EXIT_INVALID));
+            let failing = Cli::try_parse_from([
+                "schematron",
+                "-s",
+                schema_arg,
+                extra,
+                "--output",
+                "missing-parent/out.txt",
+            ])
+            .unwrap();
+            assert!(run(&failing).is_err());
         }
-        let cli = Cli::try_parse_from([
-            "schematron",
-            "-s",
-            schema_arg,
-            "--lint",
-            "--output",
-            output_path.to_str().unwrap(),
-        ])
-        .unwrap();
-        assert!(matches!(run(&cli).unwrap(), EXIT_VALID | EXIT_INVALID));
         let cli = Cli::try_parse_from(["schematron", "-s", schema_arg, "--portability", "--quiet"])
             .unwrap();
         assert!(matches!(run(&cli).unwrap(), EXIT_VALID | EXIT_INVALID));

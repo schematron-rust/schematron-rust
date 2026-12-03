@@ -124,15 +124,19 @@ Number-to-string conversion follows XPath 1.0's format, not Rust's `Display`.
 | Limit | Value | Why |
 |---|---|---|
 | Include depth | 64, configurable | Cycles and expansion blow-up |
-| `extends` chain depth | 64 | Same |
+| Expanded schema XML nodes (`include` / `extends href`) | 100,000 | DAG expansion blow-up across branching includes |
+| `extends` chain depth | 64 | Cycles and expansion blow-up |
+| Expanded rule items (`extends rule`) | 100,000 | DAG expansion blow-up across branching abstract rules |
 | XPath sub-expression nesting | 32 | Stack exhaustion on hostile input. The length of a chain of one operator (`a + b + c …`, `a or b or …`) is not nested depth and is not limited; a chain counts a constant number of levels plus the nesting inside its operands |
-| A single `to` range | 1,000,000 items | A range is materialised |
-| Nested ranges and `for`/`some`/`every` together | 10,000,000 items | Each may be within the limit while the product is not: three ranges of 999 ask for close to a billion |
-| XML element nesting | 1024 | Same |
+| XPath 3.0 inline function call depth | 64 | Stack exhaustion from recursive closures |
+| A single `to` range or materialised sequence | 1,000,000 items | Sequences and ranges are materialised in memory |
+| Nested ranges, `for`/`some`/`every`, and closures together | 10,000,000 items | Each may be within the limit while the product is not: three ranges of 999 ask for close to a billion |
+| XPath string-building result (`concat`, `\|\|`, `string-join`, `replace`) | 16 MiB | Prevents geometric string-doubling memory exhaustion |
+| XML element nesting | 1024 | Stack exhaustion on hostile input |
 | Include, `@documents`, and `document()` fetches | Resolver-controlled | Disk and network access is opt-in, never implicit |
 | `document()` loading passes | 8 | A schema deriving each URI from the document it just loaded |
 
-Each returns an error when exceeded — never a panic and never a crash. Four
+Each returns an error when exceeded — never a panic and never a crash. Five
 `cargo-fuzz` targets exist to keep that true; see [testing/](../testing/index.md).
 
 ## Security posture

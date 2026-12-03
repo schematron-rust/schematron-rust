@@ -31,6 +31,28 @@ const CATALOGUE: &str = r#"
 "#;
 
 #[test]
+fn a_time_based_document_uri_is_stable_across_loading_passes() {
+    #[derive(Debug)]
+    struct ClockResolver;
+    impl schematron::schema::Resolver for ClockResolver {
+        fn resolve(&self, href: &str, _base: Option<&str>) -> schematron::Result<String> {
+            Ok(format!("<stamp>{href}</stamp>"))
+        }
+    }
+    let options = SchemaOptions::new().with_resolver(Arc::new(ClockResolver));
+    let schema = Schema::from_str_with(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+             <pattern><rule context="root">
+               <assert test="document(string(current-dateTime()))/stamp = string(current-dateTime())">clock changed</assert>
+             </rule></pattern>
+           </schema>"#,
+        &options,
+    ).unwrap();
+    let document = Document::from_str("<root/>").unwrap();
+    assert!(schema.validate(&document).unwrap().is_valid());
+}
+
+#[test]
 fn document_reads_an_external_file_by_literal_uri() {
     let schema = schema_with(
         r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">

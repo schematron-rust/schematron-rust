@@ -220,41 +220,56 @@ impl Schema {
         for (index, pattern) in model.patterns.iter().enumerate() {
             let location = pattern_location(pattern, index);
             let mut here = outer.clone();
+            if let Some(pattern_id) = pattern.id.as_deref() {
+                for phase in &model.phases {
+                    if phase.actives.iter().any(|id| id == pattern_id) {
+                        for binding in &phase.lets {
+                            here.push((binding.name.as_str(), "phase"));
+                        }
+                    }
+                }
+            }
             for binding in &pattern.lets {
                 shadowing(&here, binding, &location, &mut lints);
                 here.push((binding.name.as_str(), "pattern"));
             }
-            // Rules on `@x` and `@p:x` in one pattern. The reference's `@x`
-            // rule claims both, so the first one written takes every node and
-            // the second never fires.
-            let attributes: Vec<(&str, Option<&str>, &str)> = pattern
-                .rules
-                .iter()
-                .filter_map(|rule| rule.context.as_deref())
-                .filter_map(|context| {
-                    let Expr::Path(path) = self
-                        .expression(context)
-                        .expect("rule contexts were compiled before linting")
-                    else {
-                        return None;
-                    };
-                    let step = path.steps.last()?;
-                    if step.axis != Axis::Attribute {
-                        return None;
-                    }
-                    match &step.node_test {
-                        NodeTest::Name(name) => {
-                            Some((name.local.as_str(), name.prefix.as_deref(), context))
+            // Rules on `@x` and `@p:x` in one pattern (including union branches).
+            // The reference's `@x` rule claims both, so the first one written
+            // takes every node and the second never fires.
+            let mut attributes: Vec<(usize, &str, Option<&str>, &str)> = Vec::new();
+            for (rule_index, rule) in pattern.rules.iter().enumerate() {
+                let context = rule
+                    .context
+                    .as_deref()
+                    .expect("concrete rules have a context after compilation");
+                let expr = self
+                    .expression(context)
+                    .expect("rule contexts were compiled before linting");
+                let mut paths = Vec::new();
+                context_paths(expr, &mut paths);
+                for path in paths {
+                    if let Some(step) = path.steps.last() {
+                        if step.axis == Axis::Attribute {
+                            if let NodeTest::Name(name) = &step.node_test {
+                                attributes.push((
+                                    rule_index,
+                                    name.local.as_str(),
+                                    name.prefix.as_deref(),
+                                    context,
+                                ));
+                            }
                         }
-                        _ => None,
                     }
-                })
-                .collect();
-            for (index, (local, prefix, context)) in attributes.iter().enumerate() {
-                let clash = attributes[..index]
-                    .iter()
-                    .find(|(other, other_prefix, _)| other == local && other_prefix != prefix);
-                if let Some((_, _, earlier)) = clash {
+                }
+            }
+            for (index, (rule_index, local, prefix, context)) in attributes.iter().enumerate() {
+                let clash =
+                    attributes[..index]
+                        .iter()
+                        .find(|(other_rule, other, other_prefix, _)| {
+                            other_rule != rule_index && other == local && other_prefix != prefix
+                        });
+                if let Some((_, _, _, earlier)) = clash {
                     lints.push(Lint::new(
                         LintKind::CollidingAttributeContexts,
                         format!("{location}/rule[@context='{context}']"),
@@ -291,39 +306,31 @@ impl Schema {
         let context = rule.context.as_deref().unwrap_or_default();
         let at = format!("{location}/rule[@context='{context}']");
 
-        // A context selecting text, comment or processing-instruction nodes.
-        // The reference walks the tree with `@*|*`, so it never offers such a
-        // node to a rule and the rule silently never fires.
-        if let Expr::Path(path) = self
-            .expression(context)
-            .expect("rule contexts were compiled before linting")
-        {
-            if let Some(step) = path.steps.last() {
-                let kind = match step.node_test {
-                    NodeTest::Text => Some("text()"),
-                    NodeTest::Comment => Some("comment()"),
-                    NodeTest::ProcessingInstruction(_) => Some("processing-instruction()"),
-                    _ => None,
-                };
-                if let Some(kind) = kind {
-                    lints.push(Lint::new(
-                        LintKind::ContextSelectsANonElementKind,
-                        at.clone(),
-                        format!("the context selects {kind} nodes"),
-                        "the ISO reference implementation visits only elements \
-                         and attributes, so this rule never fires there. It \
-                         works here. See spec/conformance/.",
-                    ));
-                }
-            }
+        // A context selecting text, comment or processing-instruction nodes
+        // (including union branches such as `a | text()`). The reference walks
+        // the tree with `@*|*`, so it never offers such a node to a rule and
+        // the rule silently never fires.
+        if let Some(kind) = non_element_context_kind(
+            self.expression(context)
+                .expect("rule contexts were compiled before linting"),
+        ) {
+            lints.push(Lint::new(
+                LintKind::ContextSelectsANonElementKind,
+                at.clone(),
+                format!("the context selects {kind} nodes"),
+                "the ISO reference implementation visits only elements \
+                 and attributes, so this rule never fires there. It \
+                 works here. See spec/conformance/.",
+            ));
         }
 
-        // `@flag` or `@role` on the rule, inherited by an assertion that sets
-        // neither. The reference emits neither on the finding.
-        let inherits = rule
-            .assertions()
-            .any(|assertion| assertion.flag.is_none() && assertion.role.is_none());
-        if inherits && (rule.flag.is_some() || rule.role.is_some()) {
+        // `@flag` or `@role` on the rule, inherited by an assertion that does
+        // not override that attribute. The reference leaves it off the finding.
+        let inherits = rule.assertions().any(|assertion| {
+            (rule.flag.is_some() && assertion.flag.is_none())
+                || (rule.role.is_some() && assertion.role.is_none())
+        });
+        if inherits {
             lints.push(Lint::new(
                 LintKind::FlagOrRoleOnTheRule,
                 at.clone(),
@@ -620,21 +627,17 @@ impl Schema {
 fn looks_up_key(expr: &Expr, name: &str) -> bool {
     match expr {
         Expr::Function { name: called, args } if called == "key" => {
-            match args.first() {
+            let direct = match args.first() {
                 Some(Expr::Literal(literal)) => literal == name,
                 // A computed name might be any key, so assume it is this one.
                 Some(_) => true,
                 None => false,
-            }
+            };
+            direct || args.iter().skip(1).any(|arg| looks_up_key(arg, name))
         }
         Expr::Function { args, .. } => args.iter().any(|arg| looks_up_key(arg, name)),
-        // A named reference to `key` itself only names it; nothing is
-        // called until a dynamic call invokes it, which `DynamicCall`'s arm
-        // below already walks into.
-        Expr::Literal(_)
-        | Expr::Number(_, _)
-        | Expr::Variable(_)
-        | Expr::NamedFunctionRef { .. } => false,
+        Expr::NamedFunctionRef { name: called, .. } => called == "key",
+        Expr::Literal(_) | Expr::Number(_, _) | Expr::Variable(_) => false,
         Expr::Negate(inner) => looks_up_key(inner, name),
         Expr::Binary(_, left, right) => looks_up_key(left, name) || looks_up_key(right, name),
         Expr::Chain(first, rest) => {
@@ -813,7 +816,7 @@ fn first_unprefixed_element_name(expr: &Expr) -> Option<String> {
             for step in &path.steps {
                 if step.axis != crate::xpath::Axis::Attribute {
                     if let NodeTest::Name(name) = &step.node_test {
-                        if name.prefix.is_none() {
+                        if name.prefix.is_none() && name.uri.is_none() {
                             return Some(name.local.clone());
                         }
                     }
@@ -893,15 +896,58 @@ fn lint_phases(schema: &Schema, lints: &mut Vec<Lint>) {
 ///
 /// Deliberately conservative: it asks whether the name appears at all, not
 /// whether it is in scope where it is used. See `spec/linting/`.
+/// The first non-element node kind selected by any branch of a rule context.
+fn non_element_context_kind(expr: &Expr) -> Option<&'static str> {
+    let mut paths = Vec::new();
+    context_paths(expr, &mut paths);
+    paths
+        .into_iter()
+        .find_map(|path| match path.steps.last()?.node_test {
+            NodeTest::Text => Some("text()"),
+            NodeTest::Comment => Some("comment()"),
+            NodeTest::ProcessingInstruction(_) => Some("processing-instruction()"),
+            _ => None,
+        })
+}
+
+/// Extracts every branch path from a match-pattern expression, splitting unions.
+fn context_paths<'a>(expr: &'a Expr, out: &mut Vec<&'a crate::xpath::PathExpr>) {
+    match expr {
+        Expr::Binary(crate::xpath::BinaryOp::Union, left, right) => {
+            context_paths(left, out);
+            context_paths(right, out);
+        }
+        Expr::Path(path) => out.push(path),
+        _ => {}
+    }
+}
+
 /// Whether an expression takes the `following` axis from an attribute node.
 fn following_from_an_attribute(expr: &Expr) -> bool {
-    fn in_path(path: &crate::xpath::PathExpr) -> bool {
-        path.steps
-            .windows(2)
-            .any(|pair| pair[0].axis == Axis::Attribute && pair[1].axis == Axis::Following)
-    }
     match expr {
-        Expr::Path(path) => in_path(path),
+        Expr::Literal(_)
+        | Expr::Number(_, _)
+        | Expr::Variable(_)
+        | Expr::NamedFunctionRef { .. } => false,
+        Expr::Path(path) => {
+            let direct = path
+                .steps
+                .windows(2)
+                .any(|pair| pair[0].axis == Axis::Attribute && pair[1].axis == Axis::Following);
+            let start = match &path.start {
+                PathStart::Expr(expr, predicates) => {
+                    following_from_an_attribute(expr)
+                        || predicates.iter().any(following_from_an_attribute)
+                }
+                PathStart::Root | PathStart::Context => false,
+            };
+            direct
+                || start
+                || path
+                    .steps
+                    .iter()
+                    .any(|step| step.predicates.iter().any(following_from_an_attribute))
+        }
         Expr::Binary(_, left, right) => {
             following_from_an_attribute(left) || following_from_an_attribute(right)
         }
@@ -913,8 +959,34 @@ fn following_from_an_attribute(expr: &Expr) -> bool {
         }
         Expr::Negate(inner) => following_from_an_attribute(inner),
         Expr::Function { args, .. } => args.iter().any(following_from_an_attribute),
+        Expr::TypeOp { value, .. } => following_from_an_attribute(value),
         Expr::Sequence(items) => items.iter().any(following_from_an_attribute),
-        _ => false,
+        Expr::Range(from, to) => {
+            following_from_an_attribute(from) || following_from_an_attribute(to)
+        }
+        Expr::For { input, body, .. } => {
+            following_from_an_attribute(input) || following_from_an_attribute(body)
+        }
+        Expr::Let { value, body, .. } => {
+            following_from_an_attribute(value) || following_from_an_attribute(body)
+        }
+        Expr::Quantified { input, test, .. } => {
+            following_from_an_attribute(input) || following_from_an_attribute(test)
+        }
+        Expr::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            following_from_an_attribute(condition)
+                || following_from_an_attribute(then_branch)
+                || following_from_an_attribute(else_branch)
+        }
+        Expr::InlineFunction { body, .. } => following_from_an_attribute(body),
+        Expr::DynamicCall { function, args } => {
+            following_from_an_attribute(function) || args.iter().any(following_from_an_attribute)
+        }
+        Expr::Arrow(called) => following_from_an_attribute(called),
     }
 }
 
@@ -1784,16 +1856,44 @@ mod tests {
     fn defensive_expression_walkers_cover_false_and_late_branches() {
         let computed_key = crate::xpath::parse("key(concat('k', ''), 'x')").unwrap();
         assert!(looks_up_key(&computed_key, "anything"));
+        let nested_key = crate::xpath::parse("key('outer', key('inner', @id))").unwrap();
+        assert!(looks_up_key(&nested_key, "inner"));
+        let key_ref = crate::xpath::parse("key#2").unwrap();
+        assert!(looks_up_key(&key_ref, "any"));
         let no_argument_key = Expr::Function {
             name: "key".into(),
             args: Vec::new(),
         };
         assert!(!looks_up_key(&no_argument_key, "k"));
 
-        for source in ["-(@x/following::*)", "(1, @x/following::*)"] {
-            assert!(following_from_an_attribute(
-                &crate::xpath::parse(source).unwrap()
-            ));
+        for source in [
+            "-(@x/following::*)",
+            "(@x/following::*) + 1",
+            "1 + (@x/following::*)",
+            "@x/following::* instance of node()*",
+            "(1, @x/following::*)",
+            "1 to count(@x/following::*)",
+            "count(@x/following::*) to 1",
+            "for $y in @x/following::* return $y",
+            "for $y in 1 return @x/following::*",
+            "let $y := @x/following::* return $y",
+            "let $y := 1 return @x/following::*",
+            "some $y in @x/following::* satisfies true()",
+            "some $y in 1 satisfies @x/following::*",
+            "if (@x/following::*) then 1 else 0",
+            "if (false()) then @x/following::* else 0",
+            "if (false()) then 0 else @x/following::*",
+            "function($y) { @x/following::* }",
+            "(function($y) { $y }) (@x/following::*)",
+            "(@x/following::*) => count()",
+            "(@x/following::*)[true()]/a",
+            "(1)[@x/following::*]/a",
+            "(1)[false()]/a[@x/following::*]",
+        ] {
+            assert!(
+                following_from_an_attribute(&crate::xpath::parse(source).unwrap()),
+                "{source}"
+            );
         }
 
         let late_key = crate::xpath::parse("if (false()) then 0 else key('k', 'x')").unwrap();
@@ -1834,6 +1934,11 @@ mod tests {
             value: None,
             content: vec![Content::Text("  ".into())],
         }]));
+
+        let literal = Expr::Literal("x".into());
+        let mut paths = Vec::new();
+        context_paths(&literal, &mut paths);
+        assert!(paths.is_empty());
 
         let schema = Schema::from_str(
             r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">

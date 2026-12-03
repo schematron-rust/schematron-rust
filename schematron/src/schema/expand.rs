@@ -14,6 +14,12 @@ use crate::error::{Error, Result};
 /// The maximum depth of `extends` chains, as a runaway guard.
 const MAX_EXTENDS_DEPTH: usize = 64;
 
+/// The maximum total assertions and variables a single rule expansion may produce.
+///
+/// Bounding depth alone does not stop a DAG of abstract rules whose repeated
+/// `<extends rule="..."/>` references multiply exponentially.
+const MAX_EXPANDED_ITEMS: usize = 100_000;
+
 /// Expands abstract rules and abstract patterns, leaving only runnable ones.
 pub(crate) fn expand(model: &mut SchemaModel) -> Result<()> {
     expand_rules(model)?;
@@ -39,12 +45,26 @@ fn expand_rules(model: &mut SchemaModel) -> Result<()> {
                 continue;
             }
             let mut chain = Vec::new();
+            let mut count = 0_usize;
             let rule = pattern.rules[index].clone();
-            pattern.rules[index] = splice(rule, &abstracts, &mut chain)?;
+            pattern.rules[index] = splice(rule, &abstracts, &mut chain, &mut count)?;
         }
 
         // Abstract rules exist only to be spliced; they never fire.
         pattern.rules.retain(|rule| !rule.is_abstract);
+    }
+    Ok(())
+}
+
+/// Accounts for `added` expanded items, refusing exponential DAG blow-up.
+fn charge_expanded(count: &mut usize, added: usize, id: Option<&str>) -> Result<()> {
+    *count = count.saturating_add(added);
+    if *count > MAX_EXPANDED_ITEMS {
+        return Err(Error::schema(
+            "extends",
+            id.map(ToString::to_string),
+            format!("expanded rule exceeds the limit of {MAX_EXPANDED_ITEMS} items"),
+        ));
     }
     Ok(())
 }
@@ -54,7 +74,21 @@ fn splice(
     mut rule: Rule,
     abstracts: &HashMap<String, Rule>,
     chain: &mut Vec<String>,
+    count: &mut usize,
 ) -> Result<Rule> {
+    let (lets, assertions) = splice_parts(&mut rule, abstracts, chain, count)?;
+    rule.lets = lets;
+    rule.body = assertions.into_iter().map(RuleChild::Assertion).collect();
+    Ok(rule)
+}
+
+/// Recursively expands `rule`'s body into concrete `(lets, assertions)`.
+fn splice_parts(
+    rule: &mut Rule,
+    abstracts: &HashMap<String, Rule>,
+    chain: &mut Vec<String>,
+    count: &mut usize,
+) -> Result<(Vec<Let>, Vec<Assertion>)> {
     if chain.len() > MAX_EXTENDS_DEPTH {
         return Err(Error::schema(
             "extends",
@@ -63,12 +97,15 @@ fn splice(
         ));
     }
 
-    let mut body = Vec::with_capacity(rule.body.len());
+    let mut assertions = Vec::with_capacity(rule.body.len());
     let mut lets = Vec::new();
 
     for child in std::mem::take(&mut rule.body) {
         match child {
-            RuleChild::Assertion(assertion) => body.push(RuleChild::Assertion(assertion)),
+            RuleChild::Assertion(assertion) => {
+                charge_expanded(count, 1, rule.id.as_deref())?;
+                assertions.push(assertion);
+            }
             RuleChild::Extends(target) => {
                 if chain.iter().any(|seen| seen == &target) {
                     let mut chain = chain.clone();
@@ -79,7 +116,7 @@ fn splice(
                         format!("extends cycle: {}", chain.join(" -> ")),
                     ));
                 }
-                let base = abstracts.get(&target).cloned().ok_or_else(|| {
+                let mut base = abstracts.get(&target).cloned().ok_or_else(|| {
                     Error::schema(
                         "extends",
                         rule.id.clone(),
@@ -92,21 +129,34 @@ fn splice(
                 })?;
 
                 chain.push(target);
-                let expanded = splice(base, abstracts, chain)?;
+                let (base_lets, base_assertions) =
+                    splice_parts(&mut base, abstracts, chain, count)?;
                 chain.pop();
 
                 // The extended rule's own variables come first, so the
-                // extending rule can shadow them.
-                lets.extend(expanded.lets);
-                body.extend(expanded.body);
+                // extending rule can shadow them. Assertions spliced from an
+                // abstract rule inherit any @flag/@role/@subject declared on
+                // that abstract rule when they do not set their own.
+                lets.extend(base_lets);
+                for mut assertion in base_assertions {
+                    if assertion.flag.is_none() {
+                        assertion.flag.clone_from(&base.flag);
+                    }
+                    if assertion.role.is_none() {
+                        assertion.role.clone_from(&base.role);
+                    }
+                    if assertion.subject.is_none() {
+                        assertion.subject.clone_from(&base.subject);
+                    }
+                    assertions.push(assertion);
+                }
             }
         }
     }
 
+    charge_expanded(count, rule.lets.len(), rule.id.as_deref())?;
     lets.extend(std::mem::take(&mut rule.lets));
-    rule.lets = lets;
-    rule.body = body;
-    Ok(rule)
+    Ok((lets, assertions))
 }
 
 /// Replaces each `is-a` pattern with a copy of its abstract pattern's rules,
@@ -144,12 +194,14 @@ fn expand_patterns(model: &mut SchemaModel) -> Result<()> {
             .cloned()
             .map(|rule| substitute_rule(rule, &parameters))
             .collect();
-        instance.lets = base
+        let mut combined_lets: Vec<Let> = base
             .lets
             .iter()
             .cloned()
             .map(|binding| substitute_let(binding, &parameters))
             .collect();
+        combined_lets.extend(std::mem::take(&mut instance.lets));
+        instance.lets = combined_lets;
         if instance.title.is_none() {
             instance.title.clone_from(&base.title);
         }
@@ -258,8 +310,12 @@ fn substitute(expression: &str, parameters: &HashMap<String, String>) -> String 
 
         let name_start = index + 1;
         let mut name_end = name_start;
-        while name_end < bytes.len() && is_name_byte(bytes[name_end], name_end == name_start) {
-            name_end += 1;
+        for ch in expression[name_start..].chars() {
+            if is_param_name_char(ch, name_end == name_start) {
+                name_end += ch.len_utf8();
+            } else {
+                break;
+            }
         }
         let name = &expression[name_start..name_end];
         if let Some(value) = parameters.get(name) {
@@ -273,12 +329,12 @@ fn substitute(expression: &str, parameters: &HashMap<String, String>) -> String 
     out
 }
 
-fn is_name_byte(byte: u8, first: bool) -> bool {
-    let start = byte.is_ascii_alphabetic() || byte == b'_' || byte >= 0x80;
+fn is_param_name_char(ch: char, first: bool) -> bool {
+    let start = ch.is_alphabetic() || ch == '_';
     if first {
         start
     } else {
-        start || byte.is_ascii_digit() || byte == b'-' || byte == b'.'
+        start || ch.is_ascii_digit() || matches!(ch, '-' | '.')
     }
 }
 
@@ -490,9 +546,9 @@ mod tests {
             ..Rule::default()
         };
         let mut at_limit = vec!["base".to_string(); MAX_EXTENDS_DEPTH];
-        assert!(splice(rule.clone(), &HashMap::new(), &mut at_limit).is_ok());
+        assert!(splice(rule.clone(), &HashMap::new(), &mut at_limit, &mut 0).is_ok());
         let mut chain = vec!["base".to_string(); MAX_EXTENDS_DEPTH + 1];
-        assert!(splice(rule, &HashMap::new(), &mut chain)
+        assert!(splice(rule, &HashMap::new(), &mut chain, &mut 0)
             .unwrap_err()
             .to_string()
             .contains("deeper"));
@@ -566,5 +622,42 @@ mod tests {
         );
         assert_eq!(model.patterns[0].title.as_deref(), Some("Own"));
         assert_eq!(model.patterns[0].documents.as_deref(), Some("own.xml"));
+    }
+
+    #[test]
+    fn extends_preserves_own_metadata_and_caps_assertion_and_let_expansion_dags() {
+        let model = expanded(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+                 <pattern>
+                   <rule abstract="true" id="base" flag="base-flag" role="base-role" subject="base-sub">
+                     <assert test="true()" flag="own-flag" role="own-role" subject="own-sub">m</assert>
+                   </rule>
+                   <rule context="a"><extends rule="base"/></rule>
+                 </pattern>
+               </schema>"#,
+        );
+        let a = model.patterns[0].rules[0].assertions().next().unwrap();
+        assert_eq!(a.flag.as_deref(), Some("own-flag"));
+        assert_eq!(a.role.as_deref(), Some("own-role"));
+        assert_eq!(a.subject.as_deref(), Some("own-sub"));
+
+        for leaf in [
+            "<assert test='true()'>m</assert>",
+            "<let name='v' value='1'/>",
+        ] {
+            let mut rules = format!("<rule abstract='true' id='r0'>{leaf}</rule>");
+            for i in 1..=18 {
+                rules.push_str(&format!(
+                    "<rule abstract='true' id='r{i}'><extends rule='r{p}'/><extends rule='r{p}'/></rule>",
+                    p = i - 1
+                ));
+            }
+            let src = format!(
+                r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+                     <pattern>{rules}<rule context="a"><extends rule="r18"/></rule></pattern>
+                   </schema>"#
+            );
+            let _ = expansion_error(&src);
+        }
     }
 }

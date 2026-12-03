@@ -11,19 +11,33 @@
 
 #![no_main]
 
+use std::sync::Arc;
+
 use libfuzzer_sys::fuzz_target;
-use schematron::Schema;
+use schematron::schema::MemoryResolver;
+use schematron::{Schema, SchemaOptions};
 
 fuzz_target!(|data: &str| {
-    let Ok(schema) = Schema::from_str(data) else {
+    // Exercise include resolution against a bounded in-memory fragment too.
+    let resolver = Arc::new(
+        MemoryResolver::new().with(
+            "part.sch",
+            r#"<pattern xmlns="http://purl.oclc.org/dsdl/schematron"><rule context="*"><assert test="true()">ok</assert></rule></pattern>"#,
+        ),
+    );
+    let options = SchemaOptions::new().with_resolver(resolver);
+    let Ok(schema) = Schema::from_str_with(data, &options) else {
         return;
     };
 
-    // A schema that compiled must be inspectable without panicking.
+    // A schema that compiled must be inspectable, lintable, and checkable without panicking.
     let _ = schema.id();
     let _ = schema.title();
     let _ = schema.default_phase();
     let _ = schema.phases().count();
+    let _ = schema.lint();
+    let _ = schema.portability();
+    let _ = schema.streaming_eligible();
     for pattern in schema.patterns() {
         for rule in &pattern.rules {
             let _ = rule.assertions().count();

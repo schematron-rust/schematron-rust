@@ -246,48 +246,56 @@ impl<'a> Lexer<'a> {
     /// XPath 3.0 inline function body, is added for the same reason: it
     /// starts a fresh expression, so a `*` right after it is a wildcard.
     fn previous_allows_operator(&self) -> bool {
-        match self.tokens.last().map(|t| &t.kind) {
-            None => false,
-            Some(kind) => !matches!(
-                kind,
-                TokenKind::At
-                    | TokenKind::ColonColon
-                    | TokenKind::LeftParen
-                    | TokenKind::LeftBracket
-                    | TokenKind::LeftBrace
-                    | TokenKind::Comma
-                    | TokenKind::Slash
-                    | TokenKind::DoubleSlash
-                    | TokenKind::Star
-                    | TokenKind::Multiply
-                    | TokenKind::Plus
-                    | TokenKind::Minus
-                    | TokenKind::Equal
-                    | TokenKind::NotEqual
-                    | TokenKind::Less
-                    | TokenKind::LessEqual
-                    | TokenKind::Greater
-                    | TokenKind::GreaterEqual
-                    | TokenKind::Pipe
-                    | TokenKind::And
-                    | TokenKind::Or
-                    | TokenKind::Div
-                    | TokenKind::Mod
-                    | TokenKind::ValueEqual
-                    | TokenKind::ValueNotEqual
-                    | TokenKind::ValueLess
-                    | TokenKind::ValueLessEqual
-                    | TokenKind::ValueGreater
-                    | TokenKind::ValueGreaterEqual
-                    | TokenKind::NodeIs
-                    | TokenKind::NodeBefore
-                    | TokenKind::NodeAfter
-                    | TokenKind::DoublePipe
-                    | TokenKind::Arrow
-                    | TokenKind::Bang
-                    | TokenKind::Assign
-            ),
+        let Some(last) = self.tokens.last() else {
+            return false;
+        };
+        if matches!(last.kind, TokenKind::Plus | TokenKind::Multiply)
+            && ends_with_sequence_type_occurrence(&self.tokens)
+        {
+            return true;
         }
+        if ends_with_clause_keyword(&self.tokens) {
+            return false;
+        }
+        !matches!(
+            last.kind,
+            TokenKind::At
+                | TokenKind::ColonColon
+                | TokenKind::LeftParen
+                | TokenKind::LeftBracket
+                | TokenKind::LeftBrace
+                | TokenKind::Comma
+                | TokenKind::Slash
+                | TokenKind::DoubleSlash
+                | TokenKind::Star
+                | TokenKind::Multiply
+                | TokenKind::Plus
+                | TokenKind::Minus
+                | TokenKind::Equal
+                | TokenKind::NotEqual
+                | TokenKind::Less
+                | TokenKind::LessEqual
+                | TokenKind::Greater
+                | TokenKind::GreaterEqual
+                | TokenKind::Pipe
+                | TokenKind::And
+                | TokenKind::Or
+                | TokenKind::Div
+                | TokenKind::Mod
+                | TokenKind::ValueEqual
+                | TokenKind::ValueNotEqual
+                | TokenKind::ValueLess
+                | TokenKind::ValueLessEqual
+                | TokenKind::ValueGreater
+                | TokenKind::ValueGreaterEqual
+                | TokenKind::NodeIs
+                | TokenKind::NodeBefore
+                | TokenKind::NodeAfter
+                | TokenKind::DoublePipe
+                | TokenKind::Arrow
+                | TokenKind::Bang
+                | TokenKind::Assign
+        )
     }
 
     /// The next non-whitespace byte after `from`, without consuming.
@@ -613,7 +621,8 @@ impl<'a> Lexer<'a> {
         let name = self.input[start..self.position].to_string();
 
         // `prefix:*` is a node test, not a name followed by a multiply.
-        if self.peek() == Some(b':') && self.peek_at(1) == Some(b'*') {
+        // Only an unprefixed NCName may precede `:*` (rejecting `a:b:*`).
+        if !name.contains(':') && self.peek() == Some(b':') && self.peek_at(1) == Some(b'*') {
             self.position += 2;
             self.push(TokenKind::Name(format!("{name}:*")), start);
             return;
@@ -670,6 +679,75 @@ impl<'a> Lexer<'a> {
         }
 
         self.push(TokenKind::Name(name), start);
+    }
+}
+
+/// Whether the token stream ends with a sequence-type occurrence indicator
+/// (`*` or `+`), as in `xs:integer+` or `element(a)*` after `instance of` /
+/// `treat as`.
+fn ends_with_sequence_type_occurrence(tokens: &[Token]) -> bool {
+    let mut index = tokens.len() - 1;
+    match tokens.get(index.wrapping_sub(1)).map(|t| &t.kind) {
+        Some(TokenKind::Name(_)) => index -= 1,
+        Some(TokenKind::RightParen) => {
+            let mut depth = 0_usize;
+            while index > 0 {
+                index -= 1;
+                match tokens[index].kind {
+                    TokenKind::RightParen => depth += 1,
+                    TokenKind::LeftParen => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            index = index.saturating_sub(1);
+        }
+        _ => return false,
+    }
+    let Some(second) = index.checked_sub(1).and_then(|i| tokens.get(i)) else {
+        return false;
+    };
+    let Some(first) = index.checked_sub(2).and_then(|i| tokens.get(i)) else {
+        return false;
+    };
+    matches!(
+        (&first.kind, &second.kind),
+        (TokenKind::Name(a), TokenKind::Name(b))
+            if (a == "instance" && b == "of") || (a == "treat" && b == "as")
+    )
+}
+
+/// Whether the token stream ends with an XPath 2.0/3.0 clause keyword that
+/// introduces a fresh expression, so a following `*` is a wildcard and a
+/// following `div`/`mod`/`and`/`or` is a step name rather than an operator.
+fn ends_with_clause_keyword(tokens: &[Token]) -> bool {
+    let Some(TokenKind::Name(name)) = tokens.last().map(|t| &t.kind) else {
+        return false;
+    };
+    let Some(previous) = tokens.len().checked_sub(2).and_then(|i| tokens.get(i)) else {
+        return false;
+    };
+    match name.as_str() {
+        "then" => previous.kind == TokenKind::RightParen,
+        "in" => matches!(previous.kind, TokenKind::Variable(_)),
+        "else" | "return" | "satisfies" | "to" => matches!(
+            previous.kind,
+            TokenKind::RightParen
+                | TokenKind::RightBracket
+                | TokenKind::RightBrace
+                | TokenKind::Literal(_)
+                | TokenKind::Number(_, _)
+                | TokenKind::Variable(_)
+                | TokenKind::Name(_)
+                | TokenKind::Dot
+                | TokenKind::DoubleDot
+                | TokenKind::Star
+        ),
+        _ => false,
     }
 }
 
@@ -1040,5 +1118,6 @@ mod tests {
     #[test]
     fn an_unterminated_eqname_uri_is_an_error() {
         assert!(tokenize("Q{unterminated").is_err());
+        assert!(kinds("1 cast as xs:integer?").contains(&TokenKind::QuestionMark));
     }
 }

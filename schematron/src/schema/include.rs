@@ -25,6 +25,12 @@ use super::resolver::Resolver;
 use crate::error::{Error, Result};
 use crate::xml::{Document, NodeId, NodeKind};
 
+/// Maximum total XML nodes a resolved schema tree may contain.
+///
+/// Bounding depth alone does not stop a DAG of same-document or external
+/// includes whose branching factor multiplies across levels.
+const MAX_INCLUDED_NODES: usize = 100_000;
+
 /// Rebuilds `document` with every `include` replaced by its target.
 ///
 /// # Errors
@@ -44,10 +50,12 @@ pub(crate) fn resolve_includes(
         .into_iter()
         .collect();
 
+    let initial_depth = chain.len();
     let root = output.root;
     let mut context = Context {
         resolver,
         max_depth,
+        initial_depth,
         chain: &mut chain,
         order: 0,
     };
@@ -62,6 +70,10 @@ pub(crate) fn resolve_includes(
 struct Context<'a> {
     resolver: &'a dyn Resolver,
     max_depth: usize,
+    /// Number of entries already on `chain` for the root schema (0 or 1),
+    /// so `max_depth` counts nested includes consistently whether or not the
+    /// root document has a base URI.
+    initial_depth: usize,
     /// The stack of documents currently being included, for cycle reporting.
     chain: &'a mut Vec<String>,
     /// The document-order counter for the rebuilt tree.
@@ -124,6 +136,13 @@ impl Context<'_> {
         output: &mut Document,
         parent: NodeId,
     ) -> Result<()> {
+        if output.nodes.len() >= MAX_INCLUDED_NODES {
+            return Err(Error::schema(
+                "include",
+                None,
+                format!("expanded schema exceeds the limit of {MAX_INCLUDED_NODES} XML nodes"),
+            ));
+        }
         let order = self.next_order();
         let id = NodeId(output.nodes.len());
         let mut data = crate::xml::NodeData::new(source.kind(node), Some(parent), order);
@@ -165,7 +184,7 @@ impl Context<'_> {
         output: &mut Document,
         parent: NodeId,
     ) -> Result<()> {
-        if self.chain.len() >= self.max_depth {
+        if self.chain.len() - self.initial_depth >= self.max_depth {
             return Err(Error::IncludeDepth {
                 limit: self.max_depth,
                 href: href.to_string(),
@@ -192,7 +211,9 @@ impl Context<'_> {
             });
         }
 
-        let base = self.chain.last().map(String::as_str);
+        // Use the source document's clean base URI rather than `self.chain.last()`,
+        // which carries `#fragment` suffixes for cycle detection.
+        let base = source.base_uri();
         let rebased = self.resolver.rebase(uri, base);
         // The fragment is part of the identity: two fragments of one document
         // are two different targets, and only a repeat of the *same* target

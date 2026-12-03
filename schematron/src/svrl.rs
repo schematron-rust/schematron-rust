@@ -171,7 +171,7 @@ impl Report {
                     .map_or_else(String::new, crate::xml::QName::display_name),
                 None,
                 format!(
-                    "the root element is not <svrl:schematron-output> in namespace                      {SVRL_NAMESPACE}"
+                    "the root element is not <svrl:schematron-output> in namespace {SVRL_NAMESPACE}"
                 ),
             ));
         }
@@ -282,7 +282,13 @@ fn svrl_text(document: &crate::xml::Document, node: crate::xml::NodeId) -> Strin
         .children(node)
         .iter()
         .copied()
-        .filter(|&child| document.kind(child) == crate::xml::NodeKind::Text)
+        .filter(|&child| {
+            document.kind(child) == crate::xml::NodeKind::Text
+                || document.name(child).is_some_and(|name| {
+                    name.uri.as_deref() == Some(SVRL_NAMESPACE)
+                        && matches!(name.local.as_str(), "emph" | "dir" | "span")
+                })
+        })
         .map(|child| document.string_value(child))
         .collect::<String>()
 }
@@ -446,6 +452,20 @@ impl Writer<'_> {
         }
 
         for pattern in &report.patterns {
+            if !self.options.include_fired_rules {
+                let has_emitted_finding =
+                    pattern
+                        .rules
+                        .iter()
+                        .flat_map(|r| &r.assertions)
+                        .any(|assertion| {
+                            assertion.kind == ResultKind::FailedAssert
+                                || self.options.include_successful_reports
+                        });
+                if !has_emitted_finding {
+                    continue;
+                }
+            }
             self.newline(1);
             self.out.push_str("<svrl:active-pattern");
             self.optional_attribute("id", pattern.id.as_deref());

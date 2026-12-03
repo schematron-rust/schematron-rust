@@ -105,6 +105,11 @@ impl Documents {
         self.origins.get(&root).map(String::as_str)
     }
 
+    /// Every loaded document root currently registered in this arena.
+    pub(crate) fn roots(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.origins.keys().copied()
+    }
+
     /// Records a request that was not found.
     ///
     /// A poisoned lock cannot lose correctness here: the worst outcome is a

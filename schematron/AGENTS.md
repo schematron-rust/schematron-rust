@@ -115,7 +115,7 @@ The short version:
 - **No implicit network access.** The default resolver refuses `http(s)`.
 - **An evaluation error is never silently a false assertion.** That would let
   a broken schema report a clean bill of health.
-- **A malformed input is an error, never a panic.** Four fuzz targets enforce
+- **A malformed input is an error, never a panic.** Six fuzz targets enforce
   this.
 - **Every XPath expression is parsed once, at schema compile time.**
 

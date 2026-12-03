@@ -1,15 +1,41 @@
-//! Checked numeric conversions for the XPath engine (RCA-CONV-1 to RCA-CONV-4).
+//! Numeric comparison, rounding, and checked conversions for the XPath engine.
 //!
-//! XPath has one numeric type, the IEEE 754 double, while the engine counts in
+//! XPath 1.0 uses IEEE 754 doubles, while the engine counts in
 //! `usize` and `i64`. Every conversion between them goes through here, so a value
 //! that does not convert exactly is `None` at the point of conversion instead of
 //! a silently truncated, saturated or rounded number.
+
+use std::cmp::Ordering;
+
+use super::decimal::Exact;
+use super::value::NumericType;
+
+/// Compares two exact operands at decimal precision. A floating-point operand
+/// promotes the pair to doubles, where NaN is unordered.
+pub(super) fn compare(
+    (left, left_type): (f64, NumericType),
+    (right, right_type): (f64, NumericType),
+) -> Option<Ordering> {
+    match (Exact::of(left_type), Exact::of(right_type)) {
+        (Some(a), Some(b)) => Some(a.value.cmp(&b.value)),
+        _ => left.partial_cmp(&right),
+    }
+}
 
 /// 2^53: every integer of at most this magnitude is exactly an `f64`.
 const MAX_EXACT_F64: u64 = 1 << 53;
 
 /// 2^63 is exactly representable as an `f64`; `i64::MAX` is not.
 const TWO_POW_63: f64 = 9_223_372_036_854_775_808.0;
+
+/// XPath rounds negative ties toward positive infinity and preserves signed zero.
+pub(super) fn round_half_up(value: f64) -> f64 {
+    if value.fract() == -0.5 {
+        value.ceil()
+    } else {
+        value.round()
+    }
+}
 
 /// An unsigned integer as an `f64`, or `None` above 2^53 where it would round.
 pub(crate) fn u64_to_f64(value: u64) -> Option<f64> {
@@ -52,11 +78,6 @@ pub(crate) fn f64_to_i64(value: f64) -> Option<i64> {
     Some(converted)
 }
 
-/// An integral `f64` as a `u64`; see [`f64_to_i64`].
-pub(crate) fn f64_to_u64(value: f64) -> Option<u64> {
-    f64_to_i64(value).and_then(|integer| u64::try_from(integer).ok())
-}
-
 /// An integral `f64` as a `usize`; see [`f64_to_i64`].
 pub(crate) fn f64_to_usize(value: f64) -> Option<usize> {
     f64_to_i64(value).and_then(|integer| usize::try_from(integer).ok())
@@ -95,13 +116,10 @@ mod tests {
         assert_eq!(f64_to_i64(f64::INFINITY), None);
         assert_eq!(f64_to_i64(f64::NEG_INFINITY), None);
         assert_eq!(f64_to_i64(0.5), None);
-        assert_eq!(f64_to_u64(-1.0), None);
-        assert_eq!(f64_to_u64(3.0), Some(3));
         assert_eq!(f64_to_usize(-1.0), None);
         assert_eq!(f64_to_usize(4.0), Some(4));
         // Values that are not integral have no unsigned conversion either.
-        assert_eq!(f64_to_u64(f64::NAN), None);
         assert_eq!(f64_to_usize(f64::NAN), None);
-        assert_eq!(f64_to_u64(0.5), None);
+        assert_eq!(f64_to_usize(0.5), None);
     }
 }

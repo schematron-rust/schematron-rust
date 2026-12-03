@@ -295,10 +295,13 @@ than merely switched off; a reference to a DTD-declared entity is an error.
 
 The default resolver reads local files and refuses `http:` and `https:` URIs.
 Network access is something an application opts into by supplying its own
-`Resolver`, never something the library does behind your back.
+`Resolver`, never something the library does behind your back. For untrusted
+schemas or documents, `DirectoryResolver` confines resolution to a single
+canonicalized root directory and `MemoryResolver` disables filesystem access
+entirely.
 
 Parse depth, include depth, and expression nesting are all bounded, and
-exceeding a bound returns an error rather than exhausting the stack. Four
+exceeding a bound returns an error rather than exhausting the stack. Six
 `cargo-fuzz` targets exist to keep that true.
 
 ---
@@ -338,6 +341,7 @@ be read:
 | [spec/tutorial/](spec/tutorial/index.md) | **Start here** — eighteen steps from first rule to real schema |
 | [spec/data-model/](spec/data-model/index.md) | Every Schematron element and its Rust type |
 | [spec/validation/](spec/validation/index.md) | The validation algorithm, exactly |
+| [spec/streaming/](spec/streaming/index.md) | Record-at-a-time streaming validation (`--stream`) |
 | [spec/xpath/](spec/xpath/index.md) | The XPath 1.0 engine |
 | [spec/xpath2/](spec/xpath2/index.md) | The XPath 2.0 subset, and its limits |
 | [spec/xpath3/](spec/xpath3/index.md) | The XPath 3.0 subset: function items, `=>`, `\|\|`, `!`, `let`, `Q{uri}local`, the higher-order sequence functions |

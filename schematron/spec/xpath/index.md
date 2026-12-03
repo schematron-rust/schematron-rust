@@ -130,6 +130,9 @@ Reverse axes (`ancestor`, `ancestor-or-self`, `preceding`,
 `preceding-sibling`, `parent`) evaluate predicates with reverse proximity
 position, then return the node-set in document order.
 
+A numeric predicate selects the node whose one-based position equals the
+number. For example, `item[0.9999999999999999]` selects no nodes.
+
 ## Comparison semantics
 
 The node-set rules are the ones that surprise people, and they are implemented
@@ -170,6 +173,10 @@ All 27 core functions:
 `substring-after`, `substring`, `string-length`, `normalize-space`,
 `translate`, `boolean`, `not`, `true`, `false`, `lang`, `number`, `sum`,
 `floor`, `ceiling`, `round`.
+
+`round()` returns the nearest integer, with ties going toward positive
+infinity. It preserves signed zero. For example, `1 div round(-0.5)` is
+negative infinity. The same rounding rule determines substring positions.
 
 Plus three functions from the XSLT library, which the `xslt` query binding
 makes available:

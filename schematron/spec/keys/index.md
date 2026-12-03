@@ -48,9 +48,13 @@ Figures and the benchmark that produces them are in
 `key` elements sit at the top level of the schema, beside `pattern`. A key is
 global: every pattern and rule can use it.
 
-If `use` selects several nodes, the matched node is indexed under **each** of
-their string values, which is what XSLT does and what makes a
-multiply-referenced node findable by any of its identifiers.
+Both `match` and `use` share the rules' clock and implicit timezone. This
+also applies when building an index for a `pattern/@documents` target.
+
+Each item in `use` contributes its string value to the index. For example,
+under an XPath 2.0 binding, `use="(@id, @alias)"` makes a node findable by
+either identifier. If both attributes are absent, the node has no entry.
+An attribute present with an empty value contributes the key `''`.
 
 ## Looking one up
 
@@ -62,9 +66,11 @@ Returns the nodes indexed under `VALUE`, in document order, or the empty
 node-set when there are none — so `key('parts', @ref)` is directly usable as
 an assertion test.
 
-`VALUE` is compared as a string. When `VALUE` is a node-set, the result is
-every node matching **any** of its string values, which is the existential
-behaviour the rest of XPath uses.
+Each item in `VALUE` is compared as a string. A node-set or sequence
+returns every node matching any supplied value, once per node in document
+order. For example, `key('parts', ('A', 'B'))` looks up both identifiers,
+and `key('parts', ())` returns an empty node-set. A function item in
+`use` or `VALUE` raises an evaluation error.
 
 ## Where this sits in the standard
 

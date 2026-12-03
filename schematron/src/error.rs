@@ -96,8 +96,8 @@ pub enum Error {
     /// The schema declares a query language binding this crate does not
     /// implement.
     #[error(
-        "unsupported query binding {binding:?}; this crate implements XPath 1.0, \
-         so the supported bindings are \"xslt\" and \"xpath\". \
+        "unsupported query binding {binding:?}; supported bindings are \"xslt\", \"xpath\", \
+         \"xslt2\", \"xpath2\", \"xslt3\", and \"xpath3\". \
          Set allow_unknown_query_binding to compile it anyway."
     )]
     UnsupportedQueryBinding {
@@ -212,29 +212,53 @@ impl Error {
 /// matters. The whole source stays in the error's `expression` field.
 const EXCERPT_CONTEXT: usize = 60;
 
+fn flatten_excerpt_char(ch: char) -> char {
+    if matches!(ch, '\n' | '\r' | '\t') {
+        ' '
+    } else {
+        ch
+    }
+}
+
 /// The part of `expression` a syntax error message shows, and the caret's
 /// column within it, counted in characters, not bytes, so the caret lands
 /// under the right glyph for non-ASCII expressions. Each side is cut to
-/// [`EXCERPT_CONTEXT`] characters, and `…` marks the cut.
+/// [`EXCERPT_CONTEXT`] characters, and `…` marks the cut. Newlines and tabs
+/// are flattened to single spaces so the caret stays aligned on multiline
+/// expressions.
 fn excerpt(expression: &str, position: usize) -> (String, usize) {
     let prefix = expression
         .get(..position.min(expression.len()))
         .unwrap_or("");
-    let before: Vec<char> = prefix.chars().collect();
     let after = expression.get(prefix.len()..).unwrap_or("");
 
-    let mut out = String::new();
-    let mut column = before.len();
-    if before.len() > EXCERPT_CONTEXT {
-        out.push('…');
-        let skipped = before.len() - EXCERPT_CONTEXT;
-        out.extend(&before[skipped..]);
-        column = EXCERPT_CONTEXT + 1;
-    } else {
-        out.extend(&before);
+    let mut before_rev: Vec<char> = prefix
+        .chars()
+        .rev()
+        .take(EXCERPT_CONTEXT + 1)
+        .map(flatten_excerpt_char)
+        .collect();
+    let truncated_before = before_rev.len() > EXCERPT_CONTEXT;
+    if truncated_before {
+        before_rev.pop();
     }
+    before_rev.reverse();
+
+    let mut out = String::new();
+    let column = if truncated_before {
+        out.push('…');
+        EXCERPT_CONTEXT + 1
+    } else {
+        before_rev.len()
+    };
+    out.extend(before_rev);
+
     let mut tail = after.chars();
-    out.extend(tail.by_ref().take(EXCERPT_CONTEXT + 1));
+    out.extend(
+        tail.by_ref()
+            .take(EXCERPT_CONTEXT + 1)
+            .map(flatten_excerpt_char),
+    );
     if tail.next().is_some() {
         out.push('…');
     }

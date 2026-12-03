@@ -134,10 +134,10 @@ impl Report {
                     match assertion.kind {
                         ResultKind::FailedAssert => failures += 1,
                         ResultKind::SuccessfulReport => {
-                            reports += 1;
                             if !options.include_reports {
                                 continue;
                             }
+                            reports += 1;
                         }
                     }
 
@@ -320,8 +320,11 @@ mod tests {
     fn whitespace_only_message_lines_are_not_rendered() {
         let schema = Schema::from_str(
             r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
-                 <pattern><rule context="a"><assert test="false()">&#32;
+                 <pattern><rule context="a"><assert test="false()" diagnostics="d">&#32;
                  </assert></rule></pattern>
+                 <diagnostics><diagnostic id="d">first
+
+                 second</diagnostic></diagnostics>
                </schema>"#,
         )
         .unwrap();
@@ -330,6 +333,10 @@ mod tests {
             .unwrap();
         let output = report.to_text();
         assert!(output.contains("error"), "{output}");
+        assert!(
+            output.contains("first") && output.contains("second"),
+            "{output}"
+        );
     }
 
     #[test]

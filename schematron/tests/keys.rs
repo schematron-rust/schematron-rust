@@ -189,6 +189,45 @@ fn keys_work_under_an_xpath_two_binding_too() {
 }
 
 #[test]
+fn sequence_keys_index_and_look_up_every_value() {
+    let schema = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+             <key name="parts" match="part" use="(@id, @alias, if (@rank) then xs:integer(@rank) else ())"/>
+             <pattern><rule context="order">
+               <assert test="key('parts', 'AA') is part[1]">missing alias</assert>
+               <assert test="string-join(key('parts', (2, 'AA', 2, 'A')), ',') = 'first,second'">wrong order or duplicates</assert>
+               <assert test="empty(key('parts', ()))">empty lookup matched</assert>
+               <assert test="key('parts', '') is part[4]">empty string key missing or ambiguous</assert>
+             </rule></pattern>
+           </schema>"#,
+    ).unwrap();
+    let document = Document::from_str(
+        r#"<order><part id="A" alias="AA">first</part><part id="B" rank="2">second</part><part/><part id=""/></order>"#,
+    ).unwrap();
+    let report = schema.validate(&document).unwrap();
+    assert!(report.is_valid(), "{report:?}");
+}
+
+#[test]
+fn function_items_cannot_supply_key_values() {
+    for (use_expr, test, location) in [
+        ("('A', true#0)", "true()", "key[@name='parts']/@use"),
+        ("'A'", "key('parts', ('A', true#0))", "assert/@test"),
+    ] {
+        let schema = Schema::from_str(&format!(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt3">
+                 <key name="parts" match="part" use="{use_expr}"/>
+                 <pattern><rule context="part"><assert test="{test}">missing</assert></rule></pattern>
+               </schema>"#
+        )).unwrap();
+        let document = Document::from_str("<part/>").unwrap();
+        let message = schema.validate(&document).unwrap_err().to_string();
+        assert_contains!(message, location);
+        assert_contains!(message, "function item");
+    }
+}
+
+#[test]
 fn a_key_nothing_looks_up_is_linted() {
     // Its index is built on every validation regardless.
     let schema = Schema::from_str(&schema_with(
@@ -229,6 +268,39 @@ fn calling_key_without_indexes_is_an_error() {
 
     let error = evaluate(&expr, &context).unwrap_err();
     assert_contains!(error.message, "key indexes");
+}
+
+#[test]
+fn key_expressions_share_the_run_time_on_primary_and_external_documents() {
+    use schematron::schema::{MemoryResolver, SchemaOptions};
+    use schematron::ValidateOptions;
+    use std::sync::Arc;
+
+    let resolver = MemoryResolver::new().with("external.xml", "<part id='external'/>");
+    let options = SchemaOptions::new().with_resolver(Arc::new(resolver));
+    let schema = Schema::from_str_with(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+             <key name="parts" match="part[xs:dateTime('1969-12-31T19:00:00') eq current-dateTime()]"
+                  use="concat(@id, '/', string(current-date()), '/', string(implicit-timezone()))"/>
+             <pattern><rule context="part">
+               <assert test="key('parts', concat('primary/', current-date(), '/', implicit-timezone())) is .">primary key missing</assert>
+             </rule></pattern>
+             <pattern documents="'external.xml'"><rule context="part">
+               <assert test="key('parts', concat('external/', current-date(), '/', implicit-timezone())) is .">external key missing</assert>
+             </rule></pattern>
+           </schema>"#,
+        &options,
+    ).unwrap();
+    let document = Document::from_str("<part id='primary'/>").unwrap();
+    let options = ValidateOptions::new()
+        .with_current_time(0.0)
+        .with_implicit_timezone(-300);
+    let report = schema.validate_with(&document, &options).unwrap();
+    assert_eq!(report.patterns.len(), 2);
+    for pattern in &report.patterns {
+        assert_eq!(pattern.rules.len(), 1);
+    }
+    assert!(report.is_valid(), "{report:?}");
 }
 
 #[test]

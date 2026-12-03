@@ -854,16 +854,40 @@ impl Schema {
                 }
             }
         }
-        // Key names must be unique, or a lookup would be ambiguous.
-        for (index, key) in self.model.keys.iter().enumerate() {
-            if self.model.keys[..index]
+        // Identifiers must be unique so references and lookups are unambiguous.
+        check_unique_id(
+            self.model.keys.iter().map(|k| k.name.as_str()),
+            "key",
+            "name",
+            "two keys share this name; a lookup would be ambiguous",
+        )?;
+        check_unique_id(
+            self.model.phases.iter().map(|p| p.id.as_str()),
+            "phase",
+            "id",
+            "two phases share this @id",
+        )?;
+        check_unique_id(
+            self.model.diagnostics.iter().map(|d| d.id.as_str()),
+            "diagnostic",
+            "id",
+            "two diagnostics share this @id",
+        )?;
+        check_unique_id(
+            self.model.properties.iter().map(|p| p.id.as_str()),
+            "property",
+            "id",
+            "two properties share this @id",
+        )?;
+        for (index, ns) in self.model.namespaces.iter().enumerate() {
+            if self.model.namespaces[..index]
                 .iter()
-                .any(|earlier| earlier.name == key.name)
+                .any(|earlier| earlier.prefix == ns.prefix && earlier.uri != ns.uri)
             {
                 return Err(Error::schema(
-                    "key",
-                    Some(format!("key[@name='{}']", key.name)),
-                    "two keys share this name; a lookup would be ambiguous",
+                    "ns",
+                    Some(format!("ns[@prefix='{}']", ns.prefix)),
+                    "two <ns> declarations bind this prefix to different URIs",
                 ));
             }
         }
@@ -964,9 +988,13 @@ impl Schema {
         })
     }
 
-    pub(crate) fn streaming_wrapper_expression(&self, source: &str) -> Result<&Expr> {
+    pub(crate) fn streaming_wrapper_expression(
+        &self,
+        source: &str,
+        on_attribute: bool,
+    ) -> Result<&Expr> {
         let expr = self.expression(source)?;
-        if wrapper_expression(expr) {
+        if wrapper_expression(expr, on_attribute) {
             Ok(expr)
         } else {
             Err(Error::streaming(format!(
@@ -1144,14 +1172,13 @@ fn collect_content(content: &[Content], location: &str, work: &mut Vec<(String, 
 /// A pattern computed at runtime cannot be checked here, and is validated
 /// when it is evaluated.
 fn check_literal_regex(name: &str, args: &[Expr], source: &str, location: &str) -> Result<()> {
-    // `matches(input, pattern, flags?)` and `replace(input, pattern, replacement, flags?)`.
-    let (pattern_index, flags_index) = match name {
-        "matches" => (1, 2),
-        "replace" => (1, 3),
+    let flags_index = match name {
+        "matches" | "tokenize" => 2,
+        "replace" => 3,
         _ => return Ok(()),
     };
 
-    let Some(Expr::Literal(pattern)) = args.get(pattern_index) else {
+    let Some(Expr::Literal(pattern)) = args.get(1) else {
         return Ok(());
     };
     // Only check flags that are literal too; a computed flag string is left
@@ -1181,7 +1208,8 @@ fn calls_document_function(expr: &Expr) -> bool {
                     .any(|(_, operand)| calls_document_function(operand))
         }
         Expr::Function { name, args } => {
-            name == "document" || args.iter().any(calls_document_function)
+            matches!(name.as_str(), "document" | "function-lookup")
+                || args.iter().any(calls_document_function)
         }
         Expr::If {
             condition,
@@ -1275,6 +1303,25 @@ fn streaming_ineligibility_reason(schema: &Schema) -> Option<String> {
     None
 }
 
+fn check_unique_id<'a>(
+    ids: impl Iterator<Item = &'a str>,
+    element: &str,
+    attribute: &str,
+    message: &str,
+) -> Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    for id in ids {
+        if !seen.insert(id) {
+            return Err(Error::schema(
+                element,
+                Some(format!("{element}[@{attribute}='{id}']")),
+                message,
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn pattern_label(pattern: &Pattern) -> String {
     match &pattern.id {
         Some(id) => format!("{id:?}"),
@@ -1343,7 +1390,7 @@ fn attribute_predicate(expr: &Expr) -> bool {
             | BinaryOp::Or,
             _,
             _,
-        ) => wrapper_expression(expr),
+        ) => wrapper_expression(expr, false),
         // A chain of comparisons is a predicate on the same terms as one.
         Expr::Chain(_, rest)
             if rest.iter().all(|(op, _)| {
@@ -1358,7 +1405,7 @@ fn attribute_predicate(expr: &Expr) -> bool {
                 )
             }) =>
         {
-            wrapper_expression(expr)
+            wrapper_expression(expr, false)
         }
         Expr::Function { name, .. }
             if matches!(
@@ -1366,7 +1413,7 @@ fn attribute_predicate(expr: &Expr) -> bool {
                 "boolean" | "not" | "true" | "false" | "exists" | "empty"
             ) =>
         {
-            wrapper_expression(expr)
+            wrapper_expression(expr, false)
         }
         _ => false,
     }
@@ -1375,17 +1422,31 @@ fn attribute_predicate(expr: &Expr) -> bool {
 /// An expression evaluable before the wrapper's children arrive. Restrict
 /// the leaf inputs as well as the operations: string() with no argument
 /// reads the wrapper's string value, while string(@id) is already complete.
-fn wrapper_expression(expr: &Expr) -> bool {
+/// When `on_attribute` is true, the context node is one of the wrapper's own
+/// attributes, so bare `.` reads only that attribute's value.
+fn wrapper_expression(expr: &Expr, on_attribute: bool) -> bool {
     match expr {
         Expr::Literal(_) | Expr::Number(..) | Expr::Variable(_) => true,
         Expr::Path(path) => {
             matches!(path.start, PathStart::Context)
-                && matches!(path.steps.as_slice(), [step] if step.axis == Axis::Attribute && step.predicates.is_empty())
+                && matches!(
+                    path.steps.as_slice(),
+                    [step] if step.predicates.is_empty()
+                        && (step.axis == Axis::Attribute
+                            || (on_attribute
+                                && step.axis == Axis::SelfAxis
+                                && step.node_test == NodeTest::AnyNode))
+                )
         }
-        Expr::Negate(inner) => wrapper_expression(inner),
-        Expr::Binary(_, left, right) => wrapper_expression(left) && wrapper_expression(right),
+        Expr::Negate(inner) => wrapper_expression(inner, on_attribute),
+        Expr::Binary(_, left, right) => {
+            wrapper_expression(left, on_attribute) && wrapper_expression(right, on_attribute)
+        }
         Expr::Chain(first, rest) => {
-            wrapper_expression(first) && rest.iter().all(|(_, operand)| wrapper_expression(operand))
+            wrapper_expression(first, on_attribute)
+                && rest
+                    .iter()
+                    .all(|(_, operand)| wrapper_expression(operand, on_attribute))
         }
         Expr::Function { name, args } => {
             let safe_call = match name.as_str() {
@@ -1395,7 +1456,7 @@ fn wrapper_expression(expr: &Expr) -> bool {
                 | "ends-with" | "concat" => !args.is_empty(),
                 _ => false,
             };
-            safe_call && args.iter().all(wrapper_expression)
+            safe_call && args.iter().all(|arg| wrapper_expression(arg, on_attribute))
         }
         _ => false,
     }
@@ -1517,6 +1578,15 @@ fn check_match_pattern(expr: &Expr, source: &str, location: &str) -> Result<()> 
             check_match_pattern(right, source, location)
         }
         Expr::Path(path) => {
+            if matches!(path.start, PathStart::Expr(_, _)) {
+                return Err(Error::xpath_syntax(
+                    location,
+                    source,
+                    0,
+                    "a rule context must be a location path, not a parenthesised or \
+                     computed expression",
+                ));
+            }
             for step in &path.steps {
                 let allowed = matches!(
                     step.axis,
@@ -1697,6 +1767,65 @@ mod tests {
                 "{message}"
             );
         }
+        assert!(error(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+                 <pattern><rule context="(a)/b"><assert test="true()">m</assert></rule></pattern>
+               </schema>"#
+        )
+        .contains("location path"));
+        assert!(error(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+                 <ns prefix="p" uri="urn:1"/><ns prefix="p" uri="urn:2"/>
+                 <pattern><rule context="p:a"><assert test="true()">m</assert></rule></pattern>
+               </schema>"#
+        )
+        .contains("different URIs"));
+        assert!(error(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+                 <phase id="p"><active pattern="pat"/></phase>
+                 <phase id="p"><active pattern="pat"/></phase>
+                 <pattern id="pat"><rule context="a"><assert test="true()">m</assert></rule></pattern>
+               </schema>"#
+        )
+        .contains("two phases"));
+        assert!(error(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+                 <pattern><rule context="a"><assert test="true()">m</assert></rule></pattern>
+                 <diagnostics><diagnostic id="d">1</diagnostic><diagnostic id="d">2</diagnostic></diagnostics>
+               </schema>"#
+        )
+        .contains("two diagnostics"));
+        assert!(error(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+                 <pattern><rule context="a"><assert test="true()">m</assert></rule></pattern>
+                 <properties><property id="p">1</property><property id="p">2</property></properties>
+               </schema>"#
+        )
+        .contains("two properties"));
+        for bad_v1_test in [
+            "1 eq 1",
+            "unknown() + 1 + 2",
+            "1 + 2 + unknown()",
+            "1 || 2 || 3",
+            "if (true()) then 1 else 2",
+            "1 instance of xs:integer",
+            "(1, 2)",
+            "1 to 2",
+            "for $x in a return $x",
+        ] {
+            let s = format!(
+                r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+                     <pattern><rule context="a"><assert test="{bad_v1_test}">m</assert></rule></pattern>
+                   </schema>"#
+            );
+            assert!(Schema::from_str(&s).is_err(), "{bad_v1_test}");
+        }
+        assert!(Schema::from_str(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+                 <pattern><rule context="a"><assert test="matches('a', '[')">m</assert></rule></pattern>
+               </schema>"#,
+        )
+        .is_err());
     }
 
     #[test]
@@ -1838,7 +1967,9 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("bug"));
-        assert!(schema.streaming_wrapper_expression("not compiled").is_err());
+        assert!(schema
+            .streaming_wrapper_expression("not compiled", false)
+            .is_err());
 
         let parse = crate::xpath::parse;
         assert_eq!(
@@ -1852,13 +1983,23 @@ mod tests {
         assert!(streaming_context_reason(&parse("a[following::x]").unwrap()).is_some());
         assert!(streaming_context_reason(&parse("a[1]").unwrap()).is_some());
         assert!(attribute_predicate(&parse("boolean(@id)").unwrap()));
+        assert!(attribute_predicate(&parse("@a = @b = @c").unwrap()));
+        assert!(!attribute_predicate(&parse("@a + @b + @c").unwrap()));
         assert!(!attribute_predicate(&parse("concat('a', 'b')").unwrap()));
-        assert!(wrapper_expression(&parse("-1 + @id").unwrap()));
-        assert!(wrapper_expression(&parse("string(@id)").unwrap()));
-        assert!(wrapper_expression(&parse("true()").unwrap()));
-        assert!(!wrapper_expression(&parse("child::a").unwrap()));
-        assert!(!wrapper_expression(&parse("unknown(@id)").unwrap()));
-        assert!(!wrapper_expression(&Expr::Sequence(Vec::new())));
+        assert!(wrapper_expression(&parse("-1 + @id").unwrap(), false));
+        assert!(wrapper_expression(&parse("@a + @b + @c").unwrap(), false));
+        assert!(!wrapper_expression(
+            &parse("@a + child::b + @c").unwrap(),
+            false
+        ));
+        assert!(attribute_predicate(&parse("@a = 1 or @b = 2").unwrap()));
+        assert!(wrapper_expression(&parse("string(@id)").unwrap(), false));
+        assert!(wrapper_expression(&parse("true()").unwrap(), false));
+        assert!(wrapper_expression(&parse(".").unwrap(), true));
+        assert!(!wrapper_expression(&parse(".").unwrap(), false));
+        assert!(!wrapper_expression(&parse("child::a").unwrap(), false));
+        assert!(!wrapper_expression(&parse("unknown(@id)").unwrap(), false));
+        assert!(!wrapper_expression(&Expr::Sequence(Vec::new()), false));
         assert_eq!(
             streaming_unsafe_construct(&parse("resolve-uri#1").unwrap()),
             Some("resolve-uri#1 without an explicit base URI")
@@ -1876,10 +2017,6 @@ mod tests {
             Some("an absolute path outside a rule context")
         );
         assert!(streaming_unsafe_construct(&parse("(a)[/b]/c").unwrap()).is_some());
-
-        let mut work = Vec::new();
-        collect_rule(&Rule::default(), "pattern[1]", &mut work);
-        assert!(work.is_empty());
 
         let bindable = std::collections::HashSet::new();
         let variables_panic = std::panic::catch_unwind(|| {
@@ -1917,6 +2054,39 @@ mod tests {
     }
 
     #[test]
+    fn collect_rule_and_streaming_wrapper_expression_cover_subject_and_missing_paths() {
+        let mut work = Vec::new();
+        collect_rule(&Rule::default(), "pattern[1]", &mut work);
+        assert!(work.is_empty());
+        let with_subject = Rule {
+            context: Some("a".into()),
+            subject: Some("b".into()),
+            ..Rule::default()
+        };
+        collect_rule(&with_subject, "pattern[1]", &mut work);
+        assert_eq!(work.len(), 2);
+
+        let wrapper_schema = Schema::from_str(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+                 <pattern><rule context="a">
+                   <assert test="@id">id</assert>
+                   <assert test="child::a">child</assert>
+                 </rule></pattern>
+               </schema>"#,
+        )
+        .unwrap();
+        assert!(wrapper_schema
+            .streaming_wrapper_expression("@id", false)
+            .is_ok());
+        assert!(wrapper_schema
+            .streaming_wrapper_expression("child::a", false)
+            .is_err());
+        assert!(wrapper_schema
+            .streaming_wrapper_expression("not_compiled", false)
+            .is_err());
+    }
+
+    #[test]
     fn filtered_path_starts_validate_predicate_variables_and_versions() {
         let unbound = error(
             r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
@@ -1939,6 +2109,8 @@ mod tests {
             "-$missing",
             "$missing + 1",
             "1 + $missing",
+            "$missing + 1 + 2",
+            "1 + 2 + $missing",
             "string($missing)",
             "$missing instance of item()",
             "(1, $missing)",
@@ -1970,6 +2142,15 @@ mod tests {
             assert!(error.to_string().contains("$missing"), "{source}: {error}");
             assert!(enclosing.is_empty(), "scope leaked while checking {source}");
         }
+        let mut enclosing = Vec::new();
+        assert!(Schema::check_variables(
+            &crate::xpath::parse("(function($x) { $x })(1)").unwrap(),
+            "(function($x) { $x })(1)",
+            "test",
+            &bindable,
+            &mut enclosing,
+        )
+        .is_ok());
     }
 
     #[test]
@@ -2017,5 +2198,62 @@ mod tests {
                 "{source}: {error}"
             );
         }
+
+        let v1 = Schema::from_str(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+                 <pattern><rule context="a"><assert test="true()">m</assert></rule></pattern>
+               </schema>"#,
+        )
+        .unwrap();
+        let v2 = Schema::from_str(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+                 <pattern><rule context="a"><assert test="true()">m</assert></rule></pattern>
+               </schema>"#,
+        )
+        .unwrap();
+
+        for source in [
+            "1 eq 1",
+            "some $x in a satisfies true()",
+            "for $x in a return $x",
+            "if (true()) then 1 else 2",
+        ] {
+            let expr = crate::xpath::parse(source).unwrap();
+            assert!(
+                v1.check_expression(&expr, source, "test").is_err(),
+                "{source}"
+            );
+        }
+        assert!(Schema::from_str(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+                 <key name="k" match="a" use="@id"/>
+                 <key name="k" match="b" use="@id"/>
+                 <pattern><rule context="a"><assert test="true()">m</assert></rule></pattern>
+               </schema>"#,
+        )
+        .is_err());
+        for source in [
+            "let $x := 1 return $x",
+            "1 => string()",
+            "true#0",
+            "(function($x) { $x })(1)",
+            "element(p:a)",
+        ] {
+            let expr = crate::xpath::parse(source).unwrap();
+            assert!(
+                v2.check_expression(&expr, source, "test").is_err(),
+                "{source}"
+            );
+        }
+        assert!(v2
+            .check_expression(
+                &Expr::Chain(
+                    Box::new(Expr::Literal("a".into())),
+                    vec![(crate::xpath::BinaryOp::Concat, Expr::Literal("b".into()))],
+                ),
+                "'a' || 'b'",
+                "test",
+            )
+            .is_err());
     }
 }

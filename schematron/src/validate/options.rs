@@ -202,6 +202,12 @@ impl ValidateOptions {
     /// `implicit_timezone` must be within -14:00 to +14:00 (XML Schema
     /// Part 2); `current_time` must be finite. Absent options are fine.
     pub(crate) fn validate(&self) -> crate::Result<()> {
+        if self.max_failures == Some(0) {
+            return Err(crate::Error::InvalidOption {
+                option: "max_failures",
+                message: "must be at least 1".to_string(),
+            });
+        }
         if let Some(minutes) = self.implicit_timezone {
             if !(-14 * 60..=14 * 60).contains(&minutes) {
                 return Err(crate::Error::InvalidOption {

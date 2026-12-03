@@ -40,14 +40,8 @@ impl Exact {
 
     /// The exact number a value holds, when it is a single exact number.
     pub(crate) fn of_value(value: &Value) -> Option<Self> {
-        match value {
-            Value::Number(_, numeric_type) => Self::of(*numeric_type),
-            Value::Sequence(items) => match items.as_slice() {
-                [item] => Self::of_item(item),
-                _ => None,
-            },
-            _ => None,
-        }
+        let (_, numeric_type) = value.singleton_number()?;
+        Self::of(numeric_type)
     }
 
     /// The exact number an item holds, when it is one.

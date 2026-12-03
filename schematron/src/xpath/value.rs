@@ -7,6 +7,7 @@
 
 use super::ast::Expr;
 use super::context::Variables;
+use super::eval::EvalError;
 use super::temporal::{Duration, Temporal};
 use crate::xml::{Document, NodeId};
 use rust_decimal::Decimal;
@@ -171,6 +172,14 @@ impl FunctionItem {
 }
 
 impl Item {
+    /// Replaces a node with its untyped string value for atomic comparisons.
+    pub(super) fn atomize_node(self, document: &Document) -> Self {
+        match self {
+            Self::Node(node) => Self::String(document.string_value(node)),
+            item => item,
+        }
+    }
+
     /// The item's string value.
     ///
     /// A function item has none — atomizing one is a type error in real
@@ -267,6 +276,46 @@ pub fn flatten_into_sequence(values: Vec<Value>) -> Vec<Item> {
 }
 
 impl Value {
+    /// Visits each string used to index or look up a key. An empty sequence
+    /// contributes no values, while a scalar empty string contributes one.
+    pub(crate) fn for_each_key_value(
+        &self,
+        document: &Document,
+        mut visit: impl FnMut(String),
+    ) -> Result<(), EvalError> {
+        match self {
+            Self::NodeSet(nodes) => {
+                for &node in nodes {
+                    visit(document.string_value(node));
+                }
+            }
+            Self::Sequence(items) => {
+                for item in items {
+                    if matches!(item, Item::Function(_)) {
+                        return Err(EvalError::new(
+                            "a function item has no string value for a key",
+                        ));
+                    }
+                    visit(item.to_xpath_string(document));
+                }
+            }
+            scalar => visit(scalar.to_xpath_string(document)),
+        }
+        Ok(())
+    }
+
+    /// The number and its type when this value contains exactly one numeric item.
+    pub(super) fn singleton_number(&self) -> Option<(f64, NumericType)> {
+        match self {
+            Self::Number(number, ty) => Some((*number, *ty)),
+            Self::Sequence(items) => match items.as_slice() {
+                [Item::Number(number, ty)] => Some((*number, *ty)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// The name of this value's type, for error messages.
     #[must_use]
     pub const fn type_name(&self) -> &'static str {
@@ -283,6 +332,8 @@ impl Value {
     ///
     /// A node-set is true when it is non-empty; a number when it is neither
     /// zero nor NaN; a string when it is non-empty.
+    /// For XPath 2.0 and later use [`Self::effective_boolean_value`] to
+    /// distinguish an undefined boolean value from `true`.
     #[must_use]
     pub fn to_boolean(&self) -> bool {
         match self {
@@ -298,10 +349,7 @@ impl Value {
                 [Item::Boolean(boolean)] => *boolean,
                 [Item::String(text)] => !text.is_empty(),
                 [Item::Number(number, _)] => *number != 0.0 && !number.is_nan(),
-                // A sequence starting with a node is true, and so is a lone
-                // date. So is any other multi-item sequence here, but that
-                // case is a type error rather than a value — see
-                // `effective_boolean_value`.
+                // This total conversion also returns true for undefined cases.
                 _ => true,
             },
         }
@@ -309,22 +357,27 @@ impl Value {
 
     /// Converts to boolean, reporting XPath 2.0's type error.
     ///
-    /// The effective boolean value of a sequence of two or more atomic items
-    /// is a **type error** in XPath 2.0, not `true`. Raising it means
-    /// `if (1, 2) then …` fails rather than quietly taking a branch.
+    /// An empty sequence is false and a sequence starting with a node is true.
+    /// A singleton boolean, string, or number uses its XPath 1.0 conversion.
     ///
     /// # Errors
     ///
-    /// Returns a message naming the offending sequence.
+    /// Returns `FORG0006` for any other sequence, including a lone date,
+    /// duration, or function item.
     pub fn effective_boolean_value(&self) -> Result<bool, String> {
         if let Value::Sequence(items) = self {
             match items.as_slice() {
-                [] | [Item::Node(_), ..] | [_] => {}
-                _ => {
+                [] | [Item::Node(_), ..] | [Item::String(_) | Item::Boolean(_) | Item::Number(..)] => {}
+                [item] => {
                     return Err(format!(
-                        "a sequence of {} atomic items has no effective boolean value; \
-                         XPath 2.0 makes this a type error",
-                        items.len()
+                        "FORG0006: a {} has no effective boolean value",
+                        item.type_name()
+                    ))
+                }
+                [first, ..] => {
+                    return Err(format!(
+                        "FORG0006: a sequence of {} items starting with a {} has no effective boolean value",
+                        items.len(), first.type_name()
                     ))
                 }
             }
@@ -793,7 +846,7 @@ mod tests {
         ])
         .effective_boolean_value()
         .unwrap_err()
-        .contains("2 atomic items"));
+        .contains("2 items starting with a number"));
 
         let sequence = Value::Sequence(vec![Item::String("x".into())]);
         assert_eq!(sequence.as_sequence().unwrap().len(), 1);

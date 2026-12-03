@@ -65,7 +65,7 @@
         {#each AREAS as row (row.area)}
           <TableRow>
             <TableTH scope="row">{row.area}</TableTH>
-            <TableTD><Tag class={'tag-' + row.status.toLowerCase()} label={'Status: ' + row.status}>{row.status}</Tag></TableTD>
+            <TableTD><Tag class={'tag-' + row.status.toLowerCase().replaceAll(' ', '-')} label={'Status: ' + row.status}>{row.status}</Tag></TableTD>
             <TableTD>{row.note ?? ''}</TableTD>
           </TableRow>
         {/each}
@@ -143,9 +143,9 @@
   <p>
     Beyond the test suite, the crate is compared against the ISO Schematron
     reference implementation — the XSLT stylesheets that compile a schema into a
-    validator — over the whole corpus. Twenty of twenty-three cases agree
-    exactly; the other three are documented, and in each the difference is the
-    reference's rather than this crate's.
+    validator — over the whole corpus. Every corpus case the reference can run
+    agrees exactly; the documented exceptions are each the reference's rather
+    than this crate's.
   </p>
 
   <CodeBlock label="Run the differential suite yourself">

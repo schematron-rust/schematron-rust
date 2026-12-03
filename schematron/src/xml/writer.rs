@@ -21,6 +21,7 @@ pub fn escape_text(input: &str) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '&' => out.push_str("&amp;"),
+            '\r' => out.push_str("&#13;"),
             _ => out.push(c),
         }
     }
@@ -63,7 +64,7 @@ mod tests {
 
     #[test]
     fn escapes_markup_in_text() {
-        assert_eq!(escape_text("<a>&"), "&lt;a&gt;&amp;");
+        assert_eq!(escape_text("<a>&\r"), "&lt;a&gt;&amp;&#13;");
     }
 
     #[test]

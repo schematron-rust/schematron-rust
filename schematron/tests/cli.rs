@@ -391,7 +391,12 @@ fn machine_readable_reports_refuse_several_documents() {
     // Two SVRL documents back to back are not one XML document, so a
     // consumer cannot parse the result. Refuse instead of writing it.
     let good = examples().join("invoice-good.xml").display().to_string();
-    for format in ["svrl", "json"] {
+    let formats: &[&str] = &[
+        "svrl",
+        #[cfg(feature = "serde")]
+        "json",
+    ];
+    for &format in formats {
         let output = run(&["--schema", &schema_path(), "-f", format, &good, &bad()]);
         assert_eq!(code(&output), 2, "{format}");
         assert_is_empty!(stdout(&output));
@@ -418,6 +423,112 @@ fn machine_readable_reports_refuse_several_documents() {
     ]);
     assert_eq!(code(&quiet), 1);
     assert_is_empty!(stdout(&quiet));
+}
+
+#[test]
+fn list_phases_and_explain_honour_output_and_quiet_and_json_records_fired_rules() {
+    let dir = std::env::temp_dir().join("schematron-cli-wave2-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let schema = dir.join("s.sch");
+    let doc = dir.join("d.xml");
+    let phases_out = dir.join("phases.txt");
+    let explain_out = dir.join("explain.txt");
+    std::fs::write(
+        &schema,
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+             <phase id="p1"><active pattern="pat"/></phase>
+             <pattern id="pat"><title>Pat title</title><rule context="a"><assert test="true()">ok</assert></rule></pattern>
+           </schema>"#,
+    )
+    .unwrap();
+    std::fs::write(&doc, "<a/>").unwrap();
+
+    let output = run(&[
+        "-s",
+        schema.to_str().unwrap(),
+        "--list-phases",
+        "-o",
+        phases_out.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(std::fs::read_to_string(&phases_out).unwrap().contains("p1"));
+
+    let output = run(&[
+        "-s",
+        schema.to_str().unwrap(),
+        "--explain",
+        "-o",
+        explain_out.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(std::fs::read_to_string(&explain_out)
+        .unwrap()
+        .contains("query binding"));
+
+    let quiet_phases = run(&["-s", schema.to_str().unwrap(), "--list-phases", "-q"]);
+    assert_eq!(quiet_phases.status.code(), Some(0));
+    assert!(quiet_phases.stdout.is_empty());
+
+    let quiet_explain = run(&["-s", schema.to_str().unwrap(), "--explain", "-q"]);
+    assert_eq!(quiet_explain.status.code(), Some(0));
+    assert!(quiet_explain.stdout.is_empty());
+
+    #[cfg(feature = "serde")]
+    {
+        let json = run(&[
+            "-s",
+            schema.to_str().unwrap(),
+            "-f",
+            "json",
+            doc.to_str().unwrap(),
+        ]);
+        assert_eq!(json.status.code(), Some(0));
+        let json_text = String::from_utf8(json.stdout).unwrap();
+        assert!(json_text.contains("\"context\": \"a\""), "{json_text}");
+        assert!(json_text.ends_with('\n'), "{json_text:?}");
+    }
+
+    // Mutually exclusive mode flags and schema-only modes with documents are usage errors.
+    for bad_args in [
+        vec!["-s", schema.to_str().unwrap(), "--lint", "--portability"],
+        vec!["-s", schema.to_str().unwrap(), "--list-phases", "--explain"],
+        vec![
+            "-s",
+            schema.to_str().unwrap(),
+            "--explain",
+            doc.to_str().unwrap(),
+        ],
+    ] {
+        let out = run(&bad_args);
+        assert_eq!(out.status.code(), Some(2), "{bad_args:?}");
+    }
+
+    // Schema-only modes report output write errors cleanly, and --portability runs via CLI.
+    let bad_out = dir.join("missing-parent/out.txt");
+    for mode in ["--list-phases", "--explain", "--lint"] {
+        let out = run(&[
+            "-s",
+            schema.to_str().unwrap(),
+            mode,
+            "-o",
+            bad_out.to_str().unwrap(),
+        ]);
+        assert_eq!(out.status.code(), Some(2), "{mode}");
+    }
+    let port = run(&["-s", schema.to_str().unwrap(), "--portability"]);
+    assert_eq!(port.status.code(), Some(0));
+
+    // Streaming CLI reports missing files (exit 4) and streaming errors cleanly.
+    let missing_stream = run(&[
+        "-s",
+        schema.to_str().unwrap(),
+        "--stream",
+        dir.join("missing.xml").to_str().unwrap(),
+    ]);
+    assert_eq!(missing_stream.status.code(), Some(4));
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -736,4 +847,44 @@ fn parallel_produces_the_same_svrl_as_sequential() {
     let parallel = run(&parallel_args);
 
     assert_eq!(stdout(&sequential), stdout(&parallel));
+}
+
+#[test]
+fn runtime_eval_error_exits_schema_and_unwritable_lint_output_fails() {
+    let path = temp_schema(
+        "runtime-eval-error",
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+             <pattern><rule context="a"><assert test="(1 div 0) = 0">bad</assert></rule></pattern>
+           </schema>"#,
+    );
+    let schema = path.to_string_lossy().into_owned();
+    let eval_err = run_with_stdin(&["--schema", &schema, "-"], b"<a/>");
+    assert_eq!(code(&eval_err), 3);
+
+    let bad_out = run(&[
+        "--schema",
+        &schema,
+        "--lint",
+        "--output",
+        "missing-parent-dir/lints.txt",
+    ]);
+    assert_eq!(code(&bad_out), 2);
+    let quiet_lint = run(&["--schema", &schema, "--lint", "--quiet"]);
+    assert_eq!(code(&quiet_lint), 0);
+    assert_is_empty!(stdout(&quiet_lint));
+    let _ = std::fs::remove_file(&path);
+
+    let ineligible = temp_schema(
+        "stream-ineligible",
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+             <pattern><rule context="item"><assert test="preceding::item">m</assert></rule></pattern>
+           </schema>"#,
+    );
+    let ineligible_str = ineligible.to_string_lossy().into_owned();
+    let stream_err = run_with_stdin(
+        &["--schema", &ineligible_str, "--stream", "-"],
+        b"<r><item/></r>",
+    );
+    assert_eq!(code(&stream_err), 3);
+    let _ = std::fs::remove_file(&ineligible);
 }

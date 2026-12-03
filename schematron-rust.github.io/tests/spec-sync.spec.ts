@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { SPEC_DOCS, VERSION } from '../src/lib/site';
+import { SPEC_DOCS, VERSION, MSRV, LICENSE } from '../src/lib/site';
 
 // `site.ts` copies the crate's specification table of contents, and nothing
 // checked that the copy was still true. The crate enforces its own index with
@@ -27,9 +27,13 @@ test.describe('SPEC_DOCS matches the crate', () => {
   });
 });
 
-test('the advertised version matches the crate manifest', () => {
+test('the advertised version, MSRV, and license match the crate manifest', () => {
   test.skip(!existsSync(CRATE_MANIFEST), 'crate not present; running outside the monorepo');
   const manifest = readFileSync(CRATE_MANIFEST, 'utf8');
   const version = manifest.match(/^version = "([^"]+)"/m)?.[1];
+  const msrv = manifest.match(/^rust-version = "([^"]+)"/m)?.[1];
+  const license = manifest.match(/^license = "([^"]+)"/m)?.[1];
   expect(VERSION).toBe(version);
+  expect(MSRV).toBe(msrv);
+  expect(LICENSE).toBe(license);
 });

@@ -294,6 +294,10 @@ raised at compile time, not at validation time.
 
 ## Errors during validation
 
+Both `assert/@test` and `report/@test` require an effective boolean value.
+Under XPath 2.0 and later, a test such as `(1, 2)` raises `FORG0006`.
+The error identifies the assertion or report and its test expression.
+
 An XPath expression that fails at runtime — a variable that is out of scope
 here, a type error — is a hard error that aborts validation with a message
 naming the schema construct that contains the expression. A misspelled

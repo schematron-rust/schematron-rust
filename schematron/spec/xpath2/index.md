@@ -69,6 +69,10 @@ compared as a set, and the same children in the same order. This crate does
 not atomize for `deep-equal`: a node never compares equal to an atomic
 value, even one with an identical string value.
 
+Each pair of exact numbers compares at decimal precision, so
+`deep-equal(9007199254740992, 9007199254740993)` is false. Date and time
+items use the validation run's implicit timezone when an offset is absent.
+
 **Phase 8** adds **`resolve-uri()`**: RFC 3986 URI-reference resolution, a
 small self-contained implementation rather than a dependency (verified
 against the RFC's own worked examples in `src/xpath/uri.rs`'s tests). The
@@ -91,6 +95,13 @@ the "combine with 00:00:00" / "combine with 1972-12-31" recipe the F&O
 spec describes for those two forms, needing no special case here. Verified
 against the F&O reference material's own worked examples, including the
 one where converting a date's timezone rolls it to the adjacent day.
+
+An explicit adjustment offset must be a whole number of minutes in the
+inclusive range −14:00 to +14:00. A duration such as `PT30S` raises
+`FODT0003`. In a date or time string, an offset has the form `Z` or
+`±hh:mm`, with two digits per field and the same limits.
+[XPath timezone adjustment](https://www.w3.org/TR/2010/REC-xpath-functions-20101214/#func-adjust-dateTime-to-timezone)
+and [XML Schema timezone syntax](https://www.w3.org/TR/xmlschema-2/#dateTime-timezones).
 
 ### The sequence type, and why XPath 1.0 is unaffected
 
@@ -115,6 +126,11 @@ exact code path.
 
 ### Effective boolean value
 
+In a node predicate, a single number selects by position, including when
+it comes from a sequence expression. For example, `item[2 to 2]` selects
+the second item. Integer and decimal predicates use their exact value.
+Other predicate results use the effective boolean value described below.
+
 A sequence in a boolean position uses XPath 2.0's effective boolean value:
 
 | Sequence | Result |
@@ -126,9 +142,10 @@ A sequence in a boolean position uses XPath 2.0's effective boolean value:
 | exactly one number | not zero and not NaN |
 | anything else | **type error** |
 
-The last row is a genuine XPath 2.0 type error, and the crate raises it rather
-than guessing — so `if (1, 2) then …` fails instead of quietly taking a
-branch.
+The last row raises `FORG0006`. This includes a lone date or duration. The
+same conversion applies to assertion and report tests, `boolean()`, `not()`,
+and each evaluated operand of `and` and `or`. A short-circuited operand is
+skipped.
 
 ## What is implemented
 
@@ -160,7 +177,7 @@ cannot accidentally acquire 2.0 behaviour.
 |---|---|
 | `matches(input, pattern)` | Regular expression test |
 | `matches(input, pattern, flags)` | Flags `i`, `m`, `s`, `x` |
-| `replace(input, pattern, replacement)` | `$1`…`$9` in the replacement |
+| `replace(input, pattern, replacement)` | Numbered capture references and escaped literals |
 | `replace(input, pattern, replacement, flags)` | |
 | `upper-case(string)`, `lower-case(string)` | |
 | `ends-with(string, string)` | The counterpart of 1.0's `starts-with` |
@@ -170,8 +187,8 @@ cannot accidentally acquire 2.0 behaviour.
 | `string-join(sequence, separator)` | Joins the string values, in order |
 | `tokenize(input, pattern)` | Splits on a regular expression, yielding a sequence |
 | `tokenize(input, pattern, flags)` | |
-| `distinct-values(sequence)` | Removes duplicates, keeping first-seen order |
-| `index-of(sequence, value)` | The one-based positions of matching items |
+| `distinct-values(sequence)` | Keeps the first equal atomic value with its type, in input order. XML nodes contribute strings. Numeric comparison uses promotion, all numeric NaNs compare equal here, and dates use the implicit timezone. |
+| `index-of(sequence, value)` | Returns one-based `xs:integer` positions using typed value equality. The search argument must atomize to exactly one value. |
 | `reverse(sequence)` | The items in reverse order |
 | `subsequence(sequence, start)` | Items from one-based `start` to the end |
 | `subsequence(sequence, start, length)` | Both positions rounded via `fn:round`'s rule, halves upward |
@@ -243,6 +260,9 @@ So the constraint a schema actually wants to write is now writable:
 Adding months clamps the day rather than overflowing, which is what XML
 Schema requires: 31 January plus one month is 28 February, or 29 February in
 a leap year.
+
+Scaling a year-month duration rounds the result to whole months with
+`round()`. For example, dividing `-P3M` by two gives `-P1M`.
 
 Mixing the two duration types in one operation is a **type error**, for the
 same reason the types are separate.
@@ -412,6 +432,10 @@ compared as doubles. `sum()`, `avg()`, `min()`, `max()`, `abs()`, `floor()`,
 an `xs:decimal`. A `to` range yields `xs:integer` items. Other library
 functions, such as `count()` and `string-length()`, still return `xs:double`.
 
+`round()` preserves every representable exact integer, including the largest
+and smallest. An exact decimal halfway between integers rounds toward
+positive infinity.
+
 An exact value converts to a string in its canonical form: no exponent, no
 trailing fractional zeros, and no decimal point when it is integral, so
 `string(1.50)` is `"1.5"` and `string(2.0)` is `"2"`. Casting a double to
@@ -525,6 +549,13 @@ is an error either way; only the message differs.
 10:30:00                a time
 ```
 
+The end-of-day spelling `24:00:00` represents midnight. As an `xs:time`,
+it compares equal to `00:00:00` and has hour zero. As an `xs:dateTime`,
+it advances the local date by one day and keeps the supplied timezone.
+For example, `2024-02-28T24:00:00+05:30` becomes
+`2024-02-29T00:00:00+05:30`. Any fractional digits in the end-of-day
+spelling must be zero. [XML Schema dateTime and time](https://www.w3.org/TR/xmlschema11-2/#dateTime).
+
 A value with no timezone is compared as if it were in the **implicit
 timezone**, which defaults to UTC and can be set:
 
@@ -578,8 +609,9 @@ let options = ValidateOptions::new().with_current_time(fixed_instant);
 ```
 
 With no instant supplied, the system clock is read once at the start of the
-run. With one supplied, the run is deterministic — which is how this crate's
-own tests for date rules are written, and how a caller should write theirs.
+run. The same instant is used on every loading pass when `document()`
+fetches additional documents. Supplying an instant makes date rules
+reproducible across separate validation runs.
 
 ## What is not implemented
 
@@ -621,7 +653,7 @@ phase 2.
 
 ## Regular expressions
 
-`matches()` and `replace()` use the `regex` crate, whose syntax is close to
+`matches()`, `replace()`, and `tokenize()` use the `regex` crate, whose syntax is close to
 but not identical with the XML Schema regular expressions XPath 2.0
 specifies.
 
@@ -638,6 +670,24 @@ naming the pattern — the schema fails before it touches a document. A pattern
 computed at runtime, as in `matches(@x, @pattern)`, cannot be checked that
 early and is validated when it is evaluated. Either way it is an error, never
 a silently false test.
+
+An invalid pattern raises `FORX0002`, and an unknown flag raises `FORX0001`.
+For `replace()` and `tokenize()`, a pattern that matches the empty string
+with the supplied flags raises `FORX0003` at evaluation time. For example,
+`matches('', 'a*')` returns true, and `tokenize('abc', 'a*')` raises the error.
+
+With a valid separator, `tokenize()` returns an empty sequence for an empty
+string or empty sequence input. In a nonempty input, leading, trailing, and
+adjacent separators each leave empty tokens. For example, splitting
+`',a,,'` on commas yields `('', 'a', '', '')`. [XPath 2.0 Functions and Operators, fn:tokenize](https://www.w3.org/TR/2010/REC-xpath-functions-20101214/#func-tokenize).
+
+In a `replace()` replacement, `$0` inserts the whole match and `$1` onward
+insert numbered captures. If the pattern has two groups, `$23` inserts group
+2 followed by the literal digit 3. A missing single-digit group or a group
+that did not participate inserts the empty string. Use `\$` for a literal
+dollar and `\\` for a literal backslash. An invalid escape or a dollar
+without a following ASCII digit raises `FORX0004` even when the input has
+no match. [XPath 2.0 Functions and Operators, fn:replace](https://www.w3.org/TR/2010/REC-xpath-functions-20101214/#func-replace).
 
 ## Using it
 
