@@ -16,6 +16,10 @@ How to prove a change works. The reference for what exists is
 | Fuzz | `fuzz/fuzz_targets/` | Panic freedom on hostile input |
 | Bench | `benches/` | Anything with a complexity claim |
 
+All integration tests are modules of one binary, `tests/main.rs`, because one
+binary links once. `autotests` is off, so a new test file needs its `mod` line
+there; a docs test fails if it is missing.
+
 **Prefer a corpus case** for validation semantics. It is a directory, not
 Rust, so it stays readable, and it doubles as documentation of what the
 implementation is supposed to do.
@@ -51,13 +55,13 @@ An empty `expected.txt` (comments only) asserts that a document is clean —
 ```sh
 cargo test                              # everything
 cargo test --lib                        # unit tests only, fastest loop
-cargo test --test corpus                # the conformance suite
-cargo test --test docs                  # the documentation audit
+cargo test --test main corpus               # the conformance suite
+cargo test --test main docs                # the documentation audit
 cargo test --lib xpath                  # one module
 ```
 
 `tests/cli.rs` spawns the built binary per test, so it is measurably slower
-than the rest of the suite — time `cargo test --test cli` yourself if the
+than the rest of the suite — time `cargo test --test main cli` yourself if the
 number matters, rather than trusting a number written here (see
 [`conventions.md`](conventions.md) on volatile numbers). It is worth its
 cost — exit codes are what a build pipeline depends on — but do not put logic
@@ -90,7 +94,7 @@ because it needs `xsltproc` and third-party stylesheets:
 
 ```sh
 sh tests/differential/fetch-skeleton.sh /tmp/skeleton
-SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test differential -- --ignored
+SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test main differential -- --ignored
 ```
 
 Run it when changing validation semantics. If a case starts differing, decide

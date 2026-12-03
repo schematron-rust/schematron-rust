@@ -8,7 +8,7 @@
 # point SCHEMATRON_SKELETON at it:
 #
 #   sh tests/differential/fetch-skeleton.sh /tmp/skeleton
-#   SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test differential -- --ignored
+#   SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test main differential -- --ignored
 #
 # Requires curl and xsltproc.
 set -eu
@@ -34,4 +34,4 @@ done
 
 echo
 echo "Now run:"
-echo "  SCHEMATRON_SKELETON=$target cargo test --test differential -- --ignored"
+echo "  SCHEMATRON_SKELETON=$target cargo test --test main differential -- --ignored"

@@ -102,7 +102,7 @@ release cadence, and a vendored copy here would rot.
 
 ```sh
 sh tests/differential/fetch-skeleton.sh /tmp/skeleton
-SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test differential -- --ignored
+SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test main differential -- --ignored
 ```
 
 Every corpus case the reference can run agrees exactly. The exceptions are
@@ -149,7 +149,7 @@ it:
 
 ```sh
 SCHEMATRON_FUZZ_SEED=25 SCHEMATRON_FUZZ_CASES=1 \
-  cargo test --test differential generated -- --ignored --nocapture
+  cargo test --test main differential::generated -- --ignored --nocapture
 ```
 
 This found a real bug: node-set compared to boolean was being evaluated

@@ -51,7 +51,7 @@ Faster local runs with cargo-nextest (optional; `.config/nextest.toml`):
 ```sh
 cargo nextest run --all-features    # one process per test
 cargo test --doc --all-features     # nextest skips doctests
-cargo nextest run --all-features --test differential --run-ignored only   # the ignored differential tests
+cargo nextest run --all-features --test main --run-ignored only differential   # the ignored differential tests
 ```
 
 The `cargo test` gate above is unchanged, and `bin/test-coverage` still uses
@@ -73,7 +73,7 @@ cargo +nightly fuzz run fuzz_validate -- -max_total_time=60 -report_slow_units=3
 
 # Agreement with the ISO reference implementation, curated and generated.
 # Needs xsltproc and the skeleton; see spec/testing/.
-SCHEMATRON_SKELETON=/path/to/skeleton cargo test --test differential -- --ignored
+SCHEMATRON_SKELETON=/path/to/skeleton cargo test --test main differential -- --ignored
 ```
 
 If a command fails for a reason unrelated to your change, say so explicitly
