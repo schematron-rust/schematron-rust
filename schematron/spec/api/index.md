@@ -81,6 +81,9 @@ pub trait Resolver: Debug + Send + Sync {
 }
 ```
 
+The default `rebase` returns base URIs written with `/` on every platform,
+Windows included.
+
 Three are provided. `FileResolver` reads local files, resolving relative hrefs
 against the including document, and refuses `http:` and `https:` URIs — the
 library never reaches the network on your behalf. `DirectoryResolver` reads

@@ -28,7 +28,7 @@ pub trait Resolver: fmt::Debug + Send + Sync {
     /// directory, so that nested includes resolve relative to the file that
     /// contains them rather than to the top-level schema.
     fn rebase(&self, href: &str, base: Option<&str>) -> Option<String> {
-        Some(join(href, base).to_string_lossy().into_owned())
+        Some(base_uri_of(&join(href, base)))
     }
 }
 
@@ -52,6 +52,21 @@ fn normalize_path(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// A joined path as a base URI.
+///
+/// Rebuilding a path from its components writes the platform separator, so on
+/// Windows a base would come back with `\` and no longer match an href or a
+/// resolver key written with `/`. Windows file APIs accept `/`, except after a
+/// `\\` prefix (UNC and verbatim paths), which is left alone.
+fn base_uri_of(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    #[cfg(windows)]
+    if !text.starts_with(r"\\") {
+        return text.replace('\\', "/");
+    }
+    text.into_owned()
 }
 
 /// Joins a relative `href` onto the directory containing `base`.
@@ -134,7 +149,7 @@ impl Resolver for FileResolver {
     fn rebase(&self, href: &str, base: Option<&str>) -> Option<String> {
         let href = strip_file_scheme(href);
         let base = base.map(strip_file_scheme);
-        Some(join(href, base).to_string_lossy().into_owned())
+        Some(base_uri_of(&join(href, base)))
     }
 }
 
@@ -212,7 +227,7 @@ impl Resolver for DirectoryResolver {
     }
 
     fn rebase(&self, href: &str, base: Option<&str>) -> Option<String> {
-        Some(self.resolve_path(href, base).to_string_lossy().into_owned())
+        Some(base_uri_of(&self.resolve_path(href, base)))
     }
 }
 
