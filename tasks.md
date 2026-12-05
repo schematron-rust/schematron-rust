@@ -1,5 +1,219 @@
 # Production readiness tasks
 
+## Audit 2026-11-30, re-assessed 2026-12-05
+
+`doc/audits/antigravity.md` (Antigravity, dated 2026-11-30, against 0.18.0 at
+`e9872de`). Most of it was fixed and released in 0.19.0; the audit recorded
+those fixes itself, and they have tests in
+[`audit_fixes_2026_11_30.rs`](schematron/tests/audit_fixes_2026_11_30.rs).
+Re-checked here with CLI probes of a release build of the working
+tree, plus reading CI and the site. This sampled the findings; it did not
+re-verify every one. The audit file has been removed; this section is the
+record.
+
+The samples of the crash (C1), range hang (C2), geometric growth (C3), schema
+expansion bomb (H1), XPath, temporal, XML namespace and `--max-failures 0`
+findings all behaved as fixed. The items below were still open. Three of them
+the audit's remediation notes had counted as handled (G01–G03).
+
+### Advice
+
+- G01–G03 are fixed in 0.20.0 (2026-12-05). The tests
+  are in
+  [`resource_limits.rs`](schematron/tests/resource_limits.rs). They add errors,
+  which the changelog records as a change of behaviour. They are limits on memory and work,
+  not a time limit: for untrusted input, still bound the process.
+- G08 is a breaking change, so decide it before 1.0, not in a patch release.
+- Every fix needs a test that fails without it, and a `spec/` edit where
+  behaviour or a limit changes.
+
+### P1: resource limits
+
+- [x] **G01 Namespace nodes multiply memory** (H2, partly fixed). With 10,000
+  empty children, a 59 KB document declaring 1,000 prefixes on the root peaked
+  at 2.6 GB. Capped on 2026-12-05 at 1,000,000 namespace nodes plus one per
+  byte: that document is now refused, at 264 MB. Nodes are still built for
+  every element, so an accepted document can use that much (100 prefixes:
+  281 MB); sharing them or building them on demand would need new node
+  identifiers.
+- [x] **G02 No limit on the total size of strings** (C3, partly fixed). 400
+  copies of a 1 MiB string peaked at 809 MB. Now an error past 128 MiB of
+  strings placed into sequences by one expression (137 MB peak).
+- [x] **G03 The work budget restarts for each context node** (H12, partly
+  fixed). Each pattern now also has an allowance for the whole document:
+  100,000,000 items plus 10,000 per node. `count(//e[count(1 to 1000000) gt
+  0])` on 2,000 elements is refused after 3 s. **The bound grows with the
+  document**: on 100,000 elements it was still running when stopped at 20 s.
+  The per-node part is that generous so code-list lookups are not refused.
+  Decided on 2026-12-05: it stays at 10,000. The 3.5 GB peak seen earlier is macOS
+  keeping freed blocks: with `MallocLargeCache=0` the same kind of run peaked
+  at 117 MB.
+
+### P2: correctness and verification
+
+- [ ] **G04 Streaming rejects a byte-order mark split across reads** (L1).
+  Piping `EF`, then a second later `BB BF <r/>…`, into `--stream` exits 4 with
+  "character data outside the document element". The same bytes in one write
+  are accepted.
+- [ ] **G05 `for`, `some` and `every` take one binding only; so does `let`**
+  (found while re-checking, not in the audit). `for $a in x, $b in y return …`
+  is standard XPath 2.0, and `let $a := 1, $b := 2 return …` is standard 3.0.
+  Both are refused with a syntax error, and no spec page says so. Support the
+  lists (as nested expressions), or document the limit.
+- [ ] **G06 Verification gaps** (H13, M12). `fuzz_streaming` returns without
+  asserting when streaming accepts a document that whole-document parsing
+  rejects. Differential tests cover XPath 1.0 only and do not run in CI.
+  `cargo deny` does not check `schematron/fuzz/Cargo.lock`. CI runs no
+  `pnpm audit`.
+
+### P3: polish
+
+- [ ] **G07 Site metadata** (M13). No `og:description` and no Content Security
+  Policy, and `spec-sync.spec.ts` does not check `llms.json` or `llms.txt`.
+- [ ] **G08 `SvrlOptions` and `TextOptions` are not `#[non_exhaustive]`** (L4).
+  Adding a field to either breaks callers who build the struct literally.
+
+### Advised against, or tracked elsewhere
+
+- CLI paths as `PathBuf`, and a separate exit code for output errors (L3):
+  no reported need. A broken pipe now gives a message and exit 2, not a panic.
+- Reviewing the seven-way license grant: the maintainer's decision, and not a
+  defect.
+- `value-of` on a sequence writes the first item only (seen while probing). For
+  node-sets this is a documented divergence in `spec/conformance/`; it was not
+  changed here.
+- Pinning Actions to SHAs and publishing with OIDC: open under "Audit backlog
+  (assessed 2026-11-30)" below.
+
+## Audit 2026-12-03 (fixed, not released)
+
+Assessed 2026-12-04 against `ffa7621` (crate 0.19.0; the audit reviewed
+`425527f`, and only a spec page was added between them). All 14 findings
+hold: 1–10, 12 and 14 were reproduced with the built CLI or a Make dry run,
+11 and 13 were confirmed in the source. The audit file has been removed; this
+section is the record. All 14 are fixed in 0.20.0
+(2026-12-05). The advice below was written before any fix.
+
+### Advice
+
+- **Treat D01–D04 and D06 as release blockers.** Each can report a clean or
+  plausible result that is wrong. Release them as one patch release.
+- **Do D05 before the next `make publish`**, with D11 in the same edit. Until
+  then, run it with `FORCE` unset (check the environment too).
+- Do D03, D07 and D08 together: one cross-document suite, one test per
+  failure, run sequentially and in parallel.
+- D01, D02, D06, D07, D08 and D12 reject or report differently from 0.19.0.
+  Say so in `CHANGELOG.md`.
+- Every task needs a test that fails without the change, and a `spec/` edit
+  in the same change where behaviour moves.
+
+### P0: silent wrong results, or lost history
+
+- [x] **D01 Both readers accept malformed XML.** `<1invoice/>`, a prefix
+  starting with a digit, `<?1ok data?>`, an XML declaration without a version
+  and a literal U+0001 all exit 0, whole-document and `--stream` (expected
+  4). Copied into SVRL, such text makes SVRL that `xmllint` rejects. Check
+  names (XML 1.0 fifth edition productions), declaration contents and literal
+  characters in the shared reader,
+  [`xml/parser.rs`](schematron/src/xml/parser.rs). Accept: paired fixtures for
+  both readers, with valid non-ASCII names as controls.
+  Done in `xml/lexical.rs`, used by both readers. Covered by `d01_*`.
+- [x] **D02 `min`, `max` and `avg` of nothing return NaN.**
+  `exists(avg(@amount))` passes on `<r/>` under `xslt2`. Return the empty
+  sequence before choosing the exact or floating path
+  ([`xpath/functions.rs`](schematron/src/xpath/functions.rs)). Accept: absent
+  attribute, `()` and a nonempty control. The existing
+  `deep-equal(avg(()), avg(()))` test cannot tell NaN from empty.
+  Done. Covered by `d02_*` in `tests/audit_fixes_2026_12_03.rs`.
+- [x] **D03 A `pattern/@documents` target changes what a primary node means.**
+  With `<let name="primary" value="/r"/>`, `document('ref.xml', $primary)`
+  reads the file beside the target, and `count($primary[key('k', @id)])` is 0
+  (expected 1). Keep a base URI and key index for each document root that a
+  variable can reach
+  ([`validate/engine.rs`](schematron/src/validate/engine.rs), `document` and
+  `key` in `xpath/functions.rs`). Accept: the target's own lookups and
+  primary-scoped ones in one run.
+  Done. The arena records a base URI per document, and a target indexes the
+  instance too. That index is rebuilt for each target. Covered by `d03_*`.
+- [x] **D04 Regex flag `x` has the wrong meaning.** `matches('ab', '^a#b$', 'x')`
+  is true and `matches(' ', '^[a b]$', 'x')` is false; both should be the
+  reverse. Do not use Rust's extended mode: remove XML whitespace outside
+  character classes ourselves and keep `#` literal. Accept: both cases through
+  `matches`, `replace` and `tokenize`.
+  Done: `remove_pattern_whitespace`, in the shared regex builder. Covered by `d04_*`.
+- [x] **D05 `make publish FORCE=0` force-pushes.** So does `FORCE=false`.
+  Force only on the literal `1`, and stop on any other nonempty value before
+  Git runs ([`Makefile`](Makefile)). Accept: dry-run output checked for unset,
+  `0`, `false` and `1`.
+  Done. Checked in a throwaway repository with a local bare remote and a diverged
+  head: unset, `0`, `false` and `1x` did not overwrite it; `1` did. No test in CI.
+- [x] **D06 A duplicate abstract rule ID drops a check.** Two abstract rules
+  `m`, the first `false()`, the second `true()`: exit 0. Abstract patterns are
+  built the same way. Refuse duplicates on the source model before expansion
+  (exit 3, [`schema/expand.rs`](schematron/src/schema/expand.rs)). Accept: both
+  orders, rules and patterns, and a single-declaration control.
+  Done. Covered by `d06_*`.
+
+### P1: narrower wrong results and workflow defects
+
+- [x] **D07 `document()` discovery follows a branch not taken.**
+  `if (document('dir.xml')/catalog) then true() else exists(document('old.xml'))`
+  exits 3 on the missing `old.xml`. A pending document looks empty, so the
+  fallback runs. Suspend and retry an evaluation that depends on a pending
+  document; report a missing file only when the resolved flow needs it.
+  Accept: this case and its inverse with a real fallback.
+  Done. A failed load is held until a pass loads nothing new. Covered by `d07_*`.
+- [x] **D08 One external document gets two roots.**
+  `count(document('catalog.xml') | document('catalog.xml', .))` is 2, as is the
+  `./catalog.xml` spelling (expected 1). Keep request aliases for discovery
+  and reuse the root by resolved identity
+  ([`xpath/context.rs`](schematron/src/xpath/context.rs)). Accept: both aliases,
+  and one relative name that resolves to two real files.
+  Done. Requests the resolver names alike, with the same text, share a root.
+  Covered by `d08_*`.
+- [x] **D09 Large integer range endpoints are rounded.**
+  `9007199254740993 to 9007199254740993` yields `…992`, and the descending
+  range down to `…992` is not empty. Compare and iterate as `i64`, keeping the
+  length guard ([`xpath/eval.rs`](schematron/src/xpath/eval.rs)). Accept: odd
+  endpoints on both sides of zero, and a descending case.
+  Done. Covered by `d09_*`.
+- [x] **D10 General comparison of durations is wrong.** `P2D > P1D` is false
+  while `gt` is true; `P0M = PT0S` across the two subtypes is false while `eq`
+  is true. Use the typed comparison for duration pairs, keeping any-pair
+  semantics. Accept: equality, inequality and ordering with both families.
+  Done. Covered by `d10_*`.
+- [x] **D11 Publishing deletes a local `_split_site` branch** before it has done
+  anything, losing unmerged work on that name. Push the commit ID that
+  `git subtree split --prefix=…` prints and create no branch. Accept: in a
+  disposable repository with that branch and a rejected push.
+  Done, checked in the same throwaway repository: the branch survived a
+  successful and a rejected push. No test in CI.
+- [x] **D12 An unknown element in a message is skipped.**
+  `Invalid <value-off select="@ref"/>` reports just `Invalid`. Refuse unknown
+  Schematron-namespace elements, naming the element and its container; keep
+  foreign markup working ([`schema/parse.rs`](schematron/src/schema/parse.rs)).
+  Done. Only names outside the Schematron vocabulary are refused; a known element
+  out of place still keeps its text. Covered by `d12_*`.
+
+### P2: low priority
+
+- [x] **D13 Repeated expressions are parsed each time.** `compile` calls
+  `compile_one` before looking in the source-keyed map
+  ([`schema/compile.rs`](schematron/src/schema/compile.rs)). Cache the parse,
+  keep the per-use match-pattern checks. Not benchmarked, so measure first.
+  Done. Measured with 8,000 identical assertions: 53.5 ms before, 14.8 ms
+  after (release, best of 7). `d13_*` guards the per-use checks, not the speed.
+- [x] **D14 A documented expression does not compile.**
+  `xs:decimal(0.1e0)` in [`spec/xpath2/`](schematron/spec/xpath2/index.md) fails
+  at `e0`. Use `xs:decimal(xs:double('0.1'))` (checked: it compiles) and add it
+  to the documentation checks. Decide exponent literals separately.
+  Done. Covered by `d14_*`.
+
+### Not covered by the audit
+
+Remote publishing, hosted CI, fuzzing, cross-platform runs and the site's
+Playwright tests were outside it. This assessment did not run them either.
+
 ## Completed in this assessment
 
 - [x] Preserve nonbreaking spaces in XPath `normalize-space()` and `id()`.
@@ -85,14 +299,14 @@ Still open:
 
 0.19.0 is published, tagged and deployed. What is left:
 
-- [ ] **Decide on the audit report.** `doc/audits/antigravity.md` is untracked
-  in the maintainer's checkout. This list and the changelog record its
-  findings; commit it or delete it.
+- [x] **Decide on the audit report.** `doc/audits/antigravity.md` was
+  re-assessed on 2026-12-05 (section at the top) and deleted.
 - [ ] **Review the old stash.** `stash@{0}` in the maintainer's checkout holds
   unfinished XPath lexer and parser work from an earlier session. Apply or drop it.
-- [ ] **Refresh `pin-project-lite`.** 0.2.18 was yanked, and the release-age
+- [x] **Refresh `pin-project-lite`.** 0.2.18 was yanked, and the release-age
   rule resolved this transitive dev dependency back to 0.2.6. Run
   `cargo update -p pin-project-lite` now that 0.2.19 is old enough.
+  Done on 2026-12-04: 0.2.6 to 0.2.19, released with 0.20.0.
 - [ ] **Answer [issue #35](https://github.com/schematron-rust/schematron-rust/issues/35).**
   It reports a failing test, `decimal_arithmetic_is_inexact_and_yields_a_double`,
   that is not in any commit, tag or published crate from 0.16.0 to 0.18.0. The

@@ -277,6 +277,8 @@
 - A full audit (0.19.0): bounds on recursion, ranges, string growth and
   schema expansion, stricter XML and Namespaces conformance, correct sequence
   handling under XPath 2.0 and 3.0, and `DirectoryResolver`
+- Limits on namespace nodes, strings held in sequences and XPath work per
+  pattern (0.20.0), with further XML and XPath conformance fixes
 
 ## Next
 

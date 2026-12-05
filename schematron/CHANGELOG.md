@@ -3,6 +3,53 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## 0.20.0 - 2026-12-05
+
+Fixes from the 2026-12-03 audit, and resource limits left open by the
+2026-11-30 audit. Some schemas and documents that 0.19.0 accepted, or answered
+wrongly, are now rejected or answered differently, so check yours against it.
+The public API only gains items.
+
+### Resource limits
+
+New errors for input that could exhaust memory or time. See Limits in
+`spec/conformance/`.
+
+- A document with more than 1,000,000 namespace nodes plus one per byte is a
+  parse error. `xml::MAX_NAMESPACE_NODES` is the fixed part.
+- An expression that places more than 128 MiB of strings into sequences is an
+  error.
+- A pattern that asks for more than 100,000,000 items of XPath work, plus
+  10,000 for each node of the document, is an error.
+
+### Behaviour that changes
+
+- **Stricter XML.** Names that are not XML names (`<1invoice/>`, a prefix or a
+  processing-instruction target starting with a digit), literal characters XML
+  forbids and a malformed XML declaration are parse errors in both readers.
+- `min()`, `max()` and `avg()` of nothing are the empty sequence, not NaN, so
+  `exists(avg(@amount))` is false where `@amount` is absent.
+- The regular expression flag `x` follows XPath: `#` is literal and whitespace
+  inside a character class is kept.
+- Two abstract rules or abstract patterns with one `@id` are a schema error.
+  The earlier declaration was silently dropped.
+- An element that Schematron does not define, inside a message, is a schema
+  error. It was skipped, with the value it was meant to insert.
+- General comparisons of durations (`=`, `>` and the others) agree with `eq`,
+  `gt` and the others.
+- `to` ranges keep integer endpoints beyond 2^53 exact.
+- In a `pattern/@documents` pattern, a retained node of the instance resolves
+  `document(uri, node)` against the instance and finds its own keys.
+- Two requests for one external document give one root, so `count()` of their
+  union is 1.
+- A missing document named only in a branch that is not taken no longer stops
+  validation.
+
+### Faster
+
+- A repeated expression is parsed once. Compiling 8,000 identical assertions
+  went from 54 ms to 15 ms on the maintainer's Mac.
+
 ## 0.19.0 - 2026-12-03
 
 A hardening release from a full audit. The public API only gains items, but
