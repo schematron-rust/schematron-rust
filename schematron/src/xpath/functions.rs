@@ -491,6 +491,11 @@ fn call_v2(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Valu
             .into_value(),
             None => double(args[0].to_number(document).abs()),
         }),
+        // XPath 2.0: an aggregate of nothing is nothing, so `exists()` of it
+        // is false. `sum()` differs, and is zero.
+        "min" | "max" | "avg" if sequence_items(&args[0]).is_empty() => {
+            Ok(Value::Sequence(Vec::new()))
+        }
         "min" | "max" => Ok(match exact_sequence(&args[0]) {
             Some(numbers) => exact_extreme(name, &numbers),
             None if name == "min" => double(extreme(args, document, f64::min)),
@@ -1698,12 +1703,6 @@ fn average(args: &[Value], document: &Document) -> Result<Value, EvalError> {
         return exact_average(&numbers);
     }
     let numbers = numbers_of(args, document);
-    if numbers.is_empty() {
-        // XPath 2.0's avg() of an empty sequence is the empty
-        // sequence; without sequences, NaN is the honest analogue and
-        // behaves the same way in every comparison.
-        return Ok(double(f64::NAN));
-    }
     // Folded from `0.0` for the same reason as `sum()`.
     let total: f64 = numbers.iter().fold(0.0, |a, b| a + b);
     as_f64(numbers.len()).map(|count| double(total / count))
@@ -1775,7 +1774,7 @@ fn extreme(args: &[Value], document: &Document, pick: fn(f64, f64) -> f64) -> f6
     // A NaN anywhere makes the result NaN, matching XPath 2.0, where a
     // non-numeric value makes the whole call a type error and so never
     // yields a usable answer either.
-    if numbers.is_empty() || numbers.iter().any(|n| n.is_nan()) {
+    if numbers.iter().any(|n| n.is_nan()) {
         return f64::NAN;
     }
     numbers.into_iter().fold(f64::NAN, |accumulated, next| {
@@ -1824,6 +1823,33 @@ thread_local! {
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
+/// XPath's `x` flag: removes XML whitespace outside character classes and
+/// changes nothing else. An escape reaches across removed whitespace, so
+/// `\ d` is `\d`.
+fn remove_pattern_whitespace(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let mut escaped = false;
+    let mut class_depth = 0_usize;
+    for character in pattern.chars() {
+        if class_depth == 0 && matches!(character, ' ' | '\t' | '\r' | '\n') {
+            continue;
+        }
+        out.push(character);
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match character {
+            '\\' => escaped = true,
+            // Classes nest, as in the subtraction `[a-z-[aeiou]]`.
+            '[' => class_depth = class_depth.saturating_add(1),
+            ']' => class_depth = class_depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// Builds a regular expression from an XPath 2.0 pattern and flag string,
 /// reusing recently compiled patterns on the current thread.
 fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
@@ -1832,7 +1858,14 @@ fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
         return Ok(cached);
     }
 
-    let mut builder = regex::RegexBuilder::new(pattern);
+    // Not the crate's extended mode: there `#` starts a comment, and
+    // whitespace inside a character class is dropped.
+    let translated = if flags.contains('x') {
+        std::borrow::Cow::Owned(remove_pattern_whitespace(pattern))
+    } else {
+        std::borrow::Cow::Borrowed(pattern)
+    };
+    let mut builder = regex::RegexBuilder::new(&translated);
     for flag in flags.chars() {
         match flag {
             'i' => {
@@ -1844,9 +1877,8 @@ fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
             's' => {
                 builder.dot_matches_new_line(true);
             }
-            'x' => {
-                builder.ignore_whitespace(true);
-            }
+            // Applied to the pattern above.
+            'x' => {}
             other => {
                 return Err(format!(
                     "FORX0001: unknown regular expression flag {other:?}; XPath 2.0 defines \
@@ -1993,7 +2025,7 @@ fn document_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value,
                     registry
                         .origin_of(root)
                         .map(ToString::to_string)
-                        .or_else(|| context.document.base_uri().map(ToString::to_string))
+                        .or_else(|| context.document.root_base(root).map(ToString::to_string))
                 }
             }
         }

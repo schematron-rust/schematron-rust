@@ -28,6 +28,7 @@
 //! ```
 
 mod document;
+mod lexical;
 mod node;
 mod parser;
 mod streaming;
@@ -35,7 +36,7 @@ mod writer;
 
 pub use document::Document;
 pub use node::{NodeId, NodeKind, QName, XMLNS_NAMESPACE, XML_NAMESPACE};
-pub use parser::MAX_DEPTH;
+pub use parser::{MAX_DEPTH, MAX_NAMESPACE_NODES};
 pub use writer::{escape_attribute, escape_text};
 
 pub(crate) use node::NodeData;

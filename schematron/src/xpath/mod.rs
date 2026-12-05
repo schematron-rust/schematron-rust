@@ -74,6 +74,7 @@ pub use ast::{
 pub use context::{Documents, EvalContext, Keys, Namespaces, Variables};
 pub use eval::{evaluate, EvalError};
 pub(crate) use eval::{evaluate_boolean, matches_node_test};
+pub(crate) use eval::{pattern_work, with_work_budget, work_for_nodes};
 pub use functions::{
     check_function, check_regex, function_names, function_names_v2, function_names_v3,
 };

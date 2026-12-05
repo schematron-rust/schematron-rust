@@ -231,6 +231,15 @@ loaded document: the validator walks the instance only.
 asked for, merges it in, and runs again, discarding the earlier report — which
 was computed against an incomplete document set.
 
+Two requests that the resolver names alike, and that return the same text,
+share one root, so `document('a.xml')` and `document('./a.xml')` are the same
+nodes. A resolver whose `rebase` returns `None` shares nothing.
+
+A pending document looks empty, so a pass can ask for a document that the real
+control flow never needs. A request that fails to load is therefore not an
+error while anything else is still loading. It is one when a pass loads
+nothing new and the request is still wanted.
+
 One pass discovers the URIs and the next has them, so two passes suffice
 unless a loaded document itself names the next one, as in
 `document(document(@first)/hop/@next)`. That resolves on the third. The loop is

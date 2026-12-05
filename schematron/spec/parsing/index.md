@@ -73,7 +73,9 @@ one is a cycle.
 The tree is walked and mapped onto the types in [data-model/](../data-model/index.md).
 This pass validates the schema against Schematron's own content model:
 
-- Unknown elements in the Schematron namespace are errors.
+- Unknown elements in the Schematron namespace are errors, inside messages too.
+  A known element that is merely out of place inside a message keeps its text
+  and loses its markup.
 - Elements from foreign namespaces are ignored, per the standard, which allows
   schemas to carry annotations from other vocabularies.
 - Required attributes are checked here: `ns/@prefix`, `ns/@uri`,
@@ -84,7 +86,9 @@ This pass validates the schema against Schematron's own content model:
 
 ## Pass 4 — expand abstractions
 
-Two independent expansions, in this order.
+Two independent expansions, in this order. First, two abstract patterns with
+one `@id`, or two abstract rules with one `@id` in a pattern, are an error: a
+reference could not tell them apart.
 
 ### Abstract rules
 

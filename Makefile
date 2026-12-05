@@ -9,9 +9,10 @@
 # here and nowhere else, and `schematron/Cargo.toml` points crates.io and
 # docs.rs at its subdirectory of this repository.
 #
-# `git subtree split` replays the history of the site subdirectory onto a
-# branch rooted at that subdirectory, which is pushed to the Pages repo, where
-# its own .github/workflows/deploy.yml builds and deploys it.
+# `git subtree split` replays the history of the site subdirectory into commits
+# rooted at that subdirectory. The last one is pushed to the Pages repo by its
+# ID, so no local branch is made or deleted. There,
+# .github/workflows/deploy.yml builds and deploys it.
 #
 # Only committed files are published — a split reads history, not the working
 # tree — so gitignored build output cannot leak into the public repo.
@@ -37,12 +38,13 @@
 #                       describe exactly this command; `make publish` is
 #                       the one to reach for otherwise.
 
-FORCE_FLAG   := $(if $(FORCE),--force,)
+# Only the literal 1 forces. `publish` stops on any other nonempty value,
+# because Make would otherwise read FORCE=0 as true.
+FORCE_FLAG   := $(if $(filter 1,$(FORCE)),--force,)
 NAME         := schematron-rust
 PREFIX       := $(NAME).github.io
 REMOTE       := pages
 URL          := git@github.com:schematron-rust/schematron-rust.github.io.git
-SPLIT        := _split_site
 
 .PHONY: help publish github-pages test-benchmarks test-coverage ci-minimum-supported-rust-version
 
@@ -57,6 +59,10 @@ help:
 
 publish:
 	@set -eu; \
+		case '$(FORCE)' in \
+		  ''|1) ;; \
+		  *) echo "error: FORCE must be 1 or unset, not '$(FORCE)'." >&2; exit 1 ;; \
+		esac; \
 		echo "== $(PREFIX)/ -> $(URL)"; \
 		branch="$$(git branch --show-current)"; \
 		if [ "$$branch" != "main" ]; then \
@@ -72,14 +78,10 @@ publish:
 		  echo "Adding remote '$(REMOTE)' -> $(URL)"; \
 		  git remote add '$(REMOTE)' '$(URL)'; \
 		fi; \
-		git branch -D '$(SPLIT)' >/dev/null 2>&1 || true; \
-		git subtree split --prefix='$(PREFIX)' --branch='$(SPLIT)' >/dev/null; \
-		sha="$$(git rev-parse '$(SPLIT)')"; \
-		if git push $(FORCE_FLAG) '$(REMOTE)' '$(SPLIT):main'; then \
-		  git branch -D '$(SPLIT)' >/dev/null; \
+		sha="$$(git subtree split --prefix='$(PREFIX)')"; \
+		if git push $(FORCE_FLAG) '$(REMOTE)' "$$sha:refs/heads/main"; then \
 		  echo "Published $$sha to $(URL) (main)"; \
 		else \
-		  git branch -D '$(SPLIT)' >/dev/null; \
 		  echo "" >&2; \
 		  echo "Push rejected. $(URL)" >&2; \
 		  echo "has commits that did not come from a split of this monorepo. That may" >&2; \

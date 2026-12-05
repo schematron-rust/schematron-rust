@@ -34,6 +34,9 @@ pub struct Document {
     /// Empty for an ordinary parsed document, which is the case that must
     /// stay free of any cost. See `spec/xpath/`.
     pub(crate) extra_roots: Vec<NodeId>,
+    /// Roots whose base URI differs from `base_uri`. Empty except while a
+    /// `pattern/@documents` target shares the arena with the instance.
+    root_bases: Vec<(NodeId, Option<String>)>,
 }
 
 /// The capacity hint of "no pre-sizing": a vector that grows on demand.
@@ -49,6 +52,7 @@ impl Document {
             root: NodeId(0),
             base_uri: None,
             extra_roots: Vec::new(),
+            root_bases: Vec::new(),
         }
     }
 
@@ -182,6 +186,19 @@ impl Document {
     /// Sets the base URI.
     pub fn set_base_uri(&mut self, uri: impl Into<String>) {
         self.base_uri = Some(uri.into());
+    }
+
+    /// Gives the document rooted at `root` its own base URI.
+    pub(crate) fn set_root_base(&mut self, root: NodeId, base: Option<String>) {
+        self.root_bases.push((root, base));
+    }
+
+    /// The base URI of the document rooted at `root`.
+    pub(crate) fn root_base(&self, root: NodeId) -> Option<&str> {
+        self.root_bases
+            .iter()
+            .find(|(known, _)| *known == root)
+            .map_or_else(|| self.base_uri(), |(_, base)| base.as_deref())
     }
 
     /// The number of nodes in the document, all kinds included.

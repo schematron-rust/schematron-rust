@@ -74,6 +74,11 @@ construction.
 
 Handled:
 
+- Names, literal characters and the XML declaration are checked against the
+  XML 1.0 fifth edition productions in both readers: element, attribute and
+  prefix names are NCNames, a processing-instruction target is a Name, every
+  literal character is a `Char`, and a declaration states a version, then
+  optionally an encoding and `standalone`, in that order.
 - XML declaration; UTF-8 and UTF-16 input, transcoded to UTF-8 internally.
 - A document has exactly one document element. The parser accepts comments,
   processing instructions and XML whitespace around it. A second element,

@@ -132,9 +132,29 @@ Number-to-string conversion follows XPath 1.0's format, not Rust's `Display`.
 | A single `to` range or materialised sequence | 1,000,000 items | Sequences and ranges are materialised in memory |
 | Nested ranges, `for`/`some`/`every`, and closures together | 10,000,000 items | Each may be within the limit while the product is not: three ranges of 999 ask for close to a billion |
 | XPath string-building result (`concat`, `\|\|`, `string-join`, `replace`) | 16 MiB | Prevents geometric string-doubling memory exhaustion |
+| String bytes one expression places into sequences | 128 MiB | A sequence of many large strings is within both limits above |
+| XPath work in one pattern over one document | 100,000,000 items, plus 10,000 per node | The 10,000,000 above restarts for each context node |
 | XML element nesting | 1024 | Stack exhaustion on hostile input |
+| XML namespace nodes | 1,000,000, plus one per byte of the document | Declarations times elements, from a short document |
 | Include, `@documents`, and `document()` fetches | Resolver-controlled | Disk and network access is opt-in, never implicit |
 | `document()` loading passes | 8 | A schema deriving each URI from the document it just loaded |
+
+**String bytes** are counted each time a string is placed into a sequence, so a
+string kept by two nested constructs counts twice. A fold carries only its
+accumulator from step to step, and only that step's strings count against it.
+
+**Pattern work** counts the items of the same constructs as the 10,000,000: the
+items of ranges, the inputs of `for`, `some`, `every`, `!` and the
+higher-order functions, and calls of inline functions. Node tests, comparisons
+and ordinary function calls are not counted. The keys of a document share one
+allowance of the same size. Node counts exclude namespace nodes. The bound grows
+with the document, so a large document can still take a long time under a costly
+schema; it is not a time limit. Calling `xpath::evaluate` directly applies only
+the per-expression limits.
+
+**Namespace nodes** are built for every element, one for each binding in scope,
+`xml` included. Streaming does not know the document's length: it holds at most
+1,000,000 at once, counting the document element and the current record.
 
 Each returns an error when exceeded — never a panic and never a crash. Five
 `cargo-fuzz` targets exist to keep that true; see [testing/](../testing/index.md).

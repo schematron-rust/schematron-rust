@@ -6,6 +6,7 @@
 //! `docs::every_integration_test_file_is_a_module` guards against.
 
 mod audit_fixes_2026_11_30;
+mod audit_fixes_2026_12_03;
 mod checked_arithmetic_guards;
 #[cfg(feature = "cli")]
 mod cli;
@@ -17,6 +18,7 @@ mod documents;
 mod keys;
 mod parallel;
 mod portability;
+mod resource_limits;
 mod schema;
 mod streaming;
 mod validation;

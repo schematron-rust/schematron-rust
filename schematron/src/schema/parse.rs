@@ -46,6 +46,34 @@ pub(crate) fn parse_schema(document: &Document) -> Result<SchemaModel> {
     parser.schema(root)
 }
 
+/// Every element name this parser knows in the Schematron namespaces.
+const SCHEMATRON_ELEMENTS: &[&str] = &[
+    "active",
+    "assert",
+    "diagnostic",
+    "diagnostics",
+    "dir",
+    "emph",
+    "extends",
+    "include",
+    "key",
+    "let",
+    "name",
+    "ns",
+    "p",
+    "param",
+    "pattern",
+    "phase",
+    "properties",
+    "property",
+    "report",
+    "rule",
+    "schema",
+    "span",
+    "title",
+    "value-of",
+];
+
 struct Parser<'a> {
     document: &'a Document,
 }
@@ -170,7 +198,7 @@ impl Parser<'_> {
                         }
                     }
                 }
-                "p" => model.paragraphs.push(self.paragraph(child)),
+                "p" => model.paragraphs.push(self.paragraph(child)?),
                 // `include` is resolved before this pass; reaching one here
                 // means resolution was skipped, which is a caller error.
                 "include" => {
@@ -211,7 +239,7 @@ impl Parser<'_> {
         let name = self.required_attribute(node, "name", &format!("{location}/let"))?;
         let value = match self.attribute(node, "value") {
             Some(expression) => LetValue::Expression(expression),
-            None => LetValue::Content(self.content(node)),
+            None => LetValue::Content(self.content(node)?),
         };
         Ok(Let { name, value })
     }
@@ -229,7 +257,7 @@ impl Parser<'_> {
                     .actives
                     .push(self.required_attribute(child, "pattern", &location)?),
                 "let" => phase.lets.push(self.binding(child, &location)?),
-                "p" => phase.paragraphs.push(self.paragraph(child)),
+                "p" => phase.paragraphs.push(self.paragraph(child)?),
                 other => {
                     return Err(Error::schema(
                         other,
@@ -295,7 +323,7 @@ impl Parser<'_> {
                         value: self.required_attribute(child, "value", &location)?,
                     });
                 }
-                "p" => pattern.paragraphs.push(self.paragraph(child)),
+                "p" => pattern.paragraphs.push(self.paragraph(child)?),
                 other => {
                     return Err(Error::schema(
                         other,
@@ -416,7 +444,7 @@ impl Parser<'_> {
             see: self.attribute(node, "see"),
             icon: self.attribute(node, "icon"),
             fpi: self.attribute(node, "fpi"),
-            content: self.content(node),
+            content: self.content(node)?,
         })
     }
 
@@ -424,7 +452,7 @@ impl Parser<'_> {
         Ok(Diagnostic {
             id: self.required_attribute(node, "id", "schema/diagnostics/diagnostic")?,
             lang: self.xml_attribute(node, "lang"),
-            content: self.content(node),
+            content: self.content(node)?,
         })
     }
 
@@ -433,25 +461,26 @@ impl Parser<'_> {
             id: self.required_attribute(node, "id", "schema/properties/property")?,
             role: self.attribute(node, "role"),
             scheme: self.attribute(node, "scheme"),
-            content: self.content(node),
+            content: self.content(node)?,
         })
     }
 
-    fn paragraph(&self, node: NodeId) -> Paragraph {
-        Paragraph {
+    fn paragraph(&self, node: NodeId) -> Result<Paragraph> {
+        Ok(Paragraph {
             id: self.attribute(node, "id"),
             class: self.attribute(node, "class"),
             icon: self.attribute(node, "icon"),
-            content: self.content(node),
-        }
+            content: self.content(node)?,
+        })
     }
 
     /// Reads mixed content into a sequence of [`Content`] fragments.
     ///
-    /// Unknown child elements contribute their text but not their markup,
+    /// Foreign child elements contribute their text but not their markup,
     /// which keeps a schema annotated with, say, XHTML from losing its
-    /// message text.
-    fn content(&self, node: NodeId) -> Vec<Content> {
+    /// message text. An element that Schematron does not define, in its own
+    /// namespace, is an error.
+    fn content(&self, node: NodeId) -> Result<Vec<Content>> {
         let mut out = Vec::new();
         for &child in self.document.children(node) {
             match self.document.kind(child) {
@@ -468,25 +497,39 @@ impl Parser<'_> {
                         "name" => out.push(Content::Name {
                             path: self.attribute(child, "path"),
                         }),
-                        "emph" => out.push(Content::Emph(self.content(child))),
+                        "emph" => out.push(Content::Emph(self.content(child)?)),
                         "span" => out.push(Content::Span {
                             class: self.attribute(child, "class"),
-                            content: self.content(child),
+                            content: self.content(child)?,
                         }),
                         "dir" => out.push(Content::Dir {
                             value: self.attribute(child, "value"),
-                            content: self.content(child),
+                            content: self.content(child)?,
                         }),
-                        // Any other Schematron element in mixed content is
-                        // not part of the message; skip its markup.
-                        _ => out.extend(self.content(child)),
+                        // A known element that is merely out of place keeps
+                        // its text and loses its markup.
+                        other if SCHEMATRON_ELEMENTS.contains(&other) => {
+                            out.extend(self.content(child)?);
+                        }
+                        // A misspelled `value-of` would otherwise drop its
+                        // value from every message without a word.
+                        other => {
+                            let container = self.local_name(node);
+                            return Err(Error::schema(
+                                other,
+                                Some(format!("<{container}>")),
+                                format!(
+                                    "<{other}> inside <{container}> is not a Schematron element"
+                                ),
+                            ));
+                        }
                     }
                 }
-                NodeKind::Element => out.extend(self.content(child)),
+                NodeKind::Element => out.extend(self.content(child)?),
                 _ => {}
             }
         }
-        out
+        Ok(out)
     }
 
     /// The plain text of an element, for titles.
