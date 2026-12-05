@@ -22,8 +22,43 @@ const MAX_EXPANDED_ITEMS: usize = 100_000;
 
 /// Expands abstract rules and abstract patterns, leaving only runnable ones.
 pub(crate) fn expand(model: &mut SchemaModel) -> Result<()> {
+    // Checked on the source model: collecting into a map below would keep
+    // only the last declaration and silently drop the others' checks.
+    unique_abstract_ids(
+        "pattern",
+        model
+            .patterns
+            .iter()
+            .filter(|pattern| pattern.is_abstract)
+            .filter_map(|pattern| pattern.id.as_deref()),
+    )?;
+    for pattern in &model.patterns {
+        unique_abstract_ids(
+            "rule",
+            pattern
+                .rules
+                .iter()
+                .filter(|rule| rule.is_abstract)
+                .filter_map(|rule| rule.id.as_deref()),
+        )?;
+    }
     expand_rules(model)?;
     expand_patterns(model)?;
+    Ok(())
+}
+
+/// Refuses two abstract declarations that a reference could not tell apart.
+fn unique_abstract_ids<'a>(element: &str, ids: impl Iterator<Item = &'a str>) -> Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    for id in ids {
+        if !seen.insert(id) {
+            return Err(Error::schema(
+                element,
+                Some(id.to_string()),
+                format!("the abstract {element} @id={id:?} is declared more than once"),
+            ));
+        }
+    }
     Ok(())
 }
 

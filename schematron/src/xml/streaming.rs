@@ -109,6 +109,8 @@ pub(crate) struct StreamingReader<R: Read> {
     /// and nothing else has been parsed yet — the length every record is
     /// truncated back to before the next one is parsed.
     skeleton_len: usize,
+    /// The namespace nodes among those, restored along with the length.
+    skeleton_namespace_nodes: usize,
     /// The document element: every record is one of its direct children.
     record_parent: NodeId,
     /// One running count per (kind, expanded name), matching how
@@ -164,6 +166,7 @@ impl<R: Read> StreamingReader<R> {
         // `sibling_position` before skeleton-level rules run.
         builder.doc.finalize();
         let skeleton_len = builder.doc.nodes.len();
+        let skeleton_namespace_nodes = builder.namespace_nodes;
 
         Ok(Self {
             reader,
@@ -172,6 +175,7 @@ impl<R: Read> StreamingReader<R> {
             open,
             saw_element,
             skeleton_len,
+            skeleton_namespace_nodes,
             record_parent,
             sibling_counters: std::collections::HashMap::new(),
         })
@@ -194,6 +198,7 @@ impl<R: Read> StreamingReader<R> {
         if self.open.len() == 1 {
             return Ok(None);
         }
+        self.builder.namespace_nodes = self.skeleton_namespace_nodes;
         self.builder.doc.nodes.truncate(self.skeleton_len);
         self.builder.doc.nodes[self.record_parent.0]
             .children

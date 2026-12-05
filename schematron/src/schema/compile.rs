@@ -297,23 +297,29 @@ impl Schema {
         let bindable = self.bindable_names();
 
         for (source, location, is_pattern) in work {
-            let expr = self.compile_one(&source, &location)?;
-            Schema::check_variables(&expr, &source, &location, &bindable, &mut Vec::new())?;
+            // Generated and expanded schemas repeat expressions. Parsing, and
+            // the checks that depend only on the source, run once. Those that
+            // depend on the use run every time.
+            if !self.expressions.contains_key(&source) {
+                let expr = self.compile_one(&source, &location)?;
+                Schema::check_variables(&expr, &source, &location, &bindable, &mut Vec::new())?;
+                self.expressions.insert(source.clone(), expr);
+            }
+            let expr = &self.expressions[&source];
             if is_pattern {
-                check_match_pattern(&expr, &source, &location)?;
+                check_match_pattern(expr, &source, &location)?;
             }
             if self.streaming_ineligible_reason.is_none() {
                 let reason = if is_pattern {
-                    streaming_context_reason(&expr)
+                    streaming_context_reason(expr)
                 } else {
-                    streaming_unsafe_construct(&expr)
+                    streaming_unsafe_construct(expr)
                 };
                 if let Some(reason) = reason {
                     self.streaming_ineligible_reason =
                         Some(format!("{location} uses {reason} in {source:?}"));
                 }
             }
-            self.expressions.insert(source, expr);
         }
         Ok(())
     }

@@ -6,6 +6,15 @@ crate's behavior. The crate's own release notes are
 everything else that is worth a reader noticing, starting from when this file
 was created.
 
+## 2026-12-05
+
+- **`schematron` 0.20.0**: more audit fixes, and limits on the memory and work
+  that a small input can ask for. See its
+  [changelog](schematron/CHANGELOG.md).
+- A [post-quantum cryptography](spec/post-quantum-cryptography/index.md) policy
+  and inventory. The dependency policy now bans TLS and cryptography providers.
+  This is not a claim of quantum safety.
+
 ## 2026-12-03
 
 - **`schematron` 0.19.0**, a hardening release from a full audit. See its

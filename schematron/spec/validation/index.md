@@ -22,6 +22,8 @@ Given a schema `S`, an instance document `D`, and a phase `P`:
            - Values bound in steps 2 and 3 keep their meaning. A node-set
              bound there still holds nodes of D, not the nodes of t at the
              same positions. `/`, `key()` and locations refer to t.
+           - A node of D still resolves `document(uri, node)` against D's own
+             URI, and `key()` still finds nodes in D from a node of D.
            - Bind pattern-level `let`, context = root of t.
            - Record that p is active for t.
            - For each node n of t in document order

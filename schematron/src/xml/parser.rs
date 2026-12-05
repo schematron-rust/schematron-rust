@@ -13,6 +13,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use super::document::Document;
+use super::lexical::{check_declaration, is_name, is_ncname, is_xml_char};
 use super::node::{NodeData, NodeId, NodeKind, QName, XMLNS_NAMESPACE, XML_NAMESPACE};
 use crate::error::{Error, Result};
 
@@ -60,6 +61,15 @@ impl<T: Eq + std::hash::Hash> Seen<T> {
 /// cap turns that into an error at parse time.
 pub const MAX_DEPTH: usize = 1024;
 
+/// The namespace nodes every document may have, before its length is added.
+///
+/// Each element has its own node for every binding in scope, so a short
+/// document with many declarations on its root would otherwise ask for memory
+/// in proportion to declarations times elements. A whole document may hold
+/// this many plus one per byte of its source; streaming, which does not know
+/// the length, holds at most this many at once.
+pub const MAX_NAMESPACE_NODES: usize = 1_000_000;
+
 /// One entry of the namespace scope stack.
 struct NsFrame {
     /// Prefix, or the empty string for the default namespace.
@@ -96,10 +106,18 @@ pub(crate) struct Builder<'a> {
     prolog_started: bool,
     /// Whether a `<!DOCTYPE ...>` declaration has already been seen.
     saw_doctype: bool,
+    /// Namespace nodes now in the arena, against `namespace_limit`.
+    pub(crate) namespace_nodes: usize,
+    namespace_limit: usize,
 }
 
 impl<'a> Builder<'a> {
     pub(crate) fn new(source: PositionSource<'a>) -> Self {
+        let length = match &source {
+            PositionSource::WholeDocument(text) => text.len(),
+            PositionSource::Streaming(_) => 0,
+        };
+        let namespace_limit = MAX_NAMESPACE_NODES.saturating_add(length);
         Self {
             doc: Document::empty(),
             order: 0,
@@ -111,6 +129,8 @@ impl<'a> Builder<'a> {
             source,
             prolog_started: false,
             saw_doctype: false,
+            namespace_nodes: 0,
+            namespace_limit,
         }
     }
 
@@ -152,9 +172,12 @@ impl<'a> Builder<'a> {
         if raw.is_empty() {
             return Err(self.error(position, "element or attribute name cannot be empty"));
         }
+        if !raw.contains(':') && !is_ncname(raw) {
+            return Err(self.error(position, format!("{raw:?} is not an XML name")));
+        }
         match raw.split_once(':') {
             Some((prefix, local)) => {
-                if prefix.is_empty() || local.is_empty() || local.contains(':') {
+                if !is_ncname(prefix) || !is_ncname(local) {
                     return Err(self.error(
                         position,
                         format!("invalid qualified name {raw:?}: prefix and local name must be non-empty NCNames"),
@@ -213,7 +236,7 @@ impl<'a> Builder<'a> {
             let prefix = if key == "xmlns" {
                 ""
             } else if let Some(rest) = key.strip_prefix("xmlns:") {
-                if rest.is_empty() || rest.contains(':') {
+                if !is_ncname(rest) {
                     return Err(self.error(
                         position,
                         format!("invalid namespace declaration {key:?}: prefix must be a non-empty NCName"),
@@ -239,7 +262,7 @@ impl<'a> Builder<'a> {
     ///
     /// XPath wants one node per *visible* binding: nearest declaration wins,
     /// and an undeclared prefix contributes nothing.
-    fn attach_namespace_nodes(&mut self, element: NodeId) {
+    fn attach_namespace_nodes(&mut self, element: NodeId, position: usize) -> Result<()> {
         let mut seen: Seen<&str> = Seen::new();
         let mut visible: Vec<(String, String)> = Vec::new();
         for frame in self.ns_stack.iter().rev() {
@@ -251,6 +274,18 @@ impl<'a> Builder<'a> {
             }
         }
         visible.reverse();
+        // Checked before any is built, so a refused element costs nothing.
+        self.namespace_nodes = self.namespace_nodes.saturating_add(visible.len());
+        if self.namespace_nodes > self.namespace_limit {
+            return Err(self.error(
+                position,
+                format!(
+                    "more than {} namespace nodes: each element has one for every \
+                     namespace in scope on it",
+                    self.namespace_limit
+                ),
+            ));
+        }
         for (prefix, uri) in visible {
             let order = self.next_order();
             let id = NodeId(self.doc.nodes.len());
@@ -260,6 +295,7 @@ impl<'a> Builder<'a> {
             self.doc.nodes.push(data);
             self.doc.nodes[element.0].namespaces.push(id);
         }
+        Ok(())
     }
 
     fn attach_attributes(
@@ -418,15 +454,6 @@ fn validate_namespace_binding(prefix: &str, uri: &str) -> std::result::Result<()
         ));
     }
     Ok(())
-}
-
-/// XML 1.0 §2.2 `[2] Char`: legal Unicode scalar values (excluding NUL,
-/// disallowed C0 controls, and U+FFFE / U+FFFF; surrogates are excluded by `char`).
-fn is_xml_char(ch: char) -> bool {
-    matches!(
-        ch,
-        '\t' | '\n' | '\r' | '\u{20}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
-    )
 }
 
 /// Resolves one entity reference's name — the text between `&` and `;`,
@@ -640,7 +667,7 @@ fn start_element(
     let name = builder.qname(&raw, false, position)?;
     builder.doc.nodes[element.0].name = Some(name);
 
-    builder.attach_namespace_nodes(element);
+    builder.attach_namespace_nodes(element, position)?;
     builder.attach_attributes(element, start, position)?;
     Ok(element)
 }
@@ -657,6 +684,21 @@ pub(crate) fn end_element(builder: &mut Builder<'_>) {
 pub(crate) enum EventOutcome {
     Continue,
     Eof,
+}
+
+/// Literal characters, in whatever construct they appear. References are
+/// checked where they are resolved.
+fn check_characters(builder: &Builder<'_>, literal: &str, position: usize) -> Result<()> {
+    match literal.chars().find(|&c| !is_xml_char(c)) {
+        Some(character) => Err(builder.error(
+            position,
+            format!(
+                "the character U+{:04X} is not allowed in XML",
+                u32::from(character)
+            ),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Handles one quick-xml event against `builder`'s tree, advancing `open`
@@ -677,6 +719,8 @@ pub(crate) fn handle_event(
     // The parent is always the innermost open element, or the root.
     let parent = *open.last().expect("the root is never popped");
 
+    check_characters(builder, &event, position)?;
+
     match event {
         Event::Eof => return Ok(EventOutcome::Eof),
 
@@ -696,7 +740,8 @@ pub(crate) fn handle_event(
         // The XML declaration carries no node. A DOCTYPE is skipped: the
         // crate does no DTD processing, and says so plainly rather than
         // half-honouring it. See spec/conformance/.
-        Event::Decl(_) => {
+        Event::Decl(declaration) => {
+            check_declaration(&declaration).map_err(|m| builder.error(position, m))?;
             builder.prolog_started = true;
         }
         Event::DocType(_) => {
@@ -767,7 +812,7 @@ pub(crate) fn handle_event(
                 ),
                 None => (raw.clone(), String::new()),
             };
-            if target.is_empty() || target.eq_ignore_ascii_case("xml") {
+            if !is_name(&target) || target.eq_ignore_ascii_case("xml") {
                 return Err(builder.error(
                     position,
                     format!("invalid processing instruction target {target:?}"),

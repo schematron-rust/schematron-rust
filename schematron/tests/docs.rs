@@ -735,3 +735,156 @@ fn every_integration_test_file_is_a_module() {
         }
     }
 }
+
+/// Cryptographic, TLS and token packages worth a row in the inventory.
+const CRYPTO_CRATES: &[&str] = &[
+    "aes",
+    "aes-gcm",
+    "argon2",
+    "aws-lc-rs",
+    "aws-lc-sys",
+    "bcrypt",
+    "blake3",
+    "boring",
+    "chacha20poly1305",
+    "curve25519-dalek",
+    "ecdsa",
+    "ed25519-dalek",
+    "hmac",
+    "jsonwebtoken",
+    "libcrux-ml-dsa",
+    "libcrux-ml-kem",
+    "libssh2-sys",
+    "md-5",
+    "ml-dsa",
+    "ml-kem",
+    "native-tls",
+    "openssl",
+    "openssl-sys",
+    "oqs",
+    "p256",
+    "pqcrypto",
+    "quinn",
+    "reqwest",
+    "ring",
+    "rsa",
+    "russh",
+    "rustls",
+    "scrypt",
+    "sha1",
+    "sha2",
+    "sqlx",
+    "ureq",
+    "x25519-dalek",
+];
+const CRYPTO_NPM: &[&str] = &[
+    "@noble/ciphers",
+    "@noble/curves",
+    "@noble/hashes",
+    "@noble/post-quantum",
+    "bcrypt",
+    "crypto-js",
+    "elliptic",
+    "jose",
+    "jsonwebtoken",
+    "jsrsasign",
+    "node-forge",
+    "tweetnacl",
+];
+
+/// Names declared in the dependency tables of a `Cargo.toml`.
+fn declared_in_manifest(manifest: &str) -> Vec<String> {
+    let mut inside = false;
+    let mut names = Vec::new();
+    for line in manifest.lines() {
+        if line.starts_with('[') {
+            inside = line.ends_with("dependencies]");
+        } else if inside && !line.starts_with('#') {
+            if let Some((name, _)) = line.split_once('=') {
+                names.push(name.trim().to_string());
+            }
+        }
+    }
+    names
+}
+
+/// Names declared in the dependency objects of a `package.json`.
+fn declared_in_package_json(package: &str) -> Vec<String> {
+    let mut inside = false;
+    let mut names = Vec::new();
+    for line in package.lines().map(str::trim) {
+        if line.ends_with('{') {
+            inside = line.to_ascii_lowercase().contains("dependencies\"");
+        } else if line.starts_with('}') {
+            inside = false;
+        } else if inside {
+            if let Some(name) = line.split('"').nth(1) {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names
+}
+
+#[test]
+fn the_cryptography_inventory_names_every_dependency_it_must() {
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let Some(repository_root) = crate_root.parent() else {
+        return;
+    };
+    // A published crate archive has no repository governance files.
+    if !repository_root.join("spec/index.md").is_file() {
+        return;
+    }
+    let read = |path: &str| {
+        fs::read_to_string(repository_root.join(path))
+            .unwrap_or_else(|error| panic!("{path}: {error}"))
+    };
+    let inventory = read("spec/post-quantum-cryptography/inventory.md");
+
+    let mut required = Vec::new();
+    for manifest in ["schematron/Cargo.toml", "schematron/fuzz/Cargo.toml"] {
+        required.extend(declared_in_manifest(&read(manifest)));
+    }
+    required.extend(declared_in_package_json(&read(
+        "schematron-rust.github.io/package.json",
+    )));
+    assert!(
+        required.iter().any(|name| name == "quick-xml")
+            && required.iter().any(|name| name == "vite"),
+        "the manifest readers found too little: {required:?}"
+    );
+
+    for lock in ["schematron/Cargo.lock", "schematron/fuzz/Cargo.lock"] {
+        let lock = read(lock).replace('\r', "");
+        for name in CRYPTO_CRATES {
+            if lock.contains(&format!("\nname = \"{name}\"\n")) {
+                required.push((*name).to_string());
+            }
+        }
+    }
+    let lock = read("schematron-rust.github.io/pnpm-lock.yaml");
+    for name in CRYPTO_NPM {
+        if lock.lines().any(|line| {
+            let key = line.trim_start().trim_start_matches('\'');
+            key.strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with('@'))
+        }) {
+            required.push((*name).to_string());
+        }
+    }
+
+    // Only a table row counts: prose that mentions a package, such as the
+    // sentence about what is banned, is not an inventory entry.
+    let rows: Vec<&str> = inventory
+        .lines()
+        .filter(|line| line.starts_with('|'))
+        .collect();
+    for name in required {
+        let wanted = format!("`{name}`");
+        assert!(
+            rows.iter().any(|row| row.contains(&wanted)),
+            "{wanted} has no table row in spec/post-quantum-cryptography/inventory.md"
+        );
+    }
+}

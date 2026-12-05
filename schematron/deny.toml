@@ -33,6 +33,21 @@ confidence-threshold = 0.93
 # merge over. A wildcard version requirement is always an error.
 multiple-versions = "warn"
 wildcards = "deny"
+# The crate opens no network connection and does no cryptography. A TLS or
+# cryptography provider arriving is a policy decision, and `ring` has no
+# post-quantum key exchange. See
+# ../spec/post-quantum-cryptography/inventory.md before lifting a ban.
+deny = [
+    { crate = "ring" },
+    { crate = "aws-lc-rs" },
+    { crate = "aws-lc-sys" },
+    { crate = "rustls" },
+    { crate = "openssl" },
+    { crate = "openssl-sys" },
+    { crate = "native-tls" },
+    { crate = "boring" },
+    { crate = "boring-sys" },
+]
 
 [sources]
 unknown-registry = "deny"

@@ -122,23 +122,15 @@ pub fn evaluate(expr: &Expr, context: &EvalContext<'_>) -> Result<Value, EvalErr
         }
 
         Expr::Sequence(members) => {
+            let _bytes = ByteScope::enter();
             let mut values = Vec::with_capacity(members.len());
             for member in members {
-                values.push(evaluate(member, context)?);
+                values.push(keep(evaluate(member, context)?)?);
             }
             bounded_sequence(values)
         }
 
-        Expr::Range(from, to) => {
-            let from_value = evaluate(from, context)?;
-            let to_value = evaluate(to, context)?;
-            if value_is_empty(&from_value) || value_is_empty(&to_value) {
-                return Ok(Value::Sequence(Vec::new()));
-            }
-            let from = from_value.to_number(context.document);
-            let to = to_value.to_number(context.document);
-            Ok(Value::Sequence(range_items(from, to)?))
-        }
+        Expr::Range(from, to) => evaluate_range(from, to, context),
 
         Expr::For {
             variable,
@@ -154,6 +146,7 @@ pub fn evaluate(expr: &Expr, context: &EvalContext<'_>) -> Result<Value, EvalErr
             value,
             body,
         } => {
+            let _bytes = ByteScope::enter();
             let bound = evaluate(value, context)?;
             let mut scope = context.variables.clone();
             scope.bind(variable.to_string(), bound);
@@ -327,10 +320,11 @@ pub(crate) fn for_each(
 ) -> Result<Value, EvalError> {
     let _scope = SequenceScope::enter()?;
     spend_len(items.len())?;
+    let _bytes = ByteScope::enter();
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let result = call_function_item(action, vec![item_to_value(item)], context)?;
-        out.push(result);
+        out.push(keep(result)?);
     }
     bounded_sequence(out)
 }
@@ -360,6 +354,19 @@ pub(crate) fn filter(
     Ok(Value::Sequence(kept))
 }
 
+/// One step of a fold. Only the accumulator outlives it, so the bytes it
+/// collected are not carried into the next step.
+fn fold_step(
+    f: &FunctionItem,
+    args: Vec<Value>,
+    context: &EvalContext<'_>,
+) -> Result<Value, EvalError> {
+    let before = SEQUENCE_BYTES.with(std::cell::Cell::get);
+    let result = call_function_item(f, args, context);
+    SEQUENCE_BYTES.with(|bytes| bytes.set(before));
+    result
+}
+
 /// `fold-left($sequence, $zero, $f)`: combines the sequence from the left,
 /// `f(f(f(zero, i1), i2), i3)…` — `$zero` need not be a single item, so it
 /// is threaded through as a whole [`Value`] rather than an [`Item`].
@@ -375,7 +382,7 @@ pub(crate) fn fold_left(
     spend_len(items.len())?;
     let mut accumulator = zero;
     for item in items {
-        accumulator = call_function_item(f, vec![accumulator, item_to_value(item)], context)?;
+        accumulator = fold_step(f, vec![accumulator, item_to_value(item)], context)?;
     }
     Ok(accumulator)
 }
@@ -395,7 +402,7 @@ pub(crate) fn fold_right(
     spend_len(items.len())?;
     let mut accumulator = zero;
     for item in items.into_iter().rev() {
-        accumulator = call_function_item(f, vec![item_to_value(item), accumulator], context)?;
+        accumulator = fold_step(f, vec![item_to_value(item), accumulator], context)?;
     }
     Ok(accumulator)
 }
@@ -417,10 +424,11 @@ pub(crate) fn for_each_pair(
     let _scope = SequenceScope::enter()?;
     let pairs = a.len().min(b.len());
     spend_len(pairs)?;
+    let _bytes = ByteScope::enter();
     let mut out = Vec::with_capacity(pairs);
     for (x, y) in a.into_iter().zip(b) {
         let result = call_function_item(f, vec![item_to_value(x), item_to_value(y)], context)?;
-        out.push(result);
+        out.push(keep(result)?);
     }
     bounded_sequence(out)
 }
@@ -454,6 +462,7 @@ fn evaluate_simple_map(
     let items = left.into_items();
     spend_len(items.len())?;
     let size = items.len();
+    let _bytes = ByteScope::enter();
     let mut out = Vec::with_capacity(size);
     // XPath 3.0 section 3.14: each item provides an inner focus, with its
     // position in the sequence as the context position and the sequence's
@@ -468,7 +477,7 @@ fn evaluate_simple_map(
                 ..context.clone()
             },
         };
-        out.push(evaluate(right, &inner)?);
+        out.push(keep(evaluate(right, &inner)?)?);
     }
     bounded_sequence(out)
 }
@@ -811,6 +820,7 @@ fn evaluate_for(
     let _scope = SequenceScope::enter()?;
     let items = evaluate(input, context)?.into_items();
     spend_len(items.len())?;
+    let _bytes = ByteScope::enter();
     let mut out = Vec::with_capacity(items.len());
 
     // One clone of the enclosing scope for the whole loop; the binding is
@@ -826,7 +836,7 @@ fn evaluate_for(
             variables: &scope,
             ..context.clone()
         };
-        out.push(evaluate(body, &inner)?);
+        out.push(keep(evaluate(body, &inner)?)?);
     }
     bounded_sequence(out)
 }
@@ -1820,7 +1830,54 @@ const MAX_SEQUENCE_ITEMS: usize = 1_000_000;
 /// Maximum byte length produced by XPath string-building operations (16 MiB).
 pub(crate) const MAX_STRING_BYTES: usize = 16 * 1024 * 1024;
 
+/// The string bytes one expression may place into sequences (128 MiB).
+///
+/// [`MAX_STRING_BYTES`] bounds one string and [`MAX_SEQUENCE_ITEMS`] one
+/// sequence, but not their product.
+const MAX_SEQUENCE_BYTES: usize = 128 * 1024 * 1024;
+
+/// A pattern's work allowance, before its document's size is added.
+const PATTERN_WORK: u64 = 100_000_000;
+
+/// The work each node of the document adds to that allowance. Generous, so
+/// that testing every node against a code list of thousands is not refused.
+const WORK_PER_NODE: u64 = 10_000;
+
+/// The allowance for `nodes` more nodes of input.
+pub(crate) fn work_for_nodes(nodes: usize) -> u64 {
+    u64::try_from(nodes)
+        .unwrap_or(u64::MAX)
+        .saturating_mul(WORK_PER_NODE)
+}
+
+/// The allowance a pattern starts with over a document of `nodes` nodes.
+pub(crate) fn pattern_work(nodes: usize) -> u64 {
+    PATTERN_WORK.saturating_add(work_for_nodes(nodes))
+}
+
+/// Runs `body` with every [`spend`] on this thread also drawn from `left`.
+///
+/// The per-expression budget restarts for each context node; this one does
+/// not.
+pub(crate) fn with_work_budget<T>(left: &mut u64, body: impl FnOnce() -> T) -> T {
+    /// Restores the enclosing budget however `body` exits.
+    struct Restore(Option<u64>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PATTERN_LEFT.with(|cell| cell.set(self.0));
+        }
+    }
+    let _restore = Restore(PATTERN_LEFT.with(|cell| cell.replace(Some(*left))));
+    let result = body();
+    // Set just above, and every nested budget restores it.
+    *left = PATTERN_LEFT.with(std::cell::Cell::get).unwrap_or_default();
+    result
+}
+
 thread_local! {
+    static PATTERN_LEFT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    static SEQUENCE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static BYTE_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static SEQUENCE_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static SEQUENCE_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static CALL_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1881,6 +1938,55 @@ fn bounded_sequence(values: Vec<Value>) -> Result<Value, EvalError> {
     Ok(Value::Sequence(flatten_into_sequence(values)))
 }
 
+/// Enters a construct that holds sequences, starting a fresh byte count at the
+/// outermost one.
+struct ByteScope;
+
+impl ByteScope {
+    fn enter() -> Self {
+        BYTE_DEPTH.with(|depth| {
+            if depth.get() == 0 {
+                SEQUENCE_BYTES.with(|bytes| bytes.set(0));
+            }
+            // Bounded by the parser's nesting and call depth limits.
+            depth.set(depth.get().saturating_add(1));
+        });
+        Self
+    }
+}
+
+impl Drop for ByteScope {
+    fn drop(&mut self) {
+        BYTE_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
+/// Counts the string bytes of `value`, about to be kept in a sequence.
+fn keep(value: Value) -> Result<Value, EvalError> {
+    let added = match &value {
+        Value::String(text) => text.len(),
+        Value::Sequence(items) => items
+            .iter()
+            .map(|item| match item {
+                Item::String(text) => text.len(),
+                _ => 0,
+            })
+            .fold(0, usize::saturating_add),
+        _ => 0,
+    };
+    SEQUENCE_BYTES.with(|bytes| {
+        let total = bytes.get().saturating_add(added);
+        if total > MAX_SEQUENCE_BYTES {
+            return Err(EvalError::new(format!(
+                "this expression collects more than {MAX_SEQUENCE_BYTES} bytes of \
+                 strings into sequences"
+            )));
+        }
+        bytes.set(total);
+        Ok(value)
+    })
+}
+
 /// Enters a multiplying construct, starting a fresh budget at the outermost
 /// one and restoring the depth on the way out however the body exits.
 struct SequenceScope;
@@ -1926,6 +2032,18 @@ fn over_budget() -> EvalError {
 
 /// Charges `items` against the shared budget.
 fn spend(items: u64) -> Result<(), EvalError> {
+    PATTERN_LEFT.with(|cell| {
+        if let Some(left) = cell.get() {
+            let left = left.checked_sub(items).ok_or_else(|| {
+                EvalError::new(format!(
+                    "this pattern asks for too much work over the whole document: \
+                     more than {PATTERN_WORK} items plus {WORK_PER_NODE} for each node"
+                ))
+            })?;
+            cell.set(Some(left));
+        }
+        Ok::<(), EvalError>(())
+    })?;
     SEQUENCE_WORK.with(|work| {
         let left = work.get().checked_sub(items).ok_or_else(over_budget)?;
         work.set(left);
@@ -1967,6 +2085,39 @@ fn range_items(from: f64, to: f64) -> Result<Vec<Item>, EvalError> {
             "the bounds of a `to` range are outside the exact integer range",
         ));
     };
+
+    integer_range(start, end)
+}
+
+/// `from to to`: the integers between two endpoints.
+fn evaluate_range(from: &Expr, to: &Expr, context: &EvalContext<'_>) -> Result<Value, EvalError> {
+    let from_value = evaluate(from, context)?;
+    let to_value = evaluate(to, context)?;
+    if value_is_empty(&from_value) || value_is_empty(&to_value) {
+        return Ok(Value::Sequence(Vec::new()));
+    }
+    // Exact endpoints must not pass through `f64`, which rounds integers
+    // beyond 2^53.
+    let items = match (exact_bound(&from_value), exact_bound(&to_value)) {
+        (Some(from), Some(to)) => integer_range(from, to)?,
+        _ => range_items(
+            from_value.to_number(context.document),
+            to_value.to_number(context.document),
+        )?,
+    };
+    Ok(Value::Sequence(items))
+}
+
+/// An exact `to` endpoint as an integer, truncated toward zero.
+fn exact_bound(value: &Value) -> Option<i64> {
+    Exact::of_value(value).and_then(|exact| i64::try_from(exact.value.trunc()).ok())
+}
+
+/// The items from `start` up to `end`, within the range and budget limits.
+fn integer_range(start: i64, end: i64) -> Result<Vec<Item>, EvalError> {
+    if start > end {
+        return Ok(Vec::new());
+    }
 
     // A range is materialised, so an absurd one would exhaust memory.
     let span = end.abs_diff(start);
@@ -2015,6 +2166,8 @@ fn general_items_equal(left: &Item, right: &Item, document: &Document) -> bool {
             }
         }
         (Item::Boolean(a), Item::Boolean(b)) => a == b,
+        // As `eq` does: `P0M` equals `PT0S` across the two subtypes.
+        (Item::Duration(a), Item::Duration(b)) => a == b,
         _ => left.to_xpath_string(document) == right.to_xpath_string(document),
     }
 }
@@ -2024,6 +2177,8 @@ fn general_items_equal(left: &Item, right: &Item, document: &Document) -> bool {
 fn general_items_relational(op: BinaryOp, left: &Item, right: &Item, document: &Document) -> bool {
     let ordering = match (left, right) {
         (Item::Number(a, at), Item::Number(b, bt)) => numeric::compare((*a, *at), (*b, *bt)),
+        // Only one subtype with itself is ordered.
+        (Item::Duration(a), Item::Duration(b)) if a.kind() == b.kind() => a.partial_cmp(b),
         _ => left
             .to_number(document)
             .partial_cmp(&right.to_number(document)),

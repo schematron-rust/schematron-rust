@@ -4,6 +4,8 @@
 //! and — the piece that defines the language — first-matching-rule-wins
 //! within each pattern.
 
+use std::collections::HashMap;
+
 use super::options::{PhaseSelection, ValidateOptions};
 use super::report::{
     ActivePattern, AssertionResult, DiagnosticResult, FiredRule, PropertyResult, Report, ResultKind,
@@ -11,10 +13,11 @@ use super::report::{
 use crate::error::{Error, Result};
 use crate::schema::model::{Content, Let, LetValue, Pattern, Rule, SchemaModel};
 use crate::schema::Schema;
-use crate::xml::{Document, NodeId};
+use crate::xml::{Document, NodeId, NodeKind};
 use crate::xpath::{
-    evaluate, evaluate_boolean, Axis, BinaryOp, Documents, EvalContext, Expr, Item, Keys, NodeTest,
-    PathExpr, PathStart, Step, Value, Variables,
+    evaluate, evaluate_boolean, pattern_work, with_work_budget, work_for_nodes, Axis, BinaryOp,
+    Documents, EvalContext, Expr, Item, Keys, NodeTest, PathExpr, PathStart, Step, Value,
+    Variables,
 };
 
 /// How many times validation may re-run to load documents `document()` asked
@@ -209,6 +212,9 @@ pub(crate) fn validate_streaming<R: std::io::Read>(
         }
     }
 
+    // One allowance per pattern across all records, growing as they arrive.
+    let mut work = vec![pattern_work(0); active.len()];
+
     while let Some(record) = reader.next_record()? {
         // Even after evaluation stops, malformed trailing XML is an error.
         // Keep recycling the record arena as we read to the end.
@@ -225,9 +231,12 @@ pub(crate) fn validate_streaming<R: std::io::Read>(
             time,
             options,
         };
-        for (pattern, out) in active.iter().zip(combined.iter_mut()) {
-            let fired =
-                run_pattern_scoped_to_record(run, pattern, record, &mut variables, &mut failures)?;
+        let more = work_for_nodes(input_nodes(run.document, record));
+        for ((pattern, out), left) in active.iter().zip(combined.iter_mut()).zip(&mut work) {
+            *left = left.saturating_add(more);
+            let fired = with_work_budget(left, || {
+                run_pattern_scoped_to_record(run, pattern, record, &mut variables, &mut failures)
+            })?;
             out.rules.extend(fired.rules);
             if options.max_failures.is_some_and(|limit| failures >= limit) {
                 break;
@@ -276,6 +285,9 @@ fn validate_loading_documents(
         options
     };
 
+    // One root per resolved document, however it was asked for.
+    let mut roots_by_origin: HashMap<String, (String, NodeId)> = HashMap::new();
+
     for _ in 0..MAX_DOCUMENT_PASSES {
         documents.clear_missing();
         let outcome = validate_once(schema, &working, &documents, pass_options, time);
@@ -290,7 +302,12 @@ fn validate_loading_documents(
             };
         }
 
-        for (uri, requested) in wanted {
+        // A pending document looks empty, so an evaluation can ask for one
+        // that its real control flow never needs. A failure to load is
+        // reported only once a pass finds nothing else to load.
+        let mut progressed = false;
+        let mut failure = None;
+        for request in &wanted {
             // `requested` is the key the call looked up under, and the insert
             // below must use it unchanged — resolving it first and inserting
             // under the resolved value leaves the original request forever
@@ -299,20 +316,44 @@ fn validate_loading_documents(
             // The base to resolve against is the instance for
             // `document(uri)`, and the document holding the second argument's
             // first node for `document(uri, node-set)`.
-            let base = requested
-                .clone()
-                .or_else(|| document.base_uri().map(ToString::to_string));
-            let text = schema.resolver().resolve(&uri, base.as_deref())?;
-            let mut loaded = Document::from_str(&text)?;
+            let (uri, requested) = request;
+            let base = requested.as_deref().or_else(|| document.base_uri());
+            let loaded = schema.resolver().resolve(uri, base).and_then(|text| {
+                let parsed = Document::from_str(&text)?;
+                Ok((text, parsed))
+            });
+            let (text, mut parsed) = match loaded {
+                Ok(loaded) => loaded,
+                Err(error) => {
+                    failure.get_or_insert(error);
+                    continue;
+                }
+            };
             // What this document is *called*, for resolving anything it in
             // turn refers to.
-            let origin = schema
-                .resolver()
-                .rebase(&uri, base.as_deref())
-                .unwrap_or_else(|| uri.clone());
-            loaded.set_base_uri(origin.clone());
-            let root = working.append_document(&loaded);
-            documents.insert(uri, requested, origin, root);
+            let rebased = schema.resolver().rebase(uri, base);
+            // Only a resolver that names a document can say two requests are
+            // for the same one, and the same text must have come back.
+            let known = rebased
+                .as_ref()
+                .and_then(|origin| roots_by_origin.get(origin))
+                .filter(|(seen, _)| *seen == text)
+                .map(|&(_, root)| root);
+            let origin = rebased.clone().unwrap_or_else(|| uri.clone());
+            let root = known.unwrap_or_else(|| {
+                parsed.set_base_uri(origin.clone());
+                working.append_document(&parsed)
+            });
+            if let Some(rebased) = rebased {
+                roots_by_origin.insert(rebased, (text, root));
+            }
+            documents.insert(uri.clone(), requested.clone(), origin, root);
+            progressed = true;
+        }
+
+        match failure {
+            Some(error) if !progressed => return Err(error),
+            _ => {}
         }
     }
 
@@ -526,12 +567,38 @@ fn build_keys_for_roots(
     roots: impl IntoIterator<Item = NodeId>,
     time: ValidationTime,
 ) -> Result<Keys> {
+    let roots: Vec<NodeId> = roots.into_iter().collect();
+    // A key's expressions run once per matched node, so they draw on the same
+    // kind of allowance a pattern does.
+    let nodes = roots
+        .iter()
+        .map(|&root| input_nodes(document, root))
+        .fold(0, usize::saturating_add);
+    let mut work = pattern_work(nodes);
+    with_work_budget(&mut work, || index_keys(schema, document, &roots, time))
+}
+
+/// The nodes under `root` that add to a work allowance. Namespace nodes do not:
+/// a document can have far more of them than it has bytes of markup.
+fn input_nodes(document: &Document, root: NodeId) -> usize {
+    document
+        .nodes_in_subtree_order(root)
+        .into_iter()
+        .filter(|&node| document.kind(node) != NodeKind::Namespace)
+        .count()
+}
+
+fn index_keys(
+    schema: &Schema,
+    document: &Document,
+    roots: &[NodeId],
+    time: ValidationTime,
+) -> Result<Keys> {
     let mut keys = Keys::new();
     if schema.keys().is_empty() {
         return Ok(keys);
     }
 
-    let roots: Vec<NodeId> = roots.into_iter().collect();
     let variables = Variables::new();
     for key in schema.keys() {
         // Declared even when it matches nothing, so that a lookup can tell
@@ -542,7 +609,7 @@ fn build_keys_for_roots(
         let rooted = root_match_expression(match_expr);
         let use_expr = schema.expression(&key.use_expression)?;
 
-        for &root in &roots {
+        for &root in roots {
             let matched = {
                 let context = time.context(schema, document, root, &variables);
                 match evaluate(&rooted, &context).map_err(|e| {
@@ -710,11 +777,19 @@ impl Target {
     fn merge(run: Run<'_>, loaded: &LoadedTarget) -> Result<Self> {
         let mut document = run.document.clone();
         let root = document.append_document(&loaded.document);
+        // The target's URI becomes the static base of the run. A node still
+        // resolves against its own document, so record the instance's first.
+        let instance_base = document.base_uri().map(ToString::to_string);
+        document.set_root_base(run.document.root(), instance_base);
+        document.set_root_base(root, Some(loaded.origin.clone()));
         document.set_base_uri(loaded.origin.clone());
+        // Retained variables can reach the instance, so it is indexed too.
         let keys = build_keys_for_roots(
             run.schema,
             &document,
-            std::iter::once(root).chain(run.documents.roots()),
+            [root, run.document.root()]
+                .into_iter()
+                .chain(run.documents.roots()),
             run.time,
         )?;
         Ok(Self {
@@ -735,6 +810,21 @@ impl Target {
 
 /// Runs one pattern over one document.
 fn run_pattern(
+    run: Run<'_>,
+    pattern: &Pattern,
+    documents_label: Option<String>,
+    variables: &mut Variables,
+    failures: &mut usize,
+) -> Result<ActivePattern> {
+    // Per pattern, not per run, so that sequential and parallel evaluation
+    // refuse the same things.
+    let mut work = pattern_work(input_nodes(run.document, run.root));
+    with_work_budget(&mut work, || {
+        claim_and_fire(run, pattern, documents_label, variables, failures)
+    })
+}
+
+fn claim_and_fire(
     run: Run<'_>,
     pattern: &Pattern,
     documents_label: Option<String>,

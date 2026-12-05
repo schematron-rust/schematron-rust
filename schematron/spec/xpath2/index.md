@@ -171,18 +171,22 @@ cannot accidentally acquire 2.0 behaviour.
 | `E is E` | Whether two expressions select the *same node* |
 | `E << E`, `E >> E` | Whether one node precedes or follows another in document order |
 
+General comparisons treat a pair of durations as `eq`, `lt` and the others do:
+equality holds across the two duration subtypes, and ordering only within one
+subtype. A general comparison of an unordered pair is false.
+
 ### Functions
 
 | Function | Notes |
 |---|---|
 | `matches(input, pattern)` | Regular expression test |
-| `matches(input, pattern, flags)` | Flags `i`, `m`, `s`, `x` |
+| `matches(input, pattern, flags)` | Flags `i`, `m`, `s`, `x`. `x` removes whitespace outside character classes; `#` stays literal |
 | `replace(input, pattern, replacement)` | Numbered capture references and escaped literals |
 | `replace(input, pattern, replacement, flags)` | |
 | `upper-case(string)`, `lower-case(string)` | |
 | `ends-with(string, string)` | The counterpart of 1.0's `starts-with` |
 | `abs(number)` | |
-| `min(node-set)`, `max(node-set)`, `avg(node-set)` | Numeric, over a node-set |
+| `min(node-set)`, `max(node-set)`, `avg(node-set)` | Numeric, over a node-set; of nothing, the empty sequence |
 | `exists(node-set)`, `empty(node-set)` | |
 | `string-join(sequence, separator)` | Joins the string values, in order |
 | `tokenize(input, pattern)` | Splits on a regular expression, yielding a sequence |
@@ -429,7 +433,8 @@ Exact values compare exactly in `=`, `!=`, `<`, `<=`, `>`, `>=`, `eq`, `ne`, `lt
 `le`, `gt`, `ge` and `deep-equal()` when both sides are exact. Otherwise both are
 compared as doubles. `sum()`, `avg()`, `min()`, `max()`, `abs()`, `floor()`,
 `ceiling()` and `round()` keep an all-exact input exact: `sum()` of integers is an `xs:integer`, and `avg()` of exact values is
-an `xs:decimal`. A `to` range yields `xs:integer` items. Other library
+an `xs:decimal`. A `to` range yields `xs:integer` items, and exact endpoints are compared and
+stepped as integers, never through a double. Other library
 functions, such as `count()` and `string-length()`, still return `xs:double`.
 
 `round()` preserves every representable exact integer, including the largest
@@ -440,7 +445,7 @@ An exact value converts to a string in its canonical form: no exponent, no
 trailing fractional zeros, and no decimal point when it is integral, so
 `string(1.50)` is `"1.5"` and `string(2.0)` is `"2"`. Casting a double to
 `xs:decimal` or `xs:integer` reads the double's shortest string, so
-`xs:decimal(0.1e0)` is exactly `0.1`.
+`xs:decimal(xs:double('0.1'))` is exactly `0.1`.
 
 A numeric literal is exact when it fits the representation. A longer
 fractional part is rounded to 28 places. An integer or decimal literal
