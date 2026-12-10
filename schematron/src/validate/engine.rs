@@ -12,7 +12,7 @@ use super::report::{
 };
 use crate::error::{Error, Result};
 use crate::schema::model::{Content, Let, LetValue, Pattern, Rule, SchemaModel};
-use crate::schema::Schema;
+use crate::schema::{same_location, Schema};
 use crate::xml::{Document, NodeId, NodeKind};
 use crate::xpath::{
     evaluate, evaluate_boolean, pattern_work, with_work_budget, with_work_policy, work_for_nodes,
@@ -313,7 +313,7 @@ fn validate_loading_documents(
             let origin = rebased.clone().unwrap_or_else(|| uri.clone());
             // Requesting the primary document itself reuses `working.root()`
             // rather than appending a duplicate copy into the arena.
-            if matches!(rebased.as_deref(), Some(resolved) if document.base_uri() == Some(resolved))
+            if matches!((rebased.as_deref(), document.base_uri()), (Some(resolved), Some(primary)) if same_location(primary, resolved))
             {
                 documents.insert(uri.clone(), requested.clone(), origin, working.root());
                 progressed = true;
@@ -813,7 +813,10 @@ impl Target {
         // resolves against its own document, so record the instance's first.
         let instance_base = document.base_uri().map(ToString::to_string);
         document.set_root_base(run.document.root(), instance_base.clone());
-        let root = if instance_base.as_deref() == Some(loaded.origin.as_str()) {
+        let root = if instance_base
+            .as_deref()
+            .is_some_and(|base| same_location(base, &loaded.origin))
+        {
             run.document.root()
         } else if let Some(existing) = run.documents.root_for_origin(&loaded.origin) {
             existing

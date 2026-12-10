@@ -20,7 +20,11 @@ if [ -z "$target" ]; then
 fi
 mkdir -p "$target"
 
-base="https://raw.githubusercontent.com/Schematron/schematron/master/trunk/schematron/code"
+# Pinned, so a change upstream cannot change what the tests compare against.
+# To move it, fetch the new commit, rerun the differential tests and update
+# the known-divergence lists in tests/differential.rs in the same change.
+commit="77dcd36c53d12ed786c144ece3b2af7694abdc56"
+base="https://raw.githubusercontent.com/Schematron/schematron/$commit/trunk/schematron/code"
 for file in \
     iso_dsdl_include.xsl \
     iso_abstract_expand.xsl \

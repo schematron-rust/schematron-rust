@@ -8,8 +8,8 @@ was created.
 
 ## 2026-12-10
 
-- **`schematron` 0.21.0**: fixes from the 2026-12-07 audit, which change some
-  results. See its [changelog](schematron/CHANGELOG.md).
+- **`schematron` 0.21.0**, then **0.21.1** for a Windows `document()` fix:
+  fixes from the 2026-12-07 audit, which change some results. See its [changelog](schematron/CHANGELOG.md).
 - Faster CI: optimized test builds, smaller work-budget fixtures, and fewer
   site test navigations. The website has a Content Security Policy.
 

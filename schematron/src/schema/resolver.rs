@@ -69,6 +69,14 @@ fn base_uri_of(path: &Path) -> String {
     text.into_owned()
 }
 
+/// Whether two base URIs name the same location once spelled as
+/// [`Resolver::rebase`] spells them. On Windows a path from
+/// `Document::from_path` keeps its backslashes, while a rebased one uses
+/// forward slashes.
+pub(crate) fn same_location(a: &str, b: &str) -> bool {
+    a == b || base_uri_of(Path::new(a)) == base_uri_of(Path::new(b))
+}
+
 /// Joins a relative `href` onto the directory containing `base`.
 fn join(href: &str, base: Option<&str>) -> PathBuf {
     let path = Path::new(href);

@@ -3,6 +3,16 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## 0.21.1 - 2026-12-10
+
+- **Windows: `document()` on the instance's own file reuses its root.** A
+  document opened with `Document::from_path` kept backslashes in its base
+  URI while the resolver spells paths with forward slashes, so 0.21.0 loaded
+  the instance a second time on Windows (`document('in.xml')/r is /r` was
+  false). Both spellings now compare equal.
+- The differential tests fetch the reference implementation at a pinned
+  commit, and accept a case that some libxslt releases can run.
+
 ## 0.21.0 - 2026-12-10
 
 Fixes from the 2026-12-07 audit and the review of 0.20.0. Some schemas and

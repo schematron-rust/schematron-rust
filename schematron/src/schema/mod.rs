@@ -37,6 +37,7 @@ mod include;
 pub mod model;
 mod parse;
 mod resolver;
+pub(crate) use resolver::same_location;
 
 pub use compile::{Schema, SchemaOptions};
 pub use model::{

@@ -29,7 +29,7 @@ disagree).
 
 ## Repo-level tooling
 
-There is no root Cargo workspace; `cargo` runs inside `schematron/` (currently `0.21.0`, MSRV 1.98, with `fuzz/`, `benches/`,
+There is no root Cargo workspace; `cargo` runs inside `schematron/` (currently `0.21.1`, MSRV 1.98, with `fuzz/`, `benches/`,
 `examples/`, `deny.toml`, `CHANGELOG.md`). Root `Makefile` targets: `test-coverage`, `ci-minimum-supported-rust-version`,
 `test-benchmarks`, `github-pages` / `publish` (push the site subtree). Scripts in `bin/`: `make-ci-minimum-supported-rust-version`,
 `make-github-pages`, `test-benchmarks`, `test-coverage`, `test-packaged-features`. Repo-level `spec/` holds governance and policy

@@ -124,6 +124,12 @@ const KNOWN_DIVERGENCES: &[(&str, &str)] = &[
     ),
 ];
 
+/// Cases in [`REFERENCE_CANNOT_RUN`] that some libxslt releases run anyway:
+/// the Ubuntu runner's libxslt accepts the phase-level redeclaration that
+/// macOS's libxslt 1.1.35 refuses. Either outcome is accepted, and when the
+/// reference does run one it is compared like any other case.
+const REFERENCE_RUNS_ON_SOME_LIBXSLT: &[&str] = &["let-phase-scope"];
+
 /// Corpus cases the reference cannot run at all.
 const REFERENCE_CANNOT_RUN: &[(&str, &str)] = &[
     (
@@ -505,7 +511,9 @@ fn we_agree_with_the_reference_implementation() {
             }
         };
 
-        if cannot_run.contains_key(name.as_str()) {
+        if cannot_run.contains_key(name.as_str())
+            && !REFERENCE_RUNS_ON_SOME_LIBXSLT.contains(&name.as_str())
+        {
             stale.push(format!(
                 "{name}: listed as unrunnable, but the reference ran it"
             ));
