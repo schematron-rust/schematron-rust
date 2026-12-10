@@ -178,8 +178,10 @@ corpus in [testing/](../testing/index.md). The comparison is of *findings*: for 
 whether it is a failed assertion or a successful report, the test that
 produced it, and the message.
 
-**Twenty-two of the thirty-one corpus cases agree exactly.** Seven differ, and
-the reference cannot run the other two at all. Each is listed with its reason
+**Twenty-four of the thirty-one corpus cases agree exactly.** Seven differ.
+Two of the twenty-four, `let-shadowing` and `let-phase-scope`, redeclare a
+variable: the libxslt on the CI's Ubuntu runner accepts that and agrees with
+this crate, while libxslt 1.1.35 (macOS) refuses to run them. Each is listed with its reason
 in `tests/differential.rs` and explained below or under
 [Known divergences](#known-divergences), and in both directions the difference
 is the reference's, not this crate's.

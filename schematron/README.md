@@ -277,8 +277,9 @@ evaluates with XPath 1.0 semantics.
 
 Beyond the test suite, the crate is compared against the **ISO Schematron
 reference implementation** — the XSLT stylesheets that compile a schema into a
-validator — over the whole corpus. Twenty-two of the thirty-one cases agree
-exactly; the reference cannot run two, and the other seven differ for reasons
+validator — over the whole corpus. Twenty-four of the thirty-one cases agree
+exactly (twenty-two where an older libxslt cannot run two of them), and the
+other seven differ for reasons
 documented in
 [spec/conformance/](spec/conformance/index.md#measured-against-the-reference-implementation),
 and in each the difference is the reference's rather than this crate's.
