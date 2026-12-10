@@ -279,6 +279,8 @@
   handling under XPath 2.0 and 3.0, and `DirectoryResolver`
 - Limits on namespace nodes, strings held in sequences and XPath work per
   pattern (0.20.0), with further XML and XPath conformance fixes
+- Checked XML encoding declarations, XML Schema regular expression
+  classes, and further XPath 2.0 and 3.0 conformance fixes (0.21.0)
 
 ## Next
 

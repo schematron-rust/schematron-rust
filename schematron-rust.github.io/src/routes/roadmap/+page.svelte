@@ -26,6 +26,7 @@
     'Fuzz targets, criterion benchmarks, clippy pedantic, corpus test suite, runnable examples, and the specification',
     'A full audit in 0.19.0: bounded evaluation and schema expansion, stricter XML and Namespaces conformance, and a DirectoryResolver for untrusted input',
     'Limits in 0.20.0 on namespace nodes, collected strings and XPath work per pattern, with further XML and XPath conformance fixes',
+    'Checked XML encoding declarations, XML Schema regular expression classes, and further XPath 2.0 and 3.0 conformance fixes in 0.21.0',
     'Five more lints — unused variables, empty rules, empty patterns, duplicate assertion tests, phases that activate nothing — and rule shadowing generalised from three special cases to pairwise subsumption',
     'extends href, with fragment identifiers on both it and include',
     'A denial of service in nested ranges and for loops, found by fuzzing, closed with a budget shared across every nested construct in one expression',

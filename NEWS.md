@@ -6,6 +6,13 @@ crate's behavior. The crate's own release notes are
 everything else that is worth a reader noticing, starting from when this file
 was created.
 
+## 2026-12-10
+
+- **`schematron` 0.21.0**: fixes from the 2026-12-07 audit, which change some
+  results. See its [changelog](schematron/CHANGELOG.md).
+- Faster CI: optimized test builds, smaller work-budget fixtures, and fewer
+  site test navigations. The website has a Content Security Policy.
+
 ## 2026-12-05
 
 - **`schematron` 0.20.0**: more audit fixes, and limits on the memory and work
