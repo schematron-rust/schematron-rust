@@ -7,6 +7,7 @@
 
 mod audit_fixes_2026_11_30;
 mod audit_fixes_2026_12_03;
+mod audit_fixes_2026_12_07;
 mod checked_arithmetic_guards;
 #[cfg(feature = "cli")]
 mod cli;

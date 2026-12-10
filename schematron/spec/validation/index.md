@@ -249,12 +249,16 @@ bindings are evaluated once, before any pattern runs, and each worker starts
 from a clone of that scope. Pattern-level and rule-level bindings never
 escape the pattern that made them, so there is nothing to synchronise.
 
-**`max_failures` truncates afterwards.** Under sequential evaluation the cap
-stops work early. Under parallel evaluation "the first N failures" is not
-well-defined while patterns are still running, so every active pattern runs
-to completion and the report is truncated to the same N findings the
-sequential run would have produced. The cap costs more work in parallel than
-it saves; determinism is worth more.
+**`max_failures` keeps evaluation sequential.** Setting a cap turns parallel
+evaluation off: `with_parallel_patterns(true)` together with
+`with_max_failures(n)` runs the patterns one after another, on the calling
+thread, exactly as if parallel evaluation had never been asked for. Under
+parallel evaluation "the first N failures" is not well-defined while patterns
+are still running, and running every pattern to completion only to truncate
+the report afterwards would cost more work than the cap is meant to save.
+Sequentially the cap stops work early, at the same N findings, in the same
+order. The CLI follows the library: `--parallel` is ignored when
+`--max-failures` is given.
 
 ### When it helps, and when it does not
 

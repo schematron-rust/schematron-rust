@@ -44,10 +44,6 @@
 
 <svelte:head>
   <title>{data.title}</title>
-  <meta
-    name="description"
-    content="What the schematron crate has shipped, what is next and why it is ordered that way, what was examined and abandoned, and what is not planned."
-  />
 </svelte:head>
 
 <div class="page-header">

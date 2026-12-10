@@ -8,10 +8,6 @@
 
 <svelte:head>
   <title>{data.title}</title>
-  <meta
-    name="description"
-    content="Rule-based XML validation to ISO/IEC 19757-3, in pure Rust: its own XML parser, its own XPath 1.0 engine, and no libxml2, no XSLT processor, no C toolchain, no FFI."
-  />
 </svelte:head>
 
 <section class="hero">

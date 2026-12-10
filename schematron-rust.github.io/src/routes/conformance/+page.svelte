@@ -35,10 +35,6 @@
 
 <svelte:head>
   <title>{data.title}</title>
-  <meta
-    name="description"
-    content="What the schematron crate implements, what it does not, and every measured divergence from the ISO Schematron reference implementation."
-  />
 </svelte:head>
 
 <div class="page-header">
@@ -149,7 +145,7 @@
   </p>
 
   <CodeBlock label="Run the differential suite yourself"><code>{`sh tests/differential/fetch-skeleton.sh /tmp/skeleton
-SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test differential -- --ignored`}</code></CodeBlock>
+SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test main differential -- --ignored`}</code></CodeBlock>
 
   <p>The documented divergences include:</p>
   <ul>

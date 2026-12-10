@@ -81,13 +81,15 @@ worked schema used throughout the tutorial and the CLI tests.
 | Path | Contents |
 |---|---|
 | `src/xml/` | XML parser and XPath 1.0 data model |
-| `src/xpath/` | XPath 1.0 lexer, parser, evaluator, function library |
+| `src/xpath/` | XPath lexer, parser, evaluator and function library: 1.0, plus the 2.0 and 3.0 subsets |
 | `src/schema/` | Schematron model and its five-pass compiler |
 | `src/validate/` | The validator and its report types |
 | `src/svrl.rs`, `src/text.rs` | Report renderers |
+| `src/lint.rs` | Schema lints and portability checks |
 | `src/main.rs` | The CLI, a thin shell over the library |
+| `tests/main.rs` | Every integration test, built as one binary (`cargo test --test main`) |
 | `tests/corpus/` | The conformance suite: one directory per case |
-| `fuzz/fuzz_targets/` | Four `cargo-fuzz` targets |
+| `fuzz/fuzz_targets/` | Six `cargo-fuzz` targets |
 | `benches/` | Criterion benchmarks |
 
 ## Verifying the build

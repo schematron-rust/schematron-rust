@@ -15,7 +15,7 @@
 //! document and streaming parsing.
 
 use std::cell::Cell;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Cursor, Read};
 use std::rc::Rc;
 
 use quick_xml::Reader;
@@ -23,7 +23,59 @@ use quick_xml::Reader;
 use super::document::Document;
 use super::node::NodeId;
 use super::parser::{handle_event, Builder, EventOutcome, PositionSource};
-use crate::error::Result;
+use crate::error::{Error, Result};
+
+const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+
+/// Reads up to three leading bytes while they match the UTF-8 byte-order mark.
+///
+/// Stops immediately on any byte that cannot begin or continue a BOM so an
+/// unbuffered pipe carrying `<r/>` never waits for three bytes.
+fn read_bom_prefix<R: Read>(source: &mut R) -> Result<Vec<u8>> {
+    let mut buf = [0u8; 3];
+    let mut len = 0;
+    while len < UTF8_BOM.len() {
+        match source.read(&mut buf[len..]) {
+            Ok(0) => break,
+            Ok(n) => {
+                let next = len + n;
+                if buf[..next] != UTF8_BOM[..next] {
+                    len = next;
+                    break;
+                }
+                len = next;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => {
+                return Err(Error::Io {
+                    path: "<stream>".to_string(),
+                    source: error,
+                });
+            }
+        }
+    }
+    Ok(buf[..len].to_vec())
+}
+
+/// Strips a single leading UTF-8 BOM — even if split across `read()` calls —
+/// and rejects a duplicate BOM, matching [`super::parser::decode_bytes`].
+fn strip_leading_bom<R: Read>(mut source: R) -> Result<std::io::Chain<Cursor<Vec<u8>>, R>> {
+    let first = read_bom_prefix(&mut source)?;
+    let prefix = if first == UTF8_BOM {
+        let second = read_bom_prefix(&mut source)?;
+        if second == UTF8_BOM {
+            return Err(Error::XmlParse {
+                line: 1,
+                column: 1,
+                message: "document has a duplicate UTF-8 byte-order mark".to_string(),
+            });
+        }
+        second
+    } else {
+        first
+    };
+    Ok(Cursor::new(prefix).chain(source))
+}
 
 /// Counts (line, column) as bytes are consumed, so a streaming parse error
 /// can still report a real position without ever buffering the whole input.
@@ -97,7 +149,7 @@ impl<R: Read> BufRead for LineTrackingReader<R> {
 /// mean decoding the whole input up front — exactly the cost streaming
 /// exists to avoid. A UTF-16 document needs whole-document validation.
 pub(crate) struct StreamingReader<R: Read> {
-    reader: Reader<LineTrackingReader<R>>,
+    reader: Reader<LineTrackingReader<std::io::Chain<Cursor<Vec<u8>>, R>>>,
     /// Reused across every `read_event_into` call: unlike `Reader::from_str`,
     /// a `BufRead`-backed reader hands back events borrowed from a buffer
     /// the caller owns, not from the original source.
@@ -129,6 +181,7 @@ impl<R: Read> StreamingReader<R> {
     /// As [`Document::from_str`], for anything malformed before or at the
     /// document element itself.
     pub(crate) fn open(source: R) -> Result<Self> {
+        let source = strip_leading_bom(source)?;
         let (counting, position) = LineTrackingReader::new(source);
         let mut reader = Reader::from_reader(counting);
         let config = reader.config_mut();
@@ -425,6 +478,68 @@ mod tests {
             StreamingReader::open(FailingRead),
             Err(crate::error::Error::Io { .. })
         ));
+    }
+
+    #[test]
+    fn split_utf8_bom_and_interrupted_reads_match_whole_document() {
+        struct ChunkedRead<'a> {
+            chunks: &'a [&'a [u8]],
+            index: usize,
+            offset: usize,
+            interrupt_once: bool,
+        }
+
+        impl Read for ChunkedRead<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.interrupt_once {
+                    self.interrupt_once = false;
+                    return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
+                }
+                let Some(chunk) = self.chunks.get(self.index) else {
+                    return Ok(0);
+                };
+                let rest = &chunk[self.offset..];
+                let count = rest.len().min(buf.len());
+                buf[..count].copy_from_slice(&rest[..count]);
+                self.offset += count;
+                if self.offset == chunk.len() {
+                    self.index += 1;
+                    self.offset = 0;
+                }
+                Ok(count)
+            }
+        }
+
+        let mut split_bom = StreamingReader::open(ChunkedRead {
+            chunks: &[&[0xEF], &[0xBB], &[0xBF], b"<root><record/></root>"],
+            index: 0,
+            offset: 0,
+            interrupt_once: true,
+        })
+        .unwrap();
+        assert!(split_bom.next_record().unwrap().is_some());
+        assert!(split_bom.next_record().unwrap().is_none());
+        split_bom.finish().unwrap();
+
+        let duplicate_bom = StreamingReader::open(ChunkedRead {
+            chunks: &[&[0xEF, 0xBB], &[0xBF, 0xEF], &[0xBB, 0xBF], b"<root/>"],
+            index: 0,
+            offset: 0,
+            interrupt_once: false,
+        });
+        assert!(duplicate_bom.is_err());
+
+        assert!(StreamingReader::open(ChunkedRead {
+            chunks: &[&[0xEF, 0xBB]],
+            index: 0,
+            offset: 0,
+            interrupt_once: false,
+        })
+        .is_err());
+        assert!(StreamingReader::open(FailingRead).is_err());
+        assert!(
+            StreamingReader::open(&b"<?xml version='1.0' encoding='UTF-16'?><root/>"[..]).is_err()
+        );
     }
 
     #[test]

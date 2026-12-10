@@ -1,5 +1,137 @@
 # Production readiness tasks
 
+## Next, in priority order (2026-12-10)
+
+1. [ ] **Answer [issue #35](https://github.com/schematron-rust/schematron-rust/issues/35)** (maintainer). See "Maintenance (2026-12-03)" below.
+2. [ ] **XPath 2.0 and 3.0 differential coverage** (G06 remainder). The
+   reference comparison covers XPath 1.0 only; the CI `differential` job
+   fetches the reference stylesheets from upstream `master`, not a pinned
+   commit. Pin it.
+3. [ ] **Verify Playwright `--only-shell` on a fresh CI runner** and re-time
+   the site job.
+4. [ ] **Pin GitHub Actions to SHAs; publish from CI with OIDC** (backlog below).
+5. [ ] **G08 `#[non_exhaustive]`** on `SvrlOptions` and `TextOptions`:
+   breaking, decide before 1.0. The builders are in place.
+6. [ ] **TypeScript 7 on the website**, when `svelte-check` supports it.
+7. [ ] **Report the two Lily Design System issues** (below).
+
+## Audit 2026-12-07 and 0.20.0 review (fixed in 0.21.0)
+
+Sources: `docs/audits/codex/2026-12-07.md` (`C01`–`C15`, assessed and all
+confirmed), `docs/audits/codex/testing.md` (CI and test runtime), and our
+review of `0.20.0` (`R01`–`R08`). Regression tests are in
+[`audit_fixes_2026_12_07.rs`](schematron/tests/audit_fixes_2026_12_07.rs);
+the gates (100% coverage, clippy, doc, MSRV 1.98/1.99, packaged features,
+`cargo deny` for both lockfiles) pass. The audit files have been removed;
+this section is the record.
+
+### Advice
+
+- C01–C03 could let the CLI exit 0 on a wrong check: they were the release
+  blockers, and are fixed together.
+- The g03 work-budget tests now run at a scaled internal allowance; one
+  end-to-end refusal stays at the shipped settings, so a change to the
+  shipped numbers must update the pinned-defaults test on purpose.
+- The C05 `missing().is_empty()` guard was shown to be redundant by mutation;
+  the removed discovery pass is the fix the test covers.
+
+### Fixed
+
+- [x] **C01 XML declaration encoding mismatch.** `xml::lexical` and
+  `xml::parser` now verify any declared `encoding` against the detected BOM or
+  UTF-8 transport (`spec/xml/index.md`).
+- [x] **C02 / R02 XPath regex character-class subtraction and escapes.**
+  `translate_xpath_regex` handles `[a-z-[aeiou]]`, XML `\s`/`\S`, invalid
+  class rejection, and `x`-flag class tracking in `xpath::functions`
+  (`spec/xpath2/index.md`).
+- [x] **C03 `function-lookup` in `calls_document_function`.**
+  `schema::compile` now treats both `document` and `function-lookup` calls and
+  `NamedFunctionRef`s as potential external document loaders.
+- [x] **C04 Operator keywords after wildcard `*`.** `xpath::lexer` removes
+  `TokenKind::Star` from the non-operator-preceding set so expressions such as
+  `* and b` lex `*` as wildcard followed by the `and` operator.
+- [x] **C05 `validate_loading_documents` with `max_failures`.** Removed the
+  extra uncapped discovery pass in `validate::engine` and guarded non-streaming
+  `max_failures` early stops with `run.documents.missing().is_empty()`.
+- [x] **C06 / R03 Sub-microsecond temporal and duration precision.** Preserved
+  sub-microsecond fractions in `Temporal` comparison, arithmetic, formatting,
+  and `distinct-values`, and formatted `Duration::to_lexical` without
+  scientific notation (`xpath::temporal`, `xpath::eval`, `xpath::functions`,
+  `tests/audit_fixes_2026_11_30.rs`).
+- [x] **C07 Non-node simple-map `!` focus.** Distinguishes `.`
+  (`NodeTest::ContextItem`) from `/` and real axis steps (`XPTY0020`), `id()`
+  (`XPTY0004`), and `key()` (`XTDE1270`) when `context_item.is_some()`
+  (`spec/xpath3/index.md`, `tests/xpath3.rs`).
+- [x] **C08 Function-item atomization rejection.** Raises `FOTY0013` across
+  atomizing built-in functions, unary `-`, arithmetic, `to` ranges, and
+  `pattern/@documents` (`xpath::value`, `xpath::eval`, `xpath::functions`,
+  `validate::engine`, `spec/xpath3/index.md`).
+- [x] **C09 / R04 Exact decimal and mixed `to` range bounds.** `evaluate_range`
+  checks exact `Decimal` and mixed `Exact`/`f64` bounds before `i64` narrowing.
+- [x] **C10 Unicode XML Name parsing.** `xpath::lexer` and `schema::expand`
+  reuse `xml::{is_name_start, is_name_char}` for Unicode QNames and pattern
+  parameters.
+- [x] **C11 `looks_up_key` dynamic calls.** `lint` tracks `function-lookup`,
+  `key#2`, `function-lookup#2`, and `Expr::DynamicCall`.
+- [x] **C12 / R05 Reject unknown Schematron children in containers, titles, and leaf elements.**
+  `schema::parse` rejects unknown Schematron-namespace child elements in
+  `<diagnostics>`, `<properties>`, `<title>` (allowing `<dir>`), and leaf
+  elements (`<ns>`, `<key>`, `<let value=...>`, `<active>`, `<param>`,
+  `<extends>`, `<value-of>`, `<name>`).
+- [x] **C13 Doubled quote escapes in XPath 2.0+ string literals.**
+  `xpath::lexer`/`parser` support `""`/`''` escapes and `schema::compile`
+  refuses them under XPath 1.0 (`spec/xpath2/index.md`).
+- [x] **C14 Duplicate inline function parameters.** `xpath::parser` rejects
+  duplicate parameter names in inline function definitions with `XQST0039`
+  (`spec/xpath3/index.md`).
+- [x] **R01 Variable & sequence memory bounds.** `Variables` stores `Arc<Value>`,
+  `fold-left`/`fold-right` run inside `ByteScope`, and `insert-before` and
+  `data` enforce `MAX_SEQUENCE_ITEMS` and `MAX_SEQUENCE_BYTES`.
+- [x] **R06 Streaming wrapper work budget and `max_failures`.**
+  `validate_streaming` shares each pattern's work budget across the skeleton
+  wrapper pass and record passes and checks `max_failures` between wrapper
+  patterns.
+- [x] **R07 Shared document roots.** Primary and external document roots share
+  arena entries via `Documents::root_for_origin` without duplicate trees or
+  double-indexed keys in `validate_loading_documents` and `Target::merge`.
+
+### Completed with this batch
+
+- [x] **Regression tests, gates, and audit cleanup.** Add
+  `schematron/tests/audit_fixes_2026_12_07.rs` (registered in
+  `schematron/tests/main.rs`) covering `C01`–`C14`, `R01`–`R07`, `G04`, and
+  `G05`; pass `bin/test-coverage` (100% functions & merged regions), `clippy`,
+  `cargo doc`, MSRV `1.98`, and `bin/test-packaged-features`; remove
+  `docs/audits/codex/2026-12-07.md` and `docs/audits/codex/testing.md`.
+  Done: 22 regression tests added; coverage 100% (dead branches removed, unit tests for internal edges, `bin/test-coverage` now disables `RUSTC_WRAPPER`), clippy, doc, fmt, MSRV 1.98/1.99 and packaged features pass. The audit files were removed on 2026-12-10.
+- [x] **C15 Document `--max-failures` sequential behavior.** Done: validation spec, CLI spec `--parallel` row and site CLI table now say a cap keeps evaluation sequential and `--parallel` is ignored. Align
+  `schematron/spec/validation/index.md` and
+  `schematron-rust.github.io/src/routes/cli/+page.svelte` with
+  `ValidateOptions::is_parallel` (`max_failures` runs patterns sequentially).
+- [x] **R08 Documentation & `llms.{txt,json}` sync.** Done, plus a sweep: corpus differential count (22 of 31), site README routes/tests, `schematron/index.md` source map, `fuzz_svrl`, `rust_decimal` in `agents/tasks.md`. Add `rust_decimal` to
+  dependency lists (`schematron/AGENTS.md`, `schematron/spec/api/index.md`,
+  `schematron-rust-maintainer-skill/SKILL.md`), update "Five" to "Six" fuzz
+  targets (`spec/conformance/index.md`, `agents/testing.md`), add
+  `spec/post-quantum-cryptography/` to `llms.{txt,json}` and
+  `schematron-rust.github.io/static/llms.{txt,json}`, add `--test main` to
+  `schematron-rust.github.io/src/routes/conformance/+page.svelte`, and mention
+  EQNames `Q{uri}local` in `schematron-rust.github.io/src/lib/site.ts`.
+- [x] **CI & test runtime (`docs/audits/codex/testing.md`).** Done: CI
+  `crate`/`native`/`msrv` tests use opt-level 1, Playwright installs
+  `--only-shell`; `g03_*` run under a scaled `#[doc(hidden)]` work allowance
+  (0.01 s each) plus one shipped-settings refusal (3.6 s) and pinned defaults;
+  `site.spec.ts` makes 25 navigations, not 82, via `test.step`/`expect.soft`. Pass
+  `--config 'profile.test.package.schematron.opt-level=1'` to `cargo test` in
+  CI `crate`/`native`/`msrv` jobs (keeping `coverage` and local `cargo test`
+  unoptimized), speed up `g03_*` fixtures in
+  `schematron/tests/resource_limits.rs`, and consolidate repeated route
+  navigations in `schematron-rust.github.io/tests/site.spec.ts`
+  (`playwright install --with-deps chromium` and Dependabot `/schematron-rust.github.io`
+  are already in place).
+- [x] **G06, G07, and non-breaking G08 builders** (`TextOptions::with_fired_rules`
+  and `TextOptions::with_diagnostics`), tracked below. G08 builders done:
+  both added with doc tests; `SvrlOptions` already has a builder per field.
+
 ## Audit 2026-11-30, re-assessed 2026-12-05
 
 `doc/audits/antigravity.md` (Antigravity, dated 2026-11-30, against 0.18.0 at
@@ -51,16 +183,24 @@ the audit's remediation notes had counted as handled (G01–G03).
 
 ### P2: correctness and verification
 
-- [ ] **G04 Streaming rejects a byte-order mark split across reads** (L1).
-  Piping `EF`, then a second later `BB BF <r/>…`, into `--stream` exits 4 with
-  "character data outside the document element". The same bytes in one write
-  are accepted.
-- [ ] **G05 `for`, `some` and `every` take one binding only; so does `let`**
+- [x] **G04 Streaming rejects a byte-order mark split across reads** (L1).
+  Piping `EF`, then a second later `BB BF <r/>…`, into `--stream` previously
+  exited 4 with "character data outside the document element".
+  Fixed in working tree: `StreamingReader::open` now buffers 3 bytes across
+  split reads for UTF-8 BOM detection and rejects duplicate BOMs
+  (`xml/streaming.rs`, `spec/streaming/index.md`).
+- [x] **G05 `for`, `some` and `every` take one binding only; so does `let`**
   (found while re-checking, not in the audit). `for $a in x, $b in y return …`
   is standard XPath 2.0, and `let $a := 1, $b := 2 return …` is standard 3.0.
-  Both are refused with a syntax error, and no spec page says so. Support the
-  lists (as nested expressions), or document the limit.
-- [ ] **G06 Verification gaps** (H13, M12). `fuzz_streaming` returns without
+  Fixed in working tree: `xpath/parser.rs` accepts comma-separated
+  multi-binding clauses for `for`, `let`, `some`, and `every`, desugaring to
+  nested expressions with recursion-depth accounting (`spec/xpath2/index.md`,
+  `spec/xpath3/index.md`).
+- [x] **G06 Verification gaps** (H13, M12). Done: `fuzz_streaming` panics when
+  streaming accepts what `Document::from_bytes` rejects (namespace cap
+  excepted); CI `differential` job (xsltproc + fetched skeleton); `cargo
+  deny` matrix adds `schematron/fuzz` (`fuzz/deny.toml`); site job runs
+  `pnpm audit`. XPath 2.0/3.0 differential coverage still open. Was: `fuzz_streaming` returns without
   asserting when streaming accepts a document that whole-document parsing
   rejects. Differential tests cover XPath 1.0 only and do not run in CI.
   `cargo deny` does not check `schematron/fuzz/Cargo.lock`. CI runs no
@@ -68,10 +208,11 @@ the audit's remediation notes had counted as handled (G01–G03).
 
 ### P3: polish
 
-- [ ] **G07 Site metadata** (M13). No `og:description` and no Content Security
+- [x] **G07 Site metadata** (M13). Done: `description` in each `+page.ts`, layout writes `meta description` + `og:description`; `kit.csp` hash mode in `vite.config.ts` (theme bootstrap moved to `static/assets/theme-init.js`); `spec-sync.spec.ts` checks all four `llms.*`. No `og:description` and no Content Security
   Policy, and `spec-sync.spec.ts` does not check `llms.json` or `llms.txt`.
 - [ ] **G08 `SvrlOptions` and `TextOptions` are not `#[non_exhaustive]`** (L4).
   Adding a field to either breaks callers who build the struct literally.
+  Non-breaking part done: every field of both now has a builder; `#[non_exhaustive]` waits for the pre-1.0 decision.
 
 ### Advised against, or tracked elsewhere
 
@@ -301,8 +442,9 @@ Still open:
 
 - [x] **Decide on the audit report.** `doc/audits/antigravity.md` was
   re-assessed on 2026-12-05 (section at the top) and deleted.
-- [ ] **Review the old stash.** `stash@{0}` in the maintainer's checkout holds
-  unfinished XPath lexer and parser work from an earlier session. Apply or drop it.
+- [x] **Review the old stash.** `stash@{0}` in the maintainer's checkout held
+  unfinished XPath lexer and parser work from an earlier session (`716fb4c`).
+  Verified superseded by `f60d599` (EQNames) and dropped on 2026-12-07.
 - [x] **Refresh `pin-project-lite`.** 0.2.18 was yanked, and the release-age
   rule resolved this transitive dev dependency back to 0.2.6. Run
   `cargo update -p pin-project-lite` now that 0.2.19 is old enough.
@@ -312,11 +454,18 @@ Still open:
   that is not in any commit, tag or published crate from 0.16.0 to 0.18.0. The
   behaviour it describes as correct is what the crate does. Maintainer to reply:
   ask which checkout it came from, or close it.
-- [ ] **Axis predicates are slower in 0.19.0.** The `xpath_axes_500`
-  benchmarks run 11–18% slower than 0.18.0, about 1–2 ns per node tested.
-  Parsing, streaming, schema compilation and whole-document validation were
-  within 3% on the same machine. Profile `filter_by_predicate` and
-  `predicate_matches`.
+- [x] **Axis predicates are slower in 0.19.0.** The `xpath_axes_500`
+  benchmarks ran 11–18% slower than 0.18.0, about 1–2 ns per node tested.
+  Fixed in working tree: `EvalContext::focus` copies `Copy` fields without
+  `.clone()` (`xpath/context.rs`) and `filter_by_predicate` fast-paths empty
+  node lists and numeric literal `[N]` predicates (`xpath/eval.rs`).
+  Measured with `cargo bench --bench bench_xpath -- xpath_axes_500 --warm-up-time 1 --measurement-time 2 --sample-size 20`:
+  `child::*` 4.11 µs → 0.89 µs, `descendant::*` 15.72 µs → 5.61 µs,
+  `descendant-or-self::node()` 16.60 µs → 5.69 µs,
+  `line[1]/following-sibling::*` 27.41 µs → 3.10 µs,
+  `line[250]/following::*` 23.84 µs → 7.01 µs,
+  `line[250]/preceding::*` 29.70 µs → 7.26 µs,
+  `line[250]/sku/ancestor::*` 18.10 µs → 1.89 µs.
 - [ ] **TypeScript 7 on the website.** Waits for `svelte-check`, whose peer
   range stops at TypeScript 6.
 - [ ] **Report to Lily Design System.** `CodeBlock` puts its template

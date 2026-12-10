@@ -3,6 +3,68 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## Unreleased
+
+Fixes from the 2026-12-07 audit and the review of 0.20.0. Some schemas and
+documents that 0.20.0 accepted, or answered wrongly, are now rejected or
+answered differently, so check yours against it. The public API only gains
+items.
+
+### Behaviour that changes
+
+- **XML encoding declarations are checked.** A declared `encoding` must match
+  the bytes: UTF-8 without a byte-order mark, or UTF-16 with one. Any other
+  encoding, such as `ISO-8859-1`, is a parse error rather than being read as
+  UTF-8.
+- **Regular expressions follow XML Schema more closely.** Character-class
+  subtraction (`[a-z-[aeiou]]`) works, `\s` and `\S` mean the four XML
+  whitespace characters only, and an empty class, an unescaped `[` inside a
+  class, or `\s` as a range endpoint is `FORX0002`.
+- `function-lookup#2` counts as a possible call to `document()`, so the file
+  it names is loaded rather than read as empty.
+- An operator keyword after a wildcard is an operator: `* and @id` and
+  `* * 2` compile.
+- `max_failures` is honoured before a later pattern's missing document is
+  discovered, instead of that document being reported as an error.
+- Dates, times and durations keep fractions of a second below a microsecond
+  when compared, subtracted, added to, printed and deduplicated.
+- Under the simple map operator `!`, a path from the root, an axis step, `id()`
+  and `key()` need the context item to be a node (`XPTY0020`, `XPTY0004`,
+  `XTDE1270`). They read the rule's document before.
+- A function item passed to an operation that atomizes it (`contains()`,
+  `string-join()`, unary minus, arithmetic, `to`, `pattern/@documents` and
+  the other built-in functions) is `FOTY0013`, not an empty string.
+- `to` ranges compare exact endpoints before narrowing, so a descending
+  range beyond the 64-bit integer range is empty, not one item.
+- XPath names and abstract-pattern parameter names follow the XML name
+  productions, including non-ASCII names and prefixed parameter names.
+- The lint no longer reports a key as unused when it is looked up through
+  `function-lookup` or `key#2`.
+- An unknown Schematron element inside `diagnostics`, `properties`, `title`
+  (other than `dir`) or an element that takes no children (`ns`, `key`,
+  `let` with `@value`, `active`, `param`, `extends`, `value-of`, `name`) is
+  a schema error.
+- Under XPath 2.0 and later, a doubled quote inside a string literal (`'It''s'`)
+  stands for one quote. Under XPath 1.0 it is a schema error.
+- Duplicate inline function parameter names are `XQST0039`.
+- In a general comparison with a duration, a node is read as a duration of the
+  same kind, and any other type is `XPTY0004`.
+- `for`, `some`, `every` and `let` take several comma-separated bindings.
+- Streaming accepts a UTF-8 byte-order mark split across reads, and refuses a
+  duplicate one, as whole-document parsing does.
+- `insert-before()`, `data()` and `fold-left()`/`fold-right()` are held to
+  the sequence item and string limits.
+- Streaming shares one work allowance per pattern between the document
+  element and the records.
+- A document loaded by `document()` or `pattern/@documents` that is the
+  instance itself, or one already loaded, shares its root instead of being
+  copied.
+
+### Added
+
+- `TextOptions::with_fired_rules` and `TextOptions::with_diagnostics`, so
+  every `TextOptions` field, like every `SvrlOptions` field, has a builder.
+
 ## 0.20.0 - 2026-12-05
 
 Fixes from the 2026-12-03 audit, and resource limits left open by the

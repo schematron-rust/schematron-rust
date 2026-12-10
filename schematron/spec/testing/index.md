@@ -98,7 +98,9 @@ stylesheets run through `xsltproc` — and compares the findings.
 
 It is `#[ignore]`d, because it needs `xsltproc` and the reference
 stylesheets, and those are third-party: they carry their own licence and
-release cadence, and a vendored copy here would rot.
+release cadence, and a vendored copy here would rot. CI's `differential` job
+installs `xsltproc`, fetches the stylesheets with the script below, and runs
+both differential tests on every push and pull request.
 
 ```sh
 sh tests/differential/fetch-skeleton.sh /tmp/skeleton
@@ -233,7 +235,7 @@ tests resolution rather than only length.
 | `fuzz_xpath` | arbitrary UTF-8 | The XPath lexer, parser, and evaluator (1.0, 2.0, and 3.0) never panic. |
 | `fuzz_schema` | arbitrary UTF-8 | Schema compilation never panics. |
 | `fuzz_validate` | structured: schema + document | Full validation never panics and always terminates. |
-| `fuzz_streaming` | structured: schema + document | Streaming validation never panics and always terminates; when the fuzzed schema happens to be streaming-eligible, its report matches whole-document validation's exactly. |
+| `fuzz_streaming` | structured: schema + document | Streaming validation never panics and always terminates; it never accepts a document whole-document parsing rejects, except past the namespace node cap; when the fuzzed schema happens to be streaming-eligible, its report matches whole-document validation's exactly. |
 | `fuzz_svrl` | arbitrary UTF-8 | `Report::from_svrl` never panics; any parsed report renders cleanly to SVRL, text, and JSON and round-trips through `Report::from_svrl`. |
 
 The invariant under test is the same for all six: **no panic, no hang, no
@@ -252,7 +254,10 @@ Each target also checks an invariant beyond "did not crash":
   read back.
 - `fuzz_streaming` re-validates the same input through `Schema::validate_with`
   and asserts the two reports agree, item for item — the property
-  `tests/streaming.rs` states by hand, fuzzed instead of enumerated. See
+  `tests/streaming.rs` states by hand, fuzzed instead of enumerated. When
+  streaming accepts a document, it also asserts that `Document::from_bytes`
+  accepts it, unless the whole document exceeds the namespace node cap that
+  streaming applies only to the nodes it holds. See
   [streaming/](../streaming/index.md).
 - `fuzz_svrl` asserts that any parsed SVRL document round-trips through
   `to_svrl()` and `Report::from_svrl()` with identical finding counts.

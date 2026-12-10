@@ -1,0 +1,3 @@
+# cargo-mutants settings. The `mutants` profile in Cargo.toml builds each
+# mutant without debug information or incremental state.
+profile = "mutants"

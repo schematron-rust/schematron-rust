@@ -17,7 +17,7 @@ schematron [OPTIONS] --schema <SCHEMA> [DOCUMENT]...
 | `-o, --output <PATH>` | Write the report here instead of stdout |
 | `--flag <FLAG>` | Report only assertions with this flag. Repeatable. |
 | `--max-failures <N>` | Stop after N failed assertions. With `--flag`, only failed assertions carrying one of those flags count. |
-| `--parallel` | Evaluate patterns on separate threads; see [validation/](../validation/index.md) |
+| `--parallel` | Evaluate patterns on separate threads; ignored when `--max-failures` is given, which keeps evaluation sequential. See [validation/](../validation/index.md) |
 | `--stream` | Validate one repeating record at a time. Requires record-local rules and sequential evaluation. See [streaming limits](../streaming/index.md#limits). |
 | `--svrl-findings-only` | Omit `fired-rule` events from SVRL and retain only rules with findings during validation |
 | `--allow-unknown-query-binding` | Compile an unsupported binding (`xpath31` and later) anyway, best effort |

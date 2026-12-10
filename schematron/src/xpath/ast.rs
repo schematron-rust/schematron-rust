@@ -641,6 +641,8 @@ pub enum NodeTest {
     NamespaceWildcard(String),
     /// `node()`
     AnyNode,
+    /// `.`: the context item, whether a node or an atomic/function value.
+    ContextItem,
     /// `text()`
     Text,
     /// `comment()`

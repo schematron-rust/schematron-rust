@@ -78,6 +78,10 @@
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="schematron" />
   <meta property="og:title" content={page.data.title} />
+  {#if page.data.description}
+    <meta name="description" content={page.data.description} />
+    <meta property="og:description" content={page.data.description} />
+  {/if}
   <meta property="og:url" content={`${SITE}${page.url.pathname}`} />
   <link rel="canonical" href={`${SITE}${page.url.pathname}`} />
 </svelte:head>

@@ -55,8 +55,8 @@ An empty `expected.txt` (comments only) asserts that a document is clean —
 ```sh
 cargo test                              # everything
 cargo test --lib                        # unit tests only, fastest loop
-cargo test --test main corpus               # the conformance suite
-cargo test --test main docs                # the documentation audit
+cargo test --test main corpus           # the conformance suite
+cargo test --test main docs             # the documentation audit
 cargo test --lib xpath                  # one module
 ```
 
@@ -112,8 +112,8 @@ cargo +nightly fuzz build
 cargo +nightly fuzz run fuzz_xpath -- -max_total_time=60 -rss_limit_mb=4096
 ```
 
-Five targets: `fuzz_xml`, `fuzz_xpath`, `fuzz_schema`, `fuzz_validate`,
-`fuzz_streaming`. Each asserts more than "did not crash" — tree
+Six targets: `fuzz_xml`, `fuzz_xpath`, `fuzz_schema`, `fuzz_validate`,
+`fuzz_streaming`, `fuzz_svrl`. Each asserts more than "did not crash" — tree
 self-consistency, total conversions, SVRL reparsing, and, for
 `fuzz_streaming` specifically, that streaming and whole-document validation
 agree exactly whenever the fuzzed schema happens to be streaming-eligible.

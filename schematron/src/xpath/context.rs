@@ -110,6 +110,13 @@ impl Documents {
         self.origins.keys().copied()
     }
 
+    /// Finds an already-loaded document root whose canonical origin matches `origin`.
+    pub(crate) fn root_for_origin(&self, origin: &str) -> Option<NodeId> {
+        self.origins
+            .iter()
+            .find_map(|(&root, seen)| (seen == origin).then_some(root))
+    }
+
     /// Records a request that was not found.
     ///
     /// A poisoned lock cannot lose correctness here: the worst outcome is a
@@ -307,7 +314,7 @@ impl Keys {
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Variables {
-    entries: Vec<(String, Value)>,
+    entries: Vec<(String, std::sync::Arc<Value>)>,
 }
 
 impl Variables {
@@ -319,7 +326,7 @@ impl Variables {
 
     /// Binds a name, shadowing any existing binding of that name.
     pub fn bind(&mut self, name: impl Into<String>, value: Value) {
-        self.entries.push((name.into(), value));
+        self.entries.push((name.into(), std::sync::Arc::new(value)));
     }
 
     /// Looks up a name, innermost binding first.
@@ -329,7 +336,7 @@ impl Variables {
             .iter()
             .rev()
             .find(|(n, _)| n == name)
-            .map(|(_, v)| v)
+            .map(|(_, v)| v.as_ref())
     }
 
     /// Records the current depth, so a scope can be unwound later.
@@ -500,11 +507,19 @@ impl<'a> EvalContext<'a> {
     #[must_use]
     pub fn focus(&self, node: NodeId, position: usize, size: usize) -> Self {
         Self {
+            document: self.document,
             node,
             position,
             size,
+            variables: self.variables,
+            namespaces: self.namespaces,
+            current: self.current,
+            version: self.version,
+            current_time: self.current_time,
+            implicit_timezone: self.implicit_timezone,
+            keys: self.keys,
+            documents: self.documents,
             context_item: None,
-            ..self.clone()
         }
     }
 }

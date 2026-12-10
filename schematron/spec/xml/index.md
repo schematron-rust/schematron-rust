@@ -79,7 +79,13 @@ Handled:
   prefix names are NCNames, a processing-instruction target is a Name, every
   literal character is a `Char`, and a declaration states a version, then
   optionally an encoding and `standalone`, in that order.
-- XML declaration; UTF-8 and UTF-16 input, transcoded to UTF-8 internally.
+- XML declaration; UTF-8 and UTF-16 input, transcoded to UTF-8 internally. Any
+  `encoding` declaration must name `UTF-8` or `UTF-16` (`UTF-16LE` / `UTF-16BE`)
+  and match the decoded byte order; unsupported encodings such as `ISO-8859-1`
+  and mismatches between byte encoding and declaration are rejected.
+- Element depth is capped at `xml::MAX_DEPTH` (`1024`), and namespace nodes are
+  capped at `xml::MAX_NAMESPACE_NODES` (`1,000,000`, plus one per byte in
+  whole-document mode).
 - A document has exactly one document element. The parser accepts comments,
   processing instructions and XML whitespace around it. A second element,
   a CDATA section or other character data there is a parse error. The

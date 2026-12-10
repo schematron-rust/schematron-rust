@@ -88,7 +88,7 @@ schema cannot accidentally acquire 3.0 behavior.
 | `E => f(…)` | The arrow operator: `E` piped in as `f`'s first argument. See below |
 | `E \|\| E` | String concatenation: the string value of each side, joined |
 | `E1 ! E2` | The simple map operator: `E2` evaluated once per item of `E1`, that item as the context item. See below |
-| `let $v := E return E` | Binds `E`'s value — the whole value, not iterated — to `$v` for the second `E`. See below |
+| `let $v := E, ... return E` | Binds one or more whole values sequentially (`$v1` is in scope for `$v2`) for the final `E`. See below |
 | `Q{uri}local` | An EQName: names an element or attribute by namespace URI directly, no prefix to declare. Node name tests only. See below |
 
 ### Functions
@@ -107,12 +107,13 @@ schema cannot accidentally acquire 3.0 behavior.
 ## Function items are not values in the usual sense
 
 A function item is not atomizable: it has no string value and no numeric
-value, and comparing one — with `=`, `!=`, `<`, `eq`, or any other
-comparison — is an error rather than a silently wrong answer. `string()`,
-`number()`, `concat()`, and every comparison operator reject a function
-item explicitly, naming it. `instance of` reports `false` for every atomic
-type test against one, since this phase does not implement 3.0's own item
-type for it, `function(*)`.
+value, and passing one to any comparison operator or atomizing function —
+`string()`, `number()`, `concat()`, `string-join()`, `contains()`, arithmetic,
+`to` ranges, and the rest of the library — is an error rather than a silently
+wrong answer. (On the Rust side, [`Value::to_xpath_string`] and
+[`Value::to_number`] remain total helpers over already-returned values.)
+`instance of` reports `false` for every atomic type test against one, since
+this phase does not implement 3.0's own item type for it, `function(*)`.
 
 ## Closures are genuinely lexical
 
@@ -224,25 +225,23 @@ every axis, kind test, and function that already reads `EvalContext::node`
 keeps working unchanged.
 
 When the item is **not** a node — an atomic value, or a function item —
-there is no node for `EvalContext::node` to become. That is where phases 2
-and 3 both stopped: this crate's evaluator had never needed to represent
-"the context item is not a node" before, because `for-each()`'s action
-binds its parameter by *name*, never through `.`, and `!` has no name to
-bind. `EvalContext` now carries an optional [`context_item`] beside `node`
-for exactly this case, read in exactly one place — the `Expr::Path` arm of
-`evaluate` — to resolve a bare `.`. Anything wanting a real axis from a
-non-node item (`child::x`, `@a`, even `..`) is a dynamic error naming what
-the context item actually is, because there is no node to walk it from —
-the same answer real XPath 3.0 gives a step over a non-node context item,
-not an approximation invented for this crate.
+there is no node for `EvalContext::node` to become. `EvalContext` carries an
+optional [`context_item`] beside `node` for exactly this case, read by
+`Expr::Path`, `id()`, and `key()`. A bare `.` resolves to that item, while any
+context-dependent node operation — leading `/` or `//`, `self::node()`, any
+axis step (`child::x`, `@a`, `..`), `id()`, or `key()` — raises a dynamic type
+error (`XPTY0020` / `XPTY0004` / `XTDE1270`), because there is no node to walk
+or document to inspect from a non-node context item. An expression-rooted path
+whose base is already a node (such as `$doc//a` where `$doc` was bound outside
+`!`) still works.
 
 [`context_item`]: https://docs.rs/schematron/latest/schematron/xpath/struct.EvalContext.html#structfield.context_item
 
 ## The `let` expression
 
-`let $v := E1 return E2` evaluates `E1`, binds the result to `$v` as one
-whole value, and evaluates `E2` with that binding in scope. Distinct from
-`for`, which this crate already had: `for $v in E1 return E2` *iterates*
+`let $v := E1 return E2` (and multi-binding `let $v1 := E1, $v2 := E2 return E3`)
+evaluates each binding in order and binds each result as one whole value before
+evaluating the body. Distinct from `for`, which this crate already had: `for $v in E1 return E2` *iterates*
 `E1`, rebinding `$v` to each item in turn and evaluating `E2` once per
 item, so its results concatenate; `let` evaluates `E2` exactly once, with
 `$v` bound to the whole of `E1`'s value regardless of how many items that

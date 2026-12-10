@@ -156,7 +156,7 @@ the per-expression limits.
 `xml` included. Streaming does not know the document's length: it holds at most
 1,000,000 at once, counting the document element and the current record.
 
-Each returns an error when exceeded — never a panic and never a crash. Five
+Each returns an error when exceeded — never a panic and never a crash. Six
 `cargo-fuzz` targets exist to keep that true; see [testing/](../testing/index.md).
 
 ## Security posture
@@ -178,8 +178,11 @@ corpus in [testing/](../testing/index.md). The comparison is of *findings*: for 
 whether it is a failed assertion or a successful report, the test that
 produced it, and the message.
 
-**Twenty of twenty-three cases agree exactly.** The other three are below, and
-in both directions the difference is the reference's, not this crate's.
+**Twenty-two of the thirty-one corpus cases agree exactly.** Seven differ, and
+the reference cannot run the other two at all. Each is listed with its reason
+in `tests/differential.rs` and explained below or under
+[Known divergences](#known-divergences), and in both directions the difference
+is the reference's, not this crate's.
 
 ### Rules on text, comments and processing instructions
 

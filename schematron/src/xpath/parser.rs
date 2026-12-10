@@ -9,7 +9,7 @@ use super::ast::{
     Axis, BinaryOp, Expr, ItemType, NameTest, NodeTest, Occurrence, PathExpr, PathStart,
     Quantifier, SequenceType, Step, TypeOp,
 };
-use super::lexer::{tokenize, Token, TokenKind};
+use super::lexer::{tokenize_with_flags, Token, TokenKind};
 use super::numeric;
 
 /// The maximum nesting depth accepted while parsing.
@@ -89,7 +89,11 @@ impl std::error::Error for ParseError {}
 /// assert!(parse("count(line").is_err());
 /// ```
 pub fn parse(input: &str) -> Result<Expr, ParseError> {
-    let tokens = tokenize(input).map_err(|e| ParseError {
+    parse_with_flags(input).map(|(expr, _)| expr)
+}
+
+pub(crate) fn parse_with_flags(input: &str) -> Result<(Expr, bool), ParseError> {
+    let (tokens, used_doubled_quote) = tokenize_with_flags(input).map_err(|e| ParseError {
         position: e.position,
         message: e.message,
     })?;
@@ -108,7 +112,7 @@ pub fn parse(input: &str) -> Result<Expr, ParseError> {
             message: format!("unexpected {} after a complete expression", token.kind),
         });
     }
-    Ok(expr)
+    Ok((expr, used_doubled_quote))
 }
 
 struct Parser {
@@ -245,8 +249,16 @@ impl Parser {
 
     /// `ExprSingle := ForExpr | QuantifiedExpr | IfExpr | OrExpr`
     fn parse_expr_single(&mut self) -> Result<Expr, ParseError> {
+        self.nested(Self::parse_expr_single_inner)
+    }
+
+    /// Runs `parse` one nesting level deeper, refused past the limit.
+    fn nested(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<Expr, ParseError>,
+    ) -> Result<Expr, ParseError> {
         self.enter()?;
-        let expr = self.parse_expr_single_inner();
+        let expr = parse(self);
         self.leave();
         expr
     }
@@ -273,22 +285,30 @@ impl Parser {
         self.parse_or()
     }
 
-    /// `let $v := ExprSingle return ExprSingle`
+    /// `let $v := ExprSingle ("," $v := ExprSingle)* return ExprSingle`
     ///
     /// XPath 3.0 only; a 1.0/2.0 binding rejects the resulting `Expr::Let`
-    /// at compile time. See `Expr::Let`'s doc comment for how this differs
-    /// from `for`.
+    /// at compile time. Additional bindings desugar into nested `Expr::Let`
+    /// while charging [`Self::enter`] per nesting level.
     fn parse_let(&mut self) -> Result<Expr, ParseError> {
         self.index += 1; // `let`
+        self.parse_let_bindings()
+    }
+
+    fn parse_let_bindings(&mut self) -> Result<Expr, ParseError> {
         let variable = self.expect_variable()?;
         if !self.eat(&TokenKind::Assign) {
             return self.error("expected `:=` after the variable of a `let` expression");
         }
         let value = self.parse_expr_single()?;
-        if !self.eat_name("return") {
-            return self.error("expected `return` after the value of a `let` expression");
-        }
-        let body = self.parse_expr_single()?;
+        let body = if self.eat(&TokenKind::Comma) {
+            self.nested(Self::parse_let_bindings)?
+        } else {
+            if !self.eat_name("return") {
+                return self.error("expected `return` after the value of a `let` expression");
+            }
+            self.parse_expr_single()?
+        };
         Ok(Expr::Let {
             variable,
             value: Box::new(value),
@@ -296,18 +316,26 @@ impl Parser {
         })
     }
 
-    /// `for $v in ExprSingle return ExprSingle`
+    /// `for $v in ExprSingle ("," $v in ExprSingle)* return ExprSingle`
     fn parse_for(&mut self) -> Result<Expr, ParseError> {
         self.index += 1; // `for`
+        self.parse_for_bindings()
+    }
+
+    fn parse_for_bindings(&mut self) -> Result<Expr, ParseError> {
         let variable = self.expect_variable()?;
         if !self.eat_name("in") {
             return self.error("expected `in` after the variable of a `for` expression");
         }
         let input = self.parse_expr_single()?;
-        if !self.eat_name("return") {
-            return self.error("expected `return` after the sequence of a `for` expression");
-        }
-        let body = self.parse_expr_single()?;
+        let body = if self.eat(&TokenKind::Comma) {
+            self.nested(Self::parse_for_bindings)?
+        } else {
+            if !self.eat_name("return") {
+                return self.error("expected `return` after the sequence of a `for` expression");
+            }
+            self.parse_expr_single()?
+        };
         Ok(Expr::For {
             variable,
             input: Box::new(input),
@@ -315,9 +343,13 @@ impl Parser {
         })
     }
 
-    /// `(some | every) $v in ExprSingle satisfies ExprSingle`
+    /// `(some | every) $v in ExprSingle ("," $v in ExprSingle)* satisfies ExprSingle`
     fn parse_quantified(&mut self, quantifier: Quantifier) -> Result<Expr, ParseError> {
         self.index += 1; // `some` or `every`
+        self.parse_quantified_bindings(quantifier)
+    }
+
+    fn parse_quantified_bindings(&mut self, quantifier: Quantifier) -> Result<Expr, ParseError> {
         let variable = self.expect_variable()?;
         if !self.eat_name("in") {
             return self.error(format!(
@@ -326,13 +358,17 @@ impl Parser {
             ));
         }
         let input = self.parse_expr_single()?;
-        if !self.eat_name("satisfies") {
-            return self.error(format!(
-                "expected `satisfies` in a `{}` expression",
-                quantifier.as_str()
-            ));
-        }
-        let test = self.parse_expr_single()?;
+        let test = if self.eat(&TokenKind::Comma) {
+            self.nested(|parser| parser.parse_quantified_bindings(quantifier))?
+        } else {
+            if !self.eat_name("satisfies") {
+                return self.error(format!(
+                    "expected `satisfies` in a `{}` expression",
+                    quantifier.as_str()
+                ));
+            }
+            self.parse_expr_single()?
+        };
         Ok(Expr::Quantified {
             quantifier,
             variable,
@@ -889,7 +925,7 @@ impl Parser {
             let predicates = self.parse_predicates()?;
             return Ok(Step {
                 axis: Axis::SelfAxis,
-                node_test: NodeTest::AnyNode,
+                node_test: NodeTest::ContextItem,
                 predicates,
             });
         }
@@ -1153,7 +1189,13 @@ impl Parser {
         let mut params = Vec::new();
         if !self.eat(&TokenKind::RightParen) {
             loop {
-                params.push(self.expect_variable()?.to_string());
+                let name = self.expect_variable()?.to_string();
+                if params.contains(&name) {
+                    return self.error(format!(
+                        "XQST0039: duplicate parameter ${name} in inline function"
+                    ));
+                }
+                params.push(name);
                 if self.eat(&TokenKind::Comma) {
                     continue;
                 }

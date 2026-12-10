@@ -79,5 +79,6 @@ policy — not XPath semantics.
 - [spec/rust-msrv-n-minus-2/](schematron/spec/rust-msrv-n-minus-2/index.md): MSRV policy — current stable minus two
 - [Repository spec/](spec/index.md): governance — funding, publishing, agent skills
 - [spec/agent-skills/](spec/agent-skills/index.md): Claude Code skills for using or maintaining this project
+- [spec/post-quantum-cryptography/](spec/post-quantum-cryptography/index.md): post-quantum cryptography guidance, and the cryptography inventory of every direct dependency
 - [AGENTS.md](schematron/AGENTS.md): instructions for AI coding agents working on the crate
 - [GitHub issues](https://github.com/schematron-rust/schematron-rust/issues): bug reports and feature requests

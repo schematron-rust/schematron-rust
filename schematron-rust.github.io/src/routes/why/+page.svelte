@@ -8,10 +8,6 @@
 
 <svelte:head>
   <title>{data.title}</title>
-  <meta
-    name="description"
-    content="Why a pure Rust Schematron implementation: no C toolchain, no FFI, no unsafe, a structurally impossible XXE, and a schema compiled once and validated in parallel."
-  />
 </svelte:head>
 
 <div class="page-header">
@@ -68,7 +64,7 @@
   </p>
   <p>
     Parse depth, include depth, and expression nesting are all bounded, and
-    exceeding a bound returns an error rather than exhausting the stack. Four
+    exceeding a bound returns an error rather than exhausting the stack. Six
     <code>cargo-fuzz</code> targets exist to keep that true.
   </p>
 

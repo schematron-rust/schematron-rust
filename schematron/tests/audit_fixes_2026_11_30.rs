@@ -936,11 +936,11 @@ fn casts_function_item_rejections_deep_equal_id_and_distinct_values_are_conforma
 #[test]
 fn temporal_and_duration_edge_cases_round_trip_and_reject_invalid_forms() {
     for test in [
-        "hours-from-dateTime(xs:dateTime('1970-01-01T00:00:00Z') - xs:dayTimeDuration('PT0.0000000000001S')) = 0",
+        "hours-from-dateTime(xs:dateTime('1970-01-01T00:00:00Z') - xs:dayTimeDuration('PT0.0000000000001S')) = 23",
         "string(xs:date('-0044-03-15')) = '-0044-03-15'",
         "xs:date(string(xs:date('-0044-03-15'))) eq xs:date('-0044-03-15')",
         "string(xs:time('10:30:05.5')) = '10:30:05.5'",
-        "string(xs:time('10:30:59.9999999')) = '10:30:59.999999'",
+        "string(xs:time('10:30:59.9999999')) = '10:30:59.9999999'",
         "empty(xs:date(()))",
         "empty(xs:dayTimeDuration(()))",
         "empty(year-from-date(()))",

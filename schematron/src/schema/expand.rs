@@ -344,14 +344,7 @@ fn substitute(expression: &str, parameters: &HashMap<String, String>) -> String 
         }
 
         let name_start = index + 1;
-        let mut name_end = name_start;
-        for ch in expression[name_start..].chars() {
-            if is_param_name_char(ch, name_end == name_start) {
-                name_end += ch.len_utf8();
-            } else {
-                break;
-            }
-        }
+        let name_end = name_start + scan_qname(&expression[name_start..]);
         let name = &expression[name_start..name_end];
         if let Some(value) = parameters.get(name) {
             out.push_str(value);
@@ -364,13 +357,31 @@ fn substitute(expression: &str, parameters: &HashMap<String, String>) -> String 
     out
 }
 
-fn is_param_name_char(ch: char, first: bool) -> bool {
-    let start = ch.is_alphabetic() || ch == '_';
-    if first {
-        start
-    } else {
-        start || ch.is_ascii_digit() || matches!(ch, '-' | '.')
+/// Length in bytes of an XML lexical `QName` (`NCName (':' NCName)?`) at the
+/// start of `text`, or `0` if `text` does not begin with one.
+fn scan_qname(text: &str) -> usize {
+    let mut chars = text.chars();
+    let Some(first) = chars.next().filter(|&ch| crate::xml::is_name_start(ch)) else {
+        return 0;
+    };
+    let mut end = first.len_utf8();
+    while let Some(ch) = chars.next().filter(|&ch| crate::xml::is_name_char(ch)) {
+        end += ch.len_utf8();
     }
+    if let Some(rest) = text[end..].strip_prefix(':') {
+        let mut local = rest.chars();
+        if let Some(local_first) = local.next().filter(|&ch| crate::xml::is_name_start(ch)) {
+            end += 1 + local_first.len_utf8();
+            for ch in local {
+                if crate::xml::is_name_char(ch) {
+                    end += ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+    end
 }
 
 #[cfg(test)]

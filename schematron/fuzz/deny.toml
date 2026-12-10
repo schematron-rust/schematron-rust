@@ -1,0 +1,57 @@
+# cargo-deny policy for the fuzz crate's own lockfile (fuzz/Cargo.lock).
+#
+# The same policy as ../deny.toml, which governs the crate itself, with two
+# differences that only a fuzz harness needs:
+#
+# - libfuzzer-sys bundles LLVM's libFuzzer, so its license expression is
+#   "(MIT OR Apache-2.0) AND NCSA". NCSA is a permissive, BSD-style license,
+#   allowed here for that one crate only.
+# - The fuzz crate is unpublished (`publish = false`) and depends on the crate
+#   by path, so it carries no license of its own and its path dependency has no
+#   version. Neither reaches a user.
+#
+# Run from this directory: `cargo deny check`. CI runs it beside ../deny.toml.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+]
+confidence-threshold = 0.93
+exceptions = [
+    { allow = ["NCSA"], crate = "libfuzzer-sys" },
+]
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+# Kept in step with ../deny.toml; see the reasoning there.
+deny = [
+    { crate = "ring" },
+    { crate = "aws-lc-rs" },
+    { crate = "aws-lc-sys" },
+    { crate = "rustls" },
+    { crate = "openssl" },
+    { crate = "openssl-sys" },
+    { crate = "native-tls" },
+    { crate = "boring" },
+    { crate = "boring-sys" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -24,10 +24,13 @@ and shipping no CSS. All styling therefore lives in one file,
 |---|---|
 | `/` | What the crate is, the quick start, and the one rule to internalise |
 | `/why/` | No C toolchain, security posture, performance, stability |
-| `/tutorial/` | A condensed form of `spec/tutorial.md` |
+| `/tutorial/` | A condensed form of `spec/tutorial/` |
+| `/example/` | One schema, two documents, and the real output |
 | `/library/` | Using the crate from Rust |
 | `/cli/` | Every option and exit code |
+| `/reports/` | SVRL, JSON and text from one run, and reading SVRL back |
 | `/conformance/` | What is implemented, and every measured divergence |
+| `/roadmap/` | Shipped, next, and not planned |
 | `/spec/` | A map of the crate's normative `spec/` directory |
 | `/help/` | Diagnosing a schema that does nothing, and the FAQ |
 | `/about/` | Crate facts, contributing, and how this site is built |
@@ -51,7 +54,10 @@ pnpm test       # Playwright, against a preview build
 | `src/lib/site.ts` | Facts copied from the crate: version, MSRV, the `spec/` table of contents |
 | `static/assets/style.css` | Every visual decision on the site |
 | `static/sitemap.xml` | Hand-maintained; add a row when you add a route |
+| `static/llms.txt`, `static/llms.json` | The root `llms.*` with absolute links; see `spec/llms-json-and-llms-txt/` |
 | `tests/site.spec.ts` | Per-page smoke tests plus an internal link check |
+| `tests/pickers.spec.ts` | The theme, text size and share pickers |
+| `tests/spec-sync.spec.ts` | `site.ts` and `llms.*` checked against the crate and the repository root |
 | `.github/workflows/deploy.yml` | Build and deploy to GitHub Pages |
 
 ## License

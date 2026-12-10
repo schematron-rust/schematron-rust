@@ -188,7 +188,7 @@ conflating the two is the most common way to misuse Schematron.
 | `cli` | on | Builds the `schematron` binary; pulls in `clap` |
 
 Turn both off for the smallest possible dependency footprint: the crate then
-depends on `quick-xml`, `regex` and `thiserror`. A CLI-only build offers
+depends on `quick-xml`, `regex`, `rust_decimal` and `thiserror`. A CLI-only build offers
 text and SVRL output. Enable `serde` for JSON.
 
 ## Lower layers

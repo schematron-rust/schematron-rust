@@ -8,10 +8,6 @@
 
 <svelte:head>
   <title>{data.title}</title>
-  <meta
-    name="description"
-    content="Diagnose a Schematron schema that does nothing, understand assert versus report, XPath 1.0 node-set comparison, and where to ask for help."
-  />
 </svelte:head>
 
 <div class="page-header">

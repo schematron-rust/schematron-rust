@@ -39,6 +39,7 @@ pub use node::{NodeId, NodeKind, QName, XMLNS_NAMESPACE, XML_NAMESPACE};
 pub use parser::{MAX_DEPTH, MAX_NAMESPACE_NODES};
 pub use writer::{escape_attribute, escape_text};
 
+pub(crate) use lexical::{is_name_char, is_name_start};
 pub(crate) use node::NodeData;
 pub(crate) use parser::decode_bytes;
 pub(crate) use streaming::StreamingReader;

@@ -196,8 +196,17 @@ const NODE_TYPES: [&str; 7] = [
 ];
 
 /// Tokenizes an XPath expression.
+#[cfg(test)]
 pub(crate) fn tokenize(input: &str) -> Result<Vec<Token>, LexError> {
-    Lexer::new(input).run()
+    tokenize_with_flags(input).map(|(tokens, _)| tokens)
+}
+
+/// Tokenizes an XPath expression and reports whether a doubled quote (`""` or
+/// `''`) appeared in any string literal (an XPath 2.0+ feature).
+pub(crate) fn tokenize_with_flags(input: &str) -> Result<(Vec<Token>, bool), LexError> {
+    let mut lexer = Lexer::new(input);
+    lexer.run()?;
+    Ok((lexer.tokens, lexer.used_doubled_quote))
 }
 
 struct Lexer<'a> {
@@ -205,6 +214,7 @@ struct Lexer<'a> {
     bytes: &'a [u8],
     position: usize,
     tokens: Vec<Token>,
+    used_doubled_quote: bool,
 }
 
 impl<'a> Lexer<'a> {
@@ -214,6 +224,7 @@ impl<'a> Lexer<'a> {
             bytes: input.as_bytes(),
             position: 0,
             tokens: Vec::new(),
+            used_doubled_quote: false,
         }
     }
 
@@ -230,6 +241,16 @@ impl<'a> Lexer<'a> {
 
     fn peek_at(&self, offset: usize) -> Option<u8> {
         self.bytes.get(self.position + offset).copied()
+    }
+
+    fn peek_char(&self) -> Option<char> {
+        self.input[self.position..].chars().next()
+    }
+
+    fn peek_char_at(&self, offset: usize) -> Option<char> {
+        self.input
+            .get(self.position + offset..)
+            .and_then(|rest| rest.chars().next())
     }
 
     fn skip_whitespace(&mut self) {
@@ -267,7 +288,6 @@ impl<'a> Lexer<'a> {
                 | TokenKind::Comma
                 | TokenKind::Slash
                 | TokenKind::DoubleSlash
-                | TokenKind::Star
                 | TokenKind::Multiply
                 | TokenKind::Plus
                 | TokenKind::Minus
@@ -325,7 +345,7 @@ impl<'a> Lexer<'a> {
 
     /// The tokenizing loop: one arm per leading character.
     #[allow(clippy::too_many_lines)] // A dispatch table; splitting it hides the flow.
-    fn run(mut self) -> Result<Vec<Token>, LexError> {
+    fn run(&mut self) -> Result<(), LexError> {
         loop {
             self.skip_whitespace();
             let start = self.position;
@@ -485,26 +505,34 @@ impl<'a> Lexer<'a> {
                 // is unaffected — only `Q{` itself changes meaning, and
                 // that sequence was a syntax error before this existed.
                 b'Q' if self.peek_at(1) == Some(b'{') => self.lex_eqname(start)?,
-                c if is_name_start(c) => self.lex_name(start),
-                c => {
-                    return Err(Lexer::error(
-                        start,
-                        format!("unexpected character {:?}", char::from(c)),
-                    ))
+                _ if self.peek_char().is_some_and(crate::xml::is_name_start) => {
+                    self.lex_name(start);
+                }
+                _ => {
+                    let ch = self.peek_char().expect("byte was present at start");
+                    return Err(Lexer::error(start, format!("unexpected character {ch:?}")));
                 }
             }
         }
-        Ok(self.tokens)
+        Ok(())
     }
 
     fn lex_literal(&mut self, start: usize) -> Result<(), LexError> {
         let quote = self.bytes[self.position];
         self.position += 1;
-        let content_start = self.position;
+        let mut text = String::new();
+        let mut chunk_start = self.position;
         while let Some(c) = self.peek() {
             if c == quote {
-                let text = self.input[content_start..self.position].to_string();
+                text.push_str(&self.input[chunk_start..self.position]);
                 self.position += 1;
+                if self.peek() == Some(quote) {
+                    text.push(char::from(quote));
+                    self.position += 1;
+                    chunk_start = self.position;
+                    self.used_doubled_quote = true;
+                    continue;
+                }
                 self.push(TokenKind::Literal(text), start);
                 return Ok(());
             }
@@ -577,15 +605,15 @@ impl<'a> Lexer<'a> {
         self.position += 1; // '}'
 
         let local_start = self.position;
-        if !self.peek().is_some_and(is_name_start) {
+        let Some(first) = self.peek_char().filter(|&ch| crate::xml::is_name_start(ch)) else {
             return Err(Lexer::error(
                 start,
                 "expected a local name after 'Q{...}' in an EQName",
             ));
-        }
-        self.position += 1;
-        while self.peek().is_some_and(is_name_char) {
-            self.position += 1;
+        };
+        self.position += first.len_utf8();
+        while let Some(ch) = self.peek_char().filter(|&ch| crate::xml::is_name_char(ch)) {
+            self.position += ch.len_utf8();
         }
         let local = self.input[local_start..self.position].to_string();
 
@@ -597,20 +625,20 @@ impl<'a> Lexer<'a> {
     ///
     /// Stops before `::` so that an axis name is not swallowed as a prefix.
     fn consume_qname(&mut self) {
-        if !self.peek().is_some_and(is_name_start) {
+        let Some(first) = self.peek_char().filter(|&ch| crate::xml::is_name_start(ch)) else {
             return;
-        }
-        self.position += 1;
-        while self.peek().is_some_and(is_name_char) {
-            self.position += 1;
+        };
+        self.position += first.len_utf8();
+        while let Some(ch) = self.peek_char().filter(|&ch| crate::xml::is_name_char(ch)) {
+            self.position += ch.len_utf8();
         }
         if self.peek() == Some(b':')
             && self.peek_at(1) != Some(b':')
-            && self.peek_at(1).is_some_and(is_name_start)
+            && self.peek_char_at(1).is_some_and(crate::xml::is_name_start)
         {
             self.position += 1;
-            while self.peek().is_some_and(is_name_char) {
-                self.position += 1;
+            while let Some(ch) = self.peek_char().filter(|&ch| crate::xml::is_name_char(ch)) {
+                self.position += ch.len_utf8();
             }
         }
     }
@@ -749,21 +777,6 @@ fn ends_with_clause_keyword(tokens: &[Token]) -> bool {
         ),
         _ => false,
     }
-}
-
-/// Whether a byte may start an XML name.
-///
-/// Restricted to the ASCII range plus every non-ASCII byte: full XML 1.0 name
-/// character classification would need the Unicode tables, and accepting all
-/// non-ASCII here errs toward accepting valid names rather than rejecting
-/// them, with the XML parser doing the strict checking.
-fn is_name_start(c: u8) -> bool {
-    c.is_ascii_alphabetic() || c == b'_' || c >= 0x80
-}
-
-/// Whether a byte may continue an XML name.
-fn is_name_char(c: u8) -> bool {
-    is_name_start(c) || c.is_ascii_digit() || c == b'-' || c == b'.'
 }
 
 #[cfg(test)]

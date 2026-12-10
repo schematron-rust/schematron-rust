@@ -334,15 +334,58 @@ pub(crate) fn call(
     call_known(name, args, context)
 }
 
+/// Rejects function items passed to built-in arguments that atomize their input.
+fn check_atomized_arguments(name: &str, args: &[Value]) -> Result<(), EvalError> {
+    if matches!(
+        name,
+        "count"
+            | "exists"
+            | "empty"
+            | "reverse"
+            | "unordered"
+            | "zero-or-one"
+            | "one-or-more"
+            | "exactly-one"
+            | "boolean"
+            | "not"
+            | "string"
+            | "deep-equal"
+            | "distinct-values"
+            | "function-arity"
+            | "function-name"
+            | "for-each"
+            | "filter"
+            | "fold-left"
+            | "fold-right"
+            | "for-each-pair"
+            | "local-name"
+            | "namespace-uri"
+            | "name"
+    ) {
+        return Ok(());
+    }
+    let site = format!("{name}()");
+    for (index, arg) in args.iter().enumerate() {
+        if !matches!(
+            (name, index),
+            ("subsequence" | "remove", 0) | ("insert-before", 0 | 2) | ("document" | "key", 1)
+        ) {
+            arg.reject_function_item(&site)?;
+        }
+    }
+    Ok(())
+}
+
 /// Dispatch after [`call`] has validated the name, version, and arity.
 fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
+    check_atomized_arguments(name, args)?;
     let document = context.document;
     match name {
         "last" => count_double(context.size),
         "position" => count_double(context.position),
         "count" => aggregate_items(name, &args[0], context.version)
             .and_then(|items| count_double(items.len())),
-        "id" => Ok(Value::NodeSet(id_function(args, context))),
+        "id" => id_function(args, context).map(Value::NodeSet),
 
         "local-name" => Ok(Value::String(
             node_argument(name, args, context)?
@@ -414,7 +457,6 @@ fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<V
         // invisible until something divides by it, and then `1 div sum(none)`
         // is -Infinity instead of Infinity.
         "sum" => {
-            reject_function_item("sum()", &args[0])?;
             let items = aggregate_items(name, &args[0], context.version)?;
             // All-exact input stays exact. The empty sum keeps the double
             // `0` below, which XPath 1.0 requires and 2.0 prints the same.
@@ -505,7 +547,6 @@ fn call_v2(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Valu
         "exists" => Ok(Value::Boolean(!sequence_items(&args[0]).is_empty())),
         "empty" => Ok(Value::Boolean(sequence_items(&args[0]).is_empty())),
         "string-join" => {
-            reject_function_item("string-join()", &args[0])?;
             let items = sequence_items(&args[0]);
             let separator = args[1].to_xpath_string(document);
             let mut out = String::new();
@@ -710,6 +751,15 @@ fn call_v2_rest(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result
                     "insert-before()'s position must be a number, not NaN",
                 ));
             }
+            // Check item count before splicing so an oversized sequence is refused
+            // without allocating it.
+            let total = items.len().saturating_add(inserts.len());
+            if total > super::eval::MAX_SEQUENCE_ITEMS {
+                return Err(EvalError::new(format!(
+                    "a sequence of {total} items exceeds the limit of {}",
+                    super::eval::MAX_SEQUENCE_ITEMS
+                )));
+            }
             // F&O declares the bounds: before the start is the front, past the
             // end appends. `round_half_up` returns an integral value or an infinity.
             let end = items.len();
@@ -721,7 +771,7 @@ fn call_v2_rest(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result
                     .unwrap_or(end)
             };
             items.splice(index..index, inserts);
-            Ok(Value::Sequence(items))
+            super::eval::keep_sequence_bytes(items)
         }
 
         "remove" => {
@@ -775,15 +825,12 @@ fn call_v2_rest(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result
             Ok(Value::Sequence(items))
         }
 
-        "data" => {
-            reject_function_item("data()", &args[0])?;
-            Ok(Value::Sequence(
-                sequence_items(&args[0])
-                    .into_iter()
-                    .map(|item| item.atomize_node(document))
-                    .collect(),
-            ))
-        }
+        "data" => super::eval::keep_sequence_bytes(
+            sequence_items(&args[0])
+                .into_iter()
+                .map(|item| item.atomize_node(document))
+                .collect(),
+        ),
 
         // Structural equality: same length, and each pair of items
         // deep-equal — never an error, unlike `eq`, because mismatched
@@ -860,8 +907,6 @@ fn call_v3(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Valu
 /// nothing is *not* an error the way `name#arity` would be; F&O treats a
 /// dynamic lookup failing as an ordinary, expected outcome to test for.
 fn function_lookup_call(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
-    reject_function_item("function-lookup()", &args[0])?;
-    reject_function_item("function-lookup()", &args[1])?;
     let name = args[0].to_xpath_string(context.document);
     let arity = args[1].to_number(context.document);
     if !arity.is_finite() || arity < 0.0 || arity.fract() != 0.0 {
@@ -1156,7 +1201,7 @@ fn distinct_values(value: &Value, context: &EvalContext<'_>) -> Result<Value, Ev
         Boolean(bool),
         Exact(rust_decimal::Decimal),
         Double(u64),
-        Temporal(TemporalKind, u64),
+        Temporal(TemporalKind, i128, u64),
         TemporalLexical(TemporalKind, String),
         Duration(i64, u64),
     }
@@ -1184,13 +1229,12 @@ fn distinct_values(value: &Value, context: &EvalContext<'_>) -> Result<Value, Ev
                     !exact_as_double.contains(&bits) && seen.insert(Key::Double(bits))
                 }
             }
-            Item::Temporal(t) => match t
-                .to_seconds_in(context.implicit_timezone)
-                .filter(|seconds| !seconds.is_nan())
-            {
-                Some(seconds) => {
-                    seen.insert(Key::Temporal(t.kind(), distinct_double_bits(seconds)))
-                }
+            Item::Temporal(t) => match t.normalized_instant_in(context.implicit_timezone) {
+                Some((utc_minutes, second)) => seen.insert(Key::Temporal(
+                    t.kind(),
+                    utc_minutes,
+                    distinct_double_bits(second),
+                )),
                 None => seen.insert(Key::TemporalLexical(t.kind(), t.to_lexical())),
             },
             Item::Duration(d) => {
@@ -1214,9 +1258,6 @@ fn distinct_values(value: &Value, context: &EvalContext<'_>) -> Result<Value, Ev
 
 /// The one-based integer positions of items equal to the atomized search value.
 fn index_of(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
-    for arg in args {
-        reject_function_item("index-of()", arg)?;
-    }
     let [wanted]: [Item; 1] = sequence_items(&args[1])
         .try_into()
         .map_err(|items: Vec<Item>| {
@@ -1302,7 +1343,6 @@ fn concat_function(args: &[Value], document: &Document) -> Result<Value, EvalErr
     let mut total = 0_usize;
     let mut parts = Vec::with_capacity(args.len());
     for arg in args {
-        reject_function_item("concat()", arg)?;
         let part = arg.to_xpath_string(document);
         total = total.saturating_add(part.len());
         super::eval::check_string_len(total)?;
@@ -1344,7 +1384,6 @@ fn replace_bounded(
 /// `number()`, split out to keep `call` under the line-count lint.
 fn number_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
     if let Some(value) = args.first() {
-        reject_function_item("number()", value)?;
         return Ok(double(value.to_number(context.document)));
     }
     if let Some(item) = &context.context_item {
@@ -1830,6 +1869,8 @@ fn remove_pattern_whitespace(pattern: &str) -> String {
     let mut out = String::with_capacity(pattern.len());
     let mut escaped = false;
     let mut class_depth = 0_usize;
+    let mut at_class_start = false;
+    let mut prev_hyphen = false;
     for character in pattern.chars() {
         if class_depth == 0 && matches!(character, ' ' | '\t' | '\r' | '\n') {
             continue;
@@ -1837,17 +1878,186 @@ fn remove_pattern_whitespace(pattern: &str) -> String {
         out.push(character);
         if escaped {
             escaped = false;
+            at_class_start = false;
+            prev_hyphen = false;
             continue;
         }
         match character {
-            '\\' => escaped = true,
-            // Classes nest, as in the subtraction `[a-z-[aeiou]]`.
-            '[' => class_depth = class_depth.saturating_add(1),
-            ']' => class_depth = class_depth.saturating_sub(1),
-            _ => {}
+            '\\' => {
+                escaped = true;
+                at_class_start = false;
+                prev_hyphen = false;
+            }
+            // Classes nest only on character-class subtraction `-[...]`.
+            '[' if class_depth == 0 || prev_hyphen => {
+                class_depth = class_depth.saturating_add(1);
+                at_class_start = true;
+                prev_hyphen = false;
+            }
+            '^' if at_class_start => {
+                prev_hyphen = false;
+            }
+            ']' if class_depth > 0 && !at_class_start => {
+                class_depth -= 1;
+                prev_hyphen = false;
+            }
+            _ => {
+                at_class_start = false;
+                prev_hyphen = class_depth > 0 && character == '-';
+            }
         }
     }
     out
+}
+
+/// Translates an XPath / XML Schema regular expression into Rust `regex`
+/// syntax, enforcing the supported XML Schema subset.
+///
+/// Specifically:
+/// - `\s` and `\S` expand to XML whitespace (`#x20`, `#x09`, `#x0A`, `#x0D`)
+///   instead of Unicode `White_Space` (which wrongly includes U+00A0).
+/// - Character-class subtraction `[base-[sub]]` (and `[^base-[sub]]`,
+///   including nested subtractions) translates to Rust's `[[base]--[sub]]`.
+/// - Unescaped `[` inside a class (other than `-[`), empty classes (`[]`,
+///   `[^]`), missing subtraction bases (`[-[a]]`), and `\s`/`\S` range
+///   endpoints (`[a-\s]`, `[\s-z]`) are rejected with `FORX0002`.
+fn translate_xpath_regex(pattern: &str) -> Result<String, String> {
+    let mut out = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => match chars.next() {
+                Some('s') => out.push_str("[ \t\n\r]"),
+                Some('S') => out.push_str("[^ \t\n\r]"),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            },
+            '[' => translate_char_class(&mut chars, &mut out)?,
+            other => out.push(other),
+        }
+    }
+    Ok(out)
+}
+
+/// The body of a character class translated so far, with what the next
+/// `-` needs to know about the item before it.
+#[derive(Default)]
+struct ClassBody {
+    text: String,
+    items: usize,
+    /// The previous item was `\s` or `\S`, which cannot start a range.
+    after_whitespace_escape: bool,
+    /// A `-` has opened a range whose upper endpoint has not been read yet.
+    pending_range: bool,
+}
+
+impl ClassBody {
+    /// Appends one complete item (a character, an escape, or a class).
+    fn push_item(&mut self, translated: &str, whitespace_escape: bool) {
+        self.text.push_str(translated);
+        self.items += 1;
+        self.pending_range = false;
+        self.after_whitespace_escape = whitespace_escape;
+    }
+
+    /// Writes the class, with any subtraction, to `out`.
+    fn finish(&self, negated: bool, subtracted: Option<&str>, out: &mut String) {
+        if subtracted.is_some() {
+            out.push('[');
+        }
+        out.push('[');
+        if negated {
+            out.push('^');
+        }
+        out.push_str(&self.text);
+        out.push(']');
+        if let Some(sub) = subtracted {
+            out.push_str("--");
+            out.push_str(sub);
+            out.push(']');
+        }
+    }
+}
+
+const WHITESPACE_RANGE_ENDPOINT: &str =
+    "character class escape \\s or \\S cannot be a range endpoint";
+
+fn translate_char_class(chars: &mut std::str::Chars<'_>, out: &mut String) -> Result<(), String> {
+    let negated = chars.as_str().starts_with('^');
+    if negated {
+        chars.next();
+    }
+    if chars.as_str().starts_with(']') {
+        return Err("empty character class or unescaped ']'".to_string());
+    }
+    let mut body = ClassBody::default();
+
+    while let Some(ch) = chars.next() {
+        match ch {
+            ']' => {
+                body.finish(negated, None, out);
+                return Ok(());
+            }
+            '[' => {
+                return Err("unescaped '[' inside character class".to_string());
+            }
+            '-' if chars.as_str().starts_with('[') => {
+                if body.items == 0 || body.pending_range {
+                    return Err(
+                        "character class subtraction requires a base class before '-['".to_string(),
+                    );
+                }
+                chars.next();
+                let mut sub = String::new();
+                translate_char_class(chars, &mut sub)?;
+                if chars.next() != Some(']') {
+                    return Err(
+                        "expected ']' immediately after character class subtraction".to_string()
+                    );
+                }
+                body.finish(negated, Some(&sub), out);
+                return Ok(());
+            }
+            '-' => {
+                let is_range = !body.pending_range
+                    && body.items > 0
+                    && !chars.as_str().starts_with(']')
+                    && !chars.as_str().starts_with("-[");
+                if is_range && body.after_whitespace_escape {
+                    return Err(WHITESPACE_RANGE_ENDPOINT.to_string());
+                }
+                let hyphen = if chars.as_str().starts_with('-') {
+                    "\\-"
+                } else {
+                    "-"
+                };
+                if is_range {
+                    body.text.push_str(hyphen);
+                    body.pending_range = true;
+                    body.after_whitespace_escape = false;
+                } else {
+                    body.push_item(hyphen, false);
+                }
+            }
+            '\\' => match chars.next() {
+                Some('s' | 'S') if body.pending_range => {
+                    return Err(WHITESPACE_RANGE_ENDPOINT.to_string());
+                }
+                Some('s') => body.push_item("[ \t\n\r]", true),
+                Some('S') => body.push_item("[^ \t\n\r]", true),
+                Some(other) => body.push_item(&format!("\\{other}"), false),
+                None => body.push_item("\\", false),
+            },
+            // Rust reserves the doubled `&&` and `~~` for class operations.
+            '&' if chars.as_str().starts_with('&') => body.push_item("\\&", false),
+            '~' if chars.as_str().starts_with('~') => body.push_item("\\~", false),
+            other => body.push_item(other.encode_utf8(&mut [0; 4]), false),
+        }
+    }
+    Err("unclosed '['".to_string())
 }
 
 /// Builds a regular expression from an XPath 2.0 pattern and flag string,
@@ -1860,11 +2070,14 @@ fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
 
     // Not the crate's extended mode: there `#` starts a comment, and
     // whitespace inside a character class is dropped.
-    let translated = if flags.contains('x') {
+    let without_ws = if flags.contains('x') {
         std::borrow::Cow::Owned(remove_pattern_whitespace(pattern))
     } else {
         std::borrow::Cow::Borrowed(pattern)
     };
+    let compile_error =
+        |error| format!("FORX0002: the regular expression {pattern:?} did not compile: {error}");
+    let translated = translate_xpath_regex(&without_ws).map_err(compile_error)?;
     let mut builder = regex::RegexBuilder::new(&translated);
     for flag in flags.chars() {
         match flag {
@@ -2064,6 +2277,12 @@ fn key_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value, Eval
         )));
     }
 
+    if let Some(item) = &context.context_item {
+        return Err(EvalError::new(format!(
+            "XTDE1270: key() requires a node context item, not a {}",
+            item.type_name()
+        )));
+    }
     let current_root = context.document.root_of(context.node);
     let mut found = Vec::new();
     args[1].for_each_key_value(context.document, |value| {
@@ -2083,7 +2302,13 @@ fn key_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value, Eval
 /// Nothing tells the crate which attributes have type ID, because DTDs are not
 /// processed, so `xml:id` and any attribute named `id` are treated as
 /// identifiers. Every DTD-less processor does something equivalent.
-fn id_function(args: &[Value], context: &EvalContext<'_>) -> Vec<NodeId> {
+fn id_function(args: &[Value], context: &EvalContext<'_>) -> Result<Vec<NodeId>, EvalError> {
+    if let Some(item) = &context.context_item {
+        return Err(EvalError::new(format!(
+            "XPTY0004: id() requires a node context item, not a {}",
+            item.type_name()
+        )));
+    }
     let document = context.document;
     let wanted: Vec<String> = match args.first() {
         Some(Value::NodeSet(nodes)) => nodes
@@ -2129,7 +2354,7 @@ fn id_function(args: &[Value], context: &EvalContext<'_>) -> Vec<NodeId> {
             }
         }
     }
-    found
+    Ok(found)
 }
 
 /// `substring()`, with XPath 1.0's one-based, rounding, NaN-tolerant indexing.
@@ -2592,7 +2817,7 @@ mod tests {
             &variables,
             &namespaces,
         );
-        assert!(id_function(&[], &context).is_empty());
+        assert!(id_function(&[], &context).unwrap().is_empty());
         assert_eq!(
             substring(
                 &[
@@ -3183,9 +3408,16 @@ mod tests {
         let ctx = EvalContext::new(&document, root, &variables, &namespaces)
             .with_version(XPathVersion::V3);
 
-        assert_eq!(id_function(&[Value::NodeSet(vec![root])], &ctx).len(), 1);
         assert_eq!(
-            id_function(&[Value::Sequence(vec![Item::String("a".into())])], &ctx).len(),
+            id_function(&[Value::NodeSet(vec![root])], &ctx)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            id_function(&[Value::Sequence(vec![Item::String("a".into())])], &ctx)
+                .unwrap()
+                .len(),
             1
         );
 

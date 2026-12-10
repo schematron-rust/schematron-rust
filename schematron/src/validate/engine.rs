@@ -15,9 +15,9 @@ use crate::schema::model::{Content, Let, LetValue, Pattern, Rule, SchemaModel};
 use crate::schema::Schema;
 use crate::xml::{Document, NodeId, NodeKind};
 use crate::xpath::{
-    evaluate, evaluate_boolean, pattern_work, with_work_budget, work_for_nodes, Axis, BinaryOp,
-    Documents, EvalContext, Expr, Item, Keys, NodeTest, PathExpr, PathStart, Step, Value,
-    Variables,
+    evaluate, evaluate_boolean, pattern_work, with_work_budget, with_work_policy, work_for_nodes,
+    work_policy, Axis, BinaryOp, Documents, EvalContext, Expr, Item, Keys, NodeTest, PathExpr,
+    PathStart, Step, Value, Variables, WorkPolicy, SHIPPED_WORK,
 };
 
 /// How many times validation may re-run to load documents `document()` asked
@@ -191,10 +191,15 @@ pub(crate) fn validate_streaming<R: std::io::Read>(
 
     let mut reader = crate::xml::StreamingReader::open(source)?;
 
+    // One allowance per pattern across the skeleton and all records, growing as
+    // each record arrives.
+    let mut work =
+        vec![pattern_work(input_nodes(reader.document(), reader.document().root())); active.len()];
+
     // The skeleton alone, before any record exists: catches a rule whose
     // context matches the document element itself or its own attributes —
-    // the only nodes that exist at this point. An ordinary `run_pattern`
-    // call already does exactly the right thing here.
+    // the only nodes that exist at this point. `claim_and_fire` shares the
+    // per-pattern work budget that subsequent records add to.
     {
         let run = Run {
             schema,
@@ -206,14 +211,15 @@ pub(crate) fn validate_streaming<R: std::io::Read>(
             time,
             options,
         };
-        for (pattern, out) in active.iter().zip(combined.iter_mut()) {
-            let fired = run_pattern(run, pattern, None, &mut variables, &mut failures)?;
+        // No cap check between patterns: a cap is refused above when more
+        // than one pattern is active.
+        for ((pattern, out), left) in active.iter().zip(combined.iter_mut()).zip(&mut work) {
+            let fired = with_work_budget(left, || {
+                claim_and_fire(run, pattern, None, &mut variables, &mut failures)
+            })?;
             out.rules.extend(fired.rules);
         }
     }
-
-    // One allowance per pattern across all records, growing as they arrive.
-    let mut work = vec![pattern_work(0); active.len()];
 
     while let Some(record) = reader.next_record()? {
         // Even after evaluation stops, malformed trailing XML is an error.
@@ -275,31 +281,16 @@ fn validate_loading_documents(
     let mut working = document.clone();
     let mut documents = Documents::new();
 
-    // Suppress `max_failures` during discovery passes so an unloaded document
-    // causing a transient failure does not cut off discovery of remaining URIs.
-    let mut discovery_options = options.clone();
-    discovery_options.max_failures = None;
-    let pass_options = if options.max_failures.is_some() {
-        &discovery_options
-    } else {
-        options
-    };
-
     // One root per resolved document, however it was asked for.
     let mut roots_by_origin: HashMap<String, (String, NodeId)> = HashMap::new();
 
     for _ in 0..MAX_DOCUMENT_PASSES {
         documents.clear_missing();
-        let outcome = validate_once(schema, &working, &documents, pass_options, time);
+        let outcome = validate_once(schema, &working, &documents, options, time);
 
         let wanted = documents.missing();
         if wanted.is_empty() {
-            return if options.max_failures.is_some() {
-                // Re-run once against the complete document set with the real cap.
-                validate_once(schema, &working, &documents, options, time)
-            } else {
-                outcome
-            };
+            return outcome;
         }
 
         // A pending document looks empty, so an evaluation can ask for one
@@ -318,6 +309,16 @@ fn validate_loading_documents(
             // first node for `document(uri, node-set)`.
             let (uri, requested) = request;
             let base = requested.as_deref().or_else(|| document.base_uri());
+            let rebased = schema.resolver().rebase(uri, base);
+            let origin = rebased.clone().unwrap_or_else(|| uri.clone());
+            // Requesting the primary document itself reuses `working.root()`
+            // rather than appending a duplicate copy into the arena.
+            if matches!(rebased.as_deref(), Some(resolved) if document.base_uri() == Some(resolved))
+            {
+                documents.insert(uri.clone(), requested.clone(), origin, working.root());
+                progressed = true;
+                continue;
+            }
             let loaded = schema.resolver().resolve(uri, base).and_then(|text| {
                 let parsed = Document::from_str(&text)?;
                 Ok((text, parsed))
@@ -329,9 +330,6 @@ fn validate_loading_documents(
                     continue;
                 }
             };
-            // What this document is *called*, for resolving anything it in
-            // turn refers to.
-            let rebased = schema.resolver().rebase(uri, base);
             // Only a resolver that names a document can say two requests are
             // for the same one, and the same text must have come back.
             let known = rebased
@@ -339,7 +337,6 @@ fn validate_loading_documents(
                 .and_then(|origin| roots_by_origin.get(origin))
                 .filter(|(seen, _)| *seen == text)
                 .map(|&(_, root)| root);
-            let origin = rebased.clone().unwrap_or_else(|| uri.clone());
             let root = known.unwrap_or_else(|| {
                 parsed.set_base_uri(origin.clone());
                 working.append_document(&parsed)
@@ -460,6 +457,7 @@ fn run_patterns_sequentially(
                 .options
                 .max_failures
                 .is_some_and(|limit| failures >= limit)
+                && run.documents.missing().is_empty()
             {
                 return Ok(out);
             }
@@ -503,33 +501,37 @@ fn run_patterns_in_parallel(
         .map(|(index, chunk)| (index * chunk_size, chunk))
         .collect();
 
+    // A worker starts with the shipped policy, not the caller's.
+    let policy = work_policy();
     let results = std::thread::scope(|scope| {
         let handles: Vec<_> = chunks
             .into_iter()
             .map(|(offset, chunk)| {
                 scope.spawn(move || {
-                    let mut out = Vec::new();
-                    for (index, pattern) in chunk.iter().enumerate() {
-                        // A fresh scope per pattern, from the shared base.
-                        let mut variables = variables.clone();
-                        let mut failures = 0;
-                        for (label, loaded) in pattern_targets(run, pattern, &variables)? {
-                            let target = loaded
-                                .map(|loaded| Target::merge(run, &loaded))
-                                .transpose()?;
-                            out.push((
-                                offset + index,
-                                run_pattern(
-                                    Target::scope(target.as_ref(), run),
-                                    pattern,
-                                    label,
-                                    &mut variables,
-                                    &mut failures,
-                                )?,
-                            ));
+                    with_work_policy(policy, || {
+                        let mut out = Vec::new();
+                        for (index, pattern) in chunk.iter().enumerate() {
+                            // A fresh scope per pattern, from the shared base.
+                            let mut variables = variables.clone();
+                            let mut failures = 0;
+                            for (label, loaded) in pattern_targets(run, pattern, &variables)? {
+                                let target = loaded
+                                    .map(|loaded| Target::merge(run, &loaded))
+                                    .transpose()?;
+                                out.push((
+                                    offset + index,
+                                    run_pattern(
+                                        Target::scope(target.as_ref(), run),
+                                        pattern,
+                                        label,
+                                        &mut variables,
+                                        &mut failures,
+                                    )?,
+                                ));
+                            }
                         }
-                    }
-                    Ok::<Vec<(usize, ActivePattern)>, Error>(out)
+                        Ok::<Vec<(usize, ActivePattern)>, Error>(out)
+                    })
                 })
             })
             .collect();
@@ -548,6 +550,29 @@ fn run_patterns_in_parallel(
     }
     ordered.sort_by_key(|(index, _)| *index);
     Ok(ordered.into_iter().map(|(_, pattern)| pattern).collect())
+}
+
+impl Schema {
+    /// The shipped work allowance per pattern: a fixed part and a part per node.
+    ///
+    /// Not a tuning knob: for the crate's own tests, which pin these values.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn shipped_work_allowance() -> (u64, u64) {
+        (SHIPPED_WORK.fixed, SHIPPED_WORK.per_node)
+    }
+
+    /// Runs `body` with every validation on this thread, and the worker
+    /// threads it starts, allowing `fixed` plus `per_node` work for each node
+    /// instead of [`Schema::shipped_work_allowance`].
+    ///
+    /// Not a tuning knob: it lets the crate's own tests reach the
+    /// whole-document work boundaries with small fixtures, through the same
+    /// validation paths.
+    #[doc(hidden)]
+    pub fn with_scaled_work_allowance<T>(fixed: u64, per_node: u64, body: impl FnOnce() -> T) -> T {
+        with_work_policy(WorkPolicy { fixed, per_node }, body)
+    }
 }
 
 fn worker_result<T>(result: std::thread::Result<Result<T>>) -> Result<T> {
@@ -736,8 +761,16 @@ fn pattern_targets(
             .collect(),
         Value::Sequence(items) => items
             .iter()
-            .map(|item| item.to_xpath_string(document))
-            .collect(),
+            .map(|item| {
+                if matches!(item, crate::xpath::Item::Function(_)) {
+                    return Err(Error::xpath_eval(
+                        format!("pattern/@documents: {source}"),
+                        "FOTY0013: cannot atomize a function item in pattern/@documents",
+                    ));
+                }
+                Ok(item.to_xpath_string(document))
+            })
+            .collect::<Result<Vec<_>>>()?,
         other => vec![other.to_xpath_string(document)],
     };
 
@@ -776,22 +809,28 @@ struct Target {
 impl Target {
     fn merge(run: Run<'_>, loaded: &LoadedTarget) -> Result<Self> {
         let mut document = run.document.clone();
-        let root = document.append_document(&loaded.document);
         // The target's URI becomes the static base of the run. A node still
         // resolves against its own document, so record the instance's first.
         let instance_base = document.base_uri().map(ToString::to_string);
-        document.set_root_base(run.document.root(), instance_base);
-        document.set_root_base(root, Some(loaded.origin.clone()));
+        document.set_root_base(run.document.root(), instance_base.clone());
+        let root = if instance_base.as_deref() == Some(loaded.origin.as_str()) {
+            run.document.root()
+        } else if let Some(existing) = run.documents.root_for_origin(&loaded.origin) {
+            existing
+        } else {
+            let root = document.append_document(&loaded.document);
+            document.set_root_base(root, Some(loaded.origin.clone()));
+            root
+        };
         document.set_base_uri(loaded.origin.clone());
         // Retained variables can reach the instance, so it is indexed too.
-        let keys = build_keys_for_roots(
-            run.schema,
-            &document,
-            [root, run.document.root()]
-                .into_iter()
-                .chain(run.documents.roots()),
-            run.time,
-        )?;
+        let mut key_roots = vec![root];
+        for extra in std::iter::once(run.document.root()).chain(run.documents.roots()) {
+            if !key_roots.contains(&extra) {
+                key_roots.push(extra);
+            }
+        }
+        let keys = build_keys_for_roots(run.schema, &document, key_roots, run.time)?;
         Ok(Self {
             document,
             root,
@@ -880,7 +919,9 @@ fn claim_and_fire(
         if options.record_fired_rules || !fired.assertions.is_empty() {
             active.rules.push(fired);
         }
-        if options.max_failures.is_some_and(|limit| *failures >= limit) {
+        if options.max_failures.is_some_and(|limit| *failures >= limit)
+            && run.documents.missing().is_empty()
+        {
             break;
         }
     }
@@ -956,7 +997,9 @@ fn run_pattern_scoped_to_record(
         if options.record_fired_rules || !fired.assertions.is_empty() {
             active.rules.push(fired);
         }
-        if options.max_failures.is_some_and(|limit| *failures >= limit) {
+        if options.max_failures.is_some_and(|limit| *failures >= limit)
+            && run.documents.missing().is_empty()
+        {
             break;
         }
     }
@@ -1205,7 +1248,9 @@ fn fire_rule(
             properties,
         });
 
-        if options.max_failures.is_some_and(|limit| *failures >= limit) {
+        if options.max_failures.is_some_and(|limit| *failures >= limit)
+            && run.documents.missing().is_empty()
+        {
             break;
         }
     }

@@ -13,7 +13,9 @@ use std::path::Path;
 use std::rc::Rc;
 
 use super::document::Document;
-use super::lexical::{check_declaration, is_name, is_ncname, is_xml_char};
+use super::lexical::{
+    check_declaration, check_declared_encoding, is_name, is_ncname, is_xml_char, ExpectedEncoding,
+};
 use super::node::{NodeData, NodeId, NodeKind, QName, XMLNS_NAMESPACE, XML_NAMESPACE};
 use crate::error::{Error, Result};
 
@@ -581,28 +583,38 @@ fn add_path(error: Error, path: &Path) -> Error {
     }
 }
 
+/// Extracts the interior of a leading `<?xml ...?>` declaration, if one is
+/// present at byte 0 of decoded text.
+fn leading_declaration(source: &str) -> Option<&str> {
+    let rest = source.strip_prefix("<?")?;
+    let (raw, _) = rest.split_once("?>")?;
+    let tail = raw.strip_prefix("xml")?;
+    (tail.is_empty() || tail.starts_with(super::is_xml_space)).then_some(raw)
+}
+
 /// Transcodes input bytes into a UTF-8 string.
 ///
-/// Only UTF-8 and UTF-16 are recognised, by byte order mark. Anything else is
-/// treated as UTF-8, which is correct for the ASCII-compatible encodings and
-/// an explicit error for the rest.
+/// Only UTF-8 and UTF-16 are recognised, by byte order mark, and any leading
+/// `<?xml ... encoding="..."?>` declaration must match the detected encoding.
 pub(crate) fn decode_bytes(bytes: &[u8]) -> Result<String> {
     let parse_error = |message: String| Error::XmlParse {
         line: 1,
         column: 1,
         message,
     };
-    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+    let (decoded, detected) = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         let rest = &bytes[3..];
         if rest.starts_with(&[0xEF, 0xBB, 0xBF]) {
             return Err(parse_error(
                 "document has a duplicate UTF-8 byte-order mark".to_string(),
             ));
         }
-        return String::from_utf8(rest.to_vec())
-            .map_err(|e| parse_error(format!("invalid UTF-8: {e}")));
-    }
-    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        (
+            String::from_utf8(rest.to_vec())
+                .map_err(|e| parse_error(format!("invalid UTF-8: {e}")))?,
+            ExpectedEncoding::Utf8,
+        )
+    } else if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
         let big_endian = bytes[0] == 0xFE;
         let body = &bytes[2..];
         if !body.len().is_multiple_of(2) {
@@ -622,9 +634,27 @@ pub(crate) fn decode_bytes(bytes: &[u8]) -> Result<String> {
                 }
             })
             .collect();
-        return String::from_utf16(&units).map_err(|e| parse_error(format!("invalid UTF-16: {e}")));
+        let expected = if big_endian {
+            ExpectedEncoding::Utf16Be
+        } else {
+            ExpectedEncoding::Utf16Le
+        };
+        (
+            String::from_utf16(&units).map_err(|e| parse_error(format!("invalid UTF-16: {e}")))?,
+            expected,
+        )
+    } else {
+        (
+            String::from_utf8(bytes.to_vec())
+                .map_err(|e| parse_error(format!("invalid UTF-8: {e}")))?,
+            ExpectedEncoding::Utf8,
+        )
+    };
+    if let Some(raw) = leading_declaration(&decoded) {
+        let declared = check_declaration(raw).map_err(parse_error)?;
+        check_declared_encoding(declared, detected).map_err(parse_error)?;
     }
-    String::from_utf8(bytes.to_vec()).map_err(|e| parse_error(format!("invalid UTF-8: {e}")))
+    Ok(decoded)
 }
 
 /// Opens an element: declares its namespaces, creates the node, then attaches
@@ -741,7 +771,13 @@ pub(crate) fn handle_event(
         // crate does no DTD processing, and says so plainly rather than
         // half-honouring it. See spec/conformance/.
         Event::Decl(declaration) => {
-            check_declaration(&declaration).map_err(|m| builder.error(position, m))?;
+            let declared =
+                check_declaration(&declaration).map_err(|m| builder.error(position, m))?;
+            let expected = match builder.source {
+                PositionSource::WholeDocument(_) => ExpectedEncoding::DecodedStr,
+                PositionSource::Streaming(_) => ExpectedEncoding::Utf8,
+            };
+            check_declared_encoding(declared, expected).map_err(|m| builder.error(position, m))?;
             builder.prolog_started = true;
         }
         Event::DocType(_) => {
@@ -805,22 +841,7 @@ pub(crate) fn handle_event(
         Event::PI(pi) => {
             builder.prolog_started = true;
             let raw = normalize_line_ends(pi.as_ref()).into_owned();
-            let (target, content) = match raw.find(super::is_xml_space) {
-                Some(i) => (
-                    raw[..i].to_string(),
-                    raw[i..].trim_start_matches(super::is_xml_space).to_string(),
-                ),
-                None => (raw.clone(), String::new()),
-            };
-            if !is_name(&target) || target.eq_ignore_ascii_case("xml") {
-                return Err(builder.error(
-                    position,
-                    format!("invalid processing instruction target {target:?}"),
-                ));
-            }
-            let id = builder.push_node(NodeKind::ProcessingInstruction, parent);
-            builder.doc.nodes[id.0].name = Some(QName::local(target));
-            builder.doc.nodes[id.0].value = content;
+            push_processing_instruction(builder, parent, position, &raw)?;
         }
 
         // quick-xml 0.38+ reports every entity/character reference in
@@ -840,6 +861,33 @@ pub(crate) fn handle_event(
         }
     }
     Ok(EventOutcome::Continue)
+}
+
+/// Adds a processing instruction, given its text between `<?` and `?>`,
+/// after checking its target.
+fn push_processing_instruction(
+    builder: &mut Builder<'_>,
+    parent: NodeId,
+    position: usize,
+    raw: &str,
+) -> Result<()> {
+    let (target, content) = match raw.find(super::is_xml_space) {
+        Some(i) => (
+            raw[..i].to_string(),
+            raw[i..].trim_start_matches(super::is_xml_space).to_string(),
+        ),
+        None => (raw.to_string(), String::new()),
+    };
+    if !is_name(&target) || target.eq_ignore_ascii_case("xml") {
+        return Err(builder.error(
+            position,
+            format!("invalid processing instruction target {target:?}"),
+        ));
+    }
+    let id = builder.push_node(NodeKind::ProcessingInstruction, parent);
+    builder.doc.nodes[id.0].name = Some(QName::local(target));
+    builder.doc.nodes[id.0].value = content;
+    Ok(())
 }
 
 fn parse(source: &str) -> Result<Document> {
@@ -1068,6 +1116,59 @@ mod tests {
             document.string_value(document.document_element().unwrap()),
             "z"
         );
+
+        let encode_utf16 = |s: &str, big: bool| {
+            let mut out = if big {
+                vec![0xFE, 0xFF]
+            } else {
+                vec![0xFF, 0xFE]
+            };
+            for unit in s.encode_utf16() {
+                out.extend_from_slice(&if big {
+                    unit.to_be_bytes()
+                } else {
+                    unit.to_le_bytes()
+                });
+            }
+            out
+        };
+        assert!(decode_bytes(&encode_utf16(
+            "<?xml version='1.0' encoding='UTF-16'?><r/>",
+            false
+        ))
+        .is_ok());
+        assert!(decode_bytes(&encode_utf16(
+            "<?xml version='1.0' encoding='UTF-16LE'?><r/>",
+            false
+        ))
+        .is_ok());
+        assert!(decode_bytes(&encode_utf16(
+            "<?xml version='1.0' encoding='UTF-16BE'?><r/>",
+            true
+        ))
+        .is_ok());
+        assert!(decode_bytes(&encode_utf16(
+            "<?xml version='1.0' encoding='UTF-8'?><r/>",
+            false
+        ))
+        .is_err());
+        assert!(decode_bytes(&encode_utf16(
+            "<?xml version='1.0' encoding='UTF-16BE'?><r/>",
+            false
+        ))
+        .is_err());
+        assert!(decode_bytes(&encode_utf16(
+            "<?xml version='1.0' encoding='UTF-16LE'?><r/>",
+            true
+        ))
+        .is_err());
+        assert!(decode_bytes(b"<?xml version='1.0' encoding='UTF-8'?><r/>").is_ok());
+        assert!(decode_bytes(b"<?xml version='1.0' encoding='UTF-16'?><r/>").is_err());
+        assert!(decode_bytes(b"<?xml version='1.0' encoding='ISO-8859-1'?><r/>").is_err());
+        assert!(decode_bytes(b"<?xml?><r/>").is_err());
+        assert!(Document::from_str("<?xml version='1.0' encoding='ISO-8859-1'?><r/>").is_err());
+        assert!(Document::from_str("<?xml-stylesheet href='s.xsl'?><r/>").is_ok());
+        assert!(Document::from_str("<?xml?><r/>").is_err());
     }
 
     #[test]

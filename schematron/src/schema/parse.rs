@@ -171,30 +171,47 @@ impl Parser<'_> {
         for child in self.elements(node) {
             let name = self.local_name(child);
             match name.as_str() {
-                "title" => model.title = Some(self.plain_text(child)),
+                "title" => model.title = Some(self.plain_text(child, "schema/title")?),
                 "ns" => model.namespaces.push(self.ns(child)?),
                 "let" => model.lets.push(self.binding(child, "schema")?),
                 "phase" => model.phases.push(self.phase(child)?),
-                "key" => model.keys.push(Key {
-                    name: self.required_attribute(child, "name", "schema/key")?,
-                    match_pattern: self.required_attribute(child, "match", "schema/key")?,
-                    use_expression: self.required_attribute(child, "use", "schema/key")?,
-                }),
+                "key" => {
+                    self.reject_schematron_children(child, "key", "schema/key")?;
+                    model.keys.push(Key {
+                        name: self.required_attribute(child, "name", "schema/key")?,
+                        match_pattern: self.required_attribute(child, "match", "schema/key")?,
+                        use_expression: self.required_attribute(child, "use", "schema/key")?,
+                    });
+                }
                 "pattern" => {
                     let index = model.patterns.len();
                     model.patterns.push(self.pattern(child, index)?);
                 }
                 "diagnostics" => {
                     for diagnostic in self.elements(child) {
-                        if self.local_name(diagnostic) == "diagnostic" {
-                            model.diagnostics.push(self.diagnostic(diagnostic)?);
+                        match self.local_name(diagnostic).as_str() {
+                            "diagnostic" => model.diagnostics.push(self.diagnostic(diagnostic)?),
+                            other => {
+                                return Err(Error::schema(
+                                    other,
+                                    Some("diagnostics".into()),
+                                    format!("<{other}> is not allowed inside <diagnostics>"),
+                                ))
+                            }
                         }
                     }
                 }
                 "properties" => {
                     for property in self.elements(child) {
-                        if self.local_name(property) == "property" {
-                            model.properties.push(self.property(property)?);
+                        match self.local_name(property).as_str() {
+                            "property" => model.properties.push(self.property(property)?),
+                            other => {
+                                return Err(Error::schema(
+                                    other,
+                                    Some("properties".into()),
+                                    format!("<{other}> is not allowed inside <properties>"),
+                                ))
+                            }
                         }
                     }
                 }
@@ -229,6 +246,7 @@ impl Parser<'_> {
     }
 
     fn ns(&self, node: NodeId) -> Result<Ns> {
+        self.reject_schematron_children(node, "ns", "schema/ns")?;
         Ok(Ns {
             prefix: self.required_attribute(node, "prefix", "schema/ns")?,
             uri: self.required_attribute(node, "uri", "schema/ns")?,
@@ -236,9 +254,13 @@ impl Parser<'_> {
     }
 
     fn binding(&self, node: NodeId, location: &str) -> Result<Let> {
-        let name = self.required_attribute(node, "name", &format!("{location}/let"))?;
+        let let_location = format!("{location}/let");
+        let name = self.required_attribute(node, "name", &let_location)?;
         let value = match self.attribute(node, "value") {
-            Some(expression) => LetValue::Expression(expression),
+            Some(expression) => {
+                self.reject_schematron_children(node, "let", &let_location)?;
+                LetValue::Expression(expression)
+            }
             None => LetValue::Content(self.content(node)?),
         };
         Ok(Let { name, value })
@@ -253,9 +275,12 @@ impl Parser<'_> {
         };
         for child in self.elements(node) {
             match self.local_name(child).as_str() {
-                "active" => phase
-                    .actives
-                    .push(self.required_attribute(child, "pattern", &location)?),
+                "active" => {
+                    self.reject_schematron_children(child, "active", &location)?;
+                    phase
+                        .actives
+                        .push(self.required_attribute(child, "pattern", &location)?);
+                }
                 "let" => phase.lets.push(self.binding(child, &location)?),
                 "p" => phase.paragraphs.push(self.paragraph(child)?),
                 other => {
@@ -303,13 +328,16 @@ impl Parser<'_> {
 
         for child in self.elements(node) {
             match self.local_name(child).as_str() {
-                "title" => pattern.title = Some(self.plain_text(child)),
+                "title" => {
+                    pattern.title = Some(self.plain_text(child, &format!("{location}/title"))?);
+                }
                 "let" => pattern.lets.push(self.binding(child, &location)?),
                 "rule" => {
                     let rule_index = pattern.rules.len();
                     pattern.rules.push(self.rule(child, &location, rule_index)?);
                 }
                 "param" => {
+                    self.reject_schematron_children(child, "param", &location)?;
                     let name = self.required_attribute(child, "name", &location)?;
                     if name.is_empty() {
                         return Err(Error::schema(
@@ -402,6 +430,7 @@ impl Parser<'_> {
                     &location,
                 )?)),
                 "extends" => {
+                    self.reject_schematron_children(child, "extends", &location)?;
                     let target = self.attribute(child, "rule").ok_or_else(|| {
                         Error::schema(
                             "extends",
@@ -491,12 +520,28 @@ impl Parser<'_> {
                 }
                 NodeKind::Element if self.is_schematron(child) => {
                     match self.local_name(child).as_str() {
-                        "value-of" => out.push(Content::ValueOf {
-                            select: self.attribute(child, "select").unwrap_or_default(),
-                        }),
-                        "name" => out.push(Content::Name {
-                            path: self.attribute(child, "path"),
-                        }),
+                        "value-of" => {
+                            let container = self.local_name(node);
+                            self.reject_schematron_children(
+                                child,
+                                "value-of",
+                                &format!("<{container}>/value-of"),
+                            )?;
+                            out.push(Content::ValueOf {
+                                select: self.attribute(child, "select").unwrap_or_default(),
+                            });
+                        }
+                        "name" => {
+                            let container = self.local_name(node);
+                            self.reject_schematron_children(
+                                child,
+                                "name",
+                                &format!("<{container}>/name"),
+                            )?;
+                            out.push(Content::Name {
+                                path: self.attribute(child, "path"),
+                            });
+                        }
                         "emph" => out.push(Content::Emph(self.content(child)?)),
                         "span" => out.push(Content::Span {
                             class: self.attribute(child, "class"),
@@ -532,9 +577,45 @@ impl Parser<'_> {
         Ok(out)
     }
 
-    /// The plain text of an element, for titles.
-    fn plain_text(&self, node: NodeId) -> String {
-        self.document.string_value(node).trim().to_string()
+    /// Rejects any Schematron-namespace child element inside a leaf element.
+    fn reject_schematron_children(
+        &self,
+        node: NodeId,
+        element: &str,
+        location: &str,
+    ) -> Result<()> {
+        if let Some(child) = self.elements(node).into_iter().next() {
+            let other = self.local_name(child);
+            return Err(Error::schema(
+                other.clone(),
+                Some(location.to_string()),
+                format!("<{other}> is not allowed inside <{element}>"),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Ensures a `<title>` contains only text, `<dir>`, and foreign elements.
+    fn check_title_children(&self, node: NodeId, location: &str) -> Result<()> {
+        for child in self.elements(node) {
+            match self.local_name(child).as_str() {
+                "dir" => self.check_title_children(child, location)?,
+                other => {
+                    return Err(Error::schema(
+                        other,
+                        Some(location.to_string()),
+                        format!("<{other}> is not allowed inside <title>"),
+                    ))
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The plain text of a `<title>` element.
+    fn plain_text(&self, node: NodeId, location: &str) -> Result<String> {
+        self.check_title_children(node, location)?;
+        Ok(self.document.string_value(node).trim().to_string())
     }
 }
 
@@ -761,8 +842,8 @@ mod tests {
                      <report test="true()" id="a" flag="error" role="fatal" subject="." diagnostics="d" properties="prop">Before <h:b>foreign</h:b> <title>nested</title><!-- note --><?check now?> <emph>bold</emph> <span class="s">span</span> <dir value="ltr">left</dir> <name path="@id"/> <value-of/>.</report>
                    </rule>
                  </pattern>
-                 <diagnostics><title>ignored</title><diagnostic id="d" xml:lang="fr" role="detail">detail</diagnostic></diagnostics>
-                 <properties><title>ignored</title><property id="prop" role="r" scheme="urn:s">value</property></properties>
+                 <diagnostics><h:note>ignored</h:note><diagnostic id="d" xml:lang="fr" role="detail">detail</diagnostic></diagnostics>
+                 <properties><h:note>ignored</h:note><property id="prop" role="r" scheme="urn:s">value</property></properties>
                </schema>"#,
         );
         assert_eq!(m.paragraphs[0].id.as_deref(), Some("intro"));

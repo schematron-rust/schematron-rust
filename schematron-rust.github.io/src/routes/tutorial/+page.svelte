@@ -8,10 +8,6 @@
 
 <svelte:head>
   <title>{data.title}</title>
-  <meta
-    name="description"
-    content="Write your first Schematron schema: assert and report, first-matching-rule, namespaces, variables, diagnostics, phases, and the two ways a schema silently does nothing."
-  />
 </svelte:head>
 
 <div class="page-header">

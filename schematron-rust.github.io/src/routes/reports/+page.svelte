@@ -21,10 +21,6 @@
 
 <svelte:head>
   <title>{data.title}</title>
-  <meta
-    name="description"
-    content="One validation run, three renderings: SVRL for other Schematron tooling, JSON that keeps the tree structure, and text for a person. Plus reading SVRL back."
-  />
 </svelte:head>
 
 <div class="page-header">

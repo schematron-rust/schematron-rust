@@ -138,8 +138,8 @@ Match the surrounding code. Specifically:
 - Do not add dependencies without a stated reason, and list each new direct
   one in the [cryptography inventory](../spec/post-quantum-cryptography/inventory.md).
   The crate currently depends
-  on `quick-xml`, `thiserror`, and `regex` (XPath 2.0's `matches()` and
-  `replace()`), plus `serde`/`serde_json`/`clap` behind default features.
+  on `quick-xml`, `thiserror`, `regex` (XPath 2.0's `matches()` and
+  `replace()`), and `rust_decimal` (exact `xs:decimal` and `xs:integer`), plus `serde`/`serde_json`/`clap` behind default features.
 - Do not "fix" XPath 1.0's surprising semantics. Existential node-set
   comparison, NaN-yielding conversions, and the no-exponent number format are
   correct and deliberate.

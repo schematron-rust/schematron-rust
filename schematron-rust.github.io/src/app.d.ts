@@ -11,6 +11,12 @@ declare global {
        * one value, not three copies. See AGENTS.md's "Working rules".
        */
       title: string;
+      /**
+       * The page's summary. `+layout.svelte` writes it as both
+       * `<meta name="description">` and `og:description`, so a share card
+       * and a search result say the same thing.
+       */
+      description: string;
     }
     // interface PageState {}
     // interface Platform {}

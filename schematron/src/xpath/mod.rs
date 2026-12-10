@@ -75,9 +75,11 @@ pub use context::{Documents, EvalContext, Keys, Namespaces, Variables};
 pub use eval::{evaluate, EvalError};
 pub(crate) use eval::{evaluate_boolean, matches_node_test};
 pub(crate) use eval::{pattern_work, with_work_budget, work_for_nodes};
+pub(crate) use eval::{with_work_policy, work_policy, WorkPolicy, SHIPPED_WORK};
 pub use functions::{
     check_function, check_regex, function_names, function_names_v2, function_names_v3,
 };
+pub(crate) use parser::parse_with_flags;
 pub use parser::{parse, ParseError, MAX_RECURSION_DEPTH};
 /// The exact decimal held by [`NumericType::Integer`] and
 /// [`NumericType::Decimal`], re-exported so a caller need not depend on

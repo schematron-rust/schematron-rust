@@ -135,7 +135,9 @@ touching the implementation (`src/xml/streaming.rs`, `src/validate/engine.rs`):
   UTF-16 byte-order mark and transcodes; streaming does not, because doing
   so would mean decoding the whole input up front — exactly the cost this
   feature exists to avoid. A UTF-16 document needs ordinary, non-streaming
-  validation.
+  validation. Streaming accepts an optional UTF-8 byte-order mark even when it
+  is split across reads, and rejects a duplicate UTF-8 BOM or a non-UTF-8
+  `encoding` declaration.
 - **Parse errors report a byte-tracked line and column, computed
   incrementally** rather than by scanning a buffered whole source, since
   streaming never has one; the numbers mean the same thing either way.

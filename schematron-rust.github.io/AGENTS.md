@@ -19,7 +19,7 @@ implementation. See [index.md](index.md) for the human-oriented overview.
 - **Contact**: Joel Parker Henderson (joel@joelparkerhenderson.com)
 - **Node**: 26+ (`package.json`'s `engines`, `.tool-versions`, and
   `.github/workflows/deploy.yml`'s `node-version` all say so — keep the
-  three in step). `@types/node` is pinned to match (`^26.2.0`); an older
+  three in step). `@types/node` is pinned to the same major (`^26`); an older
   Node satisfies neither the type declarations nor `pnpm`, which uses a
   regex syntax unsupported before Node 20.
 
@@ -122,7 +122,7 @@ on `<html>` — no stylesheet swap, no per-switch network request, no wait.
 are preloaded, and an accepted cost of this recipe, not a bug; don't try to
 suppress it.
 
-`src/app.html` carries an inline script that resolves the theme (storage,
+`src/app.html` loads a blocking script, `static/assets/theme-init.js`, that resolves the theme (storage,
 then `prefers-color-scheme`) and sets `data-theme` on `<html>` *before* any
 stylesheet loads. This one still matters even with both themes preloaded:
 without the attribute set, **neither** theme's `[data-theme="…"]` selector
@@ -176,8 +176,10 @@ flash, not just the wrong theme. Keep its `storageKey` value
   shared page's mailto subject and native-share-sheet title name the actual
   page, not a fixed site name. Don't hardcode a `<title>` string directly in
   a `+page.svelte` again; that's the drift this convention exists to
-  prevent. `<meta name="description">` stays page-local in `+page.svelte`,
-  not part of this convention.
+  prevent. The page summary works the same way: `+page.ts` also returns
+  `description`, and `+layout.svelte` writes it once as both
+  `<meta name="description">` and `og:description`. Don't add either tag to
+  a `+page.svelte`.
 - Code samples go in a Lily `CodeBlock`, which renders the `<pre>` itself, so
   give it a bare `<code>` child. A caption goes before the block, not inside it
   (its whitespace would be preserved). Put the sample
@@ -189,9 +191,27 @@ flash, not just the wrong theme. Keep its `storageKey` value
     <code>{`schematron --schema rules.sch data.xml`}</code>
   </CodeBlock>
   ```
-- No client-side JavaScript beyond what SvelteKit emits. The site works with
+- No client-side JavaScript beyond what SvelteKit emits, plus the theme
+  bootstrap `static/assets/theme-init.js`. The site works with
   scripting disabled; interactive disclosure uses native `<details>` via Lily's
   `Details`.
+
+## Content Security Policy
+
+`vite.config.ts` sets `csp` with `mode: 'hash'`. Every page is prerendered,
+so SvelteKit writes the policy into each page as a `<meta http-equiv>` tag and
+hashes the inline script it emits to start the app. Consequences:
+
+- **No inline `<script>` of your own**, in `app.html` or a component: it is
+  not hashed, so the browser refuses it. Put it in a file under
+  `static/assets/` and load it with `src` — which is why the theme bootstrap
+  is `static/assets/theme-init.js`.
+- **No third-party origin** for scripts, styles, images, fonts or fetches.
+  Everything is `'self'`; links to other sites are fine, embeds are not.
+- `style-src` keeps `'unsafe-inline'` for the `style="…"` attributes some
+  pages use. SvelteKit adds no style hashes while it is there.
+- A `<meta>` policy cannot set `frame-ancestors` or reporting; GitHub Pages
+  sends no headers we control.
 
 ## Gates
 

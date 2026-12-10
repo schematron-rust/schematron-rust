@@ -625,8 +625,11 @@ fn function_lookup_with_an_arity_too_large_for_any_function_finds_none() {
 
 #[test]
 fn a_predicate_inside_a_simple_map_sees_the_node_not_the_mapped_item() {
-    // Inside `//a[...]`, `.` is the `a` node, never the string being mapped.
-    assert!(check("'s' ! count(//a[. = 'x']) = 1", "<a>x</a>"));
+    // Inside `$doc//a[...]`, `.` is the `a` node, never the string being mapped.
+    assert!(check(
+        "let $doc := (/) return 's' ! count($doc//a[. = 'x']) = 1",
+        "<a>x</a>"
+    ));
 }
 
 #[test]

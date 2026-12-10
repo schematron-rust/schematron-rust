@@ -182,15 +182,12 @@ impl Item {
 
     /// The item's string value.
     ///
-    /// A function item has none — atomizing one is a type error in real
-    /// XPath 3.0 (`err:FOTY0013`) — but this method cannot itself raise:
-    /// it is called throughout the engine as a total conversion. The call
-    /// sites that matter (`string()`, `concat()`, and the value/general
-    /// comparisons, via [`Item::type_name`] feeding their existing
-    /// type-mismatch error) reject a function item explicitly before
-    /// reaching here; this fallback exists only for the few that don't,
-    /// and an empty string is the least surprising thing to return rather
-    /// than inventing one. See `spec/xpath3/`.
+    /// A function item has none — inside XPath evaluation, atomizing or
+    /// stringifying one raises `FOTY0013` / `FOTY0014`. This method is retained
+    /// as a total helper for Rust callers inspecting returned values; its
+    /// empty-string fallback is never exposed to XPath expressions because
+    /// every atomizing site rejects a function item first. See
+    /// `spec/xpath3/`.
     #[must_use]
     pub fn to_xpath_string(&self, document: &Document) -> String {
         match self {
@@ -449,14 +446,21 @@ impl Value {
     ///
     /// A node-set, a boolean, a number and a string obviously hold none; a
     /// sequence might, since [`Item::Function`] is unreachable any other
-    /// way. Used to reject a function item explicitly at the handful of
-    /// atomization call sites that matter — `string()`, `concat()`, and
-    /// general comparison — rather than letting it reach
-    /// [`Item::to_xpath_string`]'s or [`Item::to_number`]'s silent
-    /// fallback. See those methods' doc comments for the fuller account.
+    /// way.
     #[must_use]
     pub fn contains_function_item(&self) -> bool {
         matches!(self, Value::Sequence(items) if items.iter().any(|item| matches!(item, Item::Function(_))))
+    }
+
+    /// Rejects a function item passed to an XPath operation that atomizes its
+    /// input (`err:FOTY0013`).
+    pub(crate) fn reject_function_item(&self, operation: &str) -> Result<(), EvalError> {
+        if self.contains_function_item() {
+            return Err(EvalError::new(format!(
+                "FOTY0013: cannot atomize a function item in {operation}"
+            )));
+        }
+        Ok(())
     }
 
     /// The sequence's items, or `None` for the other types.

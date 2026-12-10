@@ -213,8 +213,8 @@ impl Duration {
                         out.push_str(&format!("{minutes}M"));
                     }
                     if seconds != 0.0 {
-                        // `Display` prints a whole `f64` without a fraction.
-                        out.push_str(&format!("{seconds}S"));
+                        out.push_str(&super::value::format_number(seconds));
+                        out.push('S');
                     }
                 } else if days == 0.0 {
                     out.push_str("T0S");
@@ -391,13 +391,33 @@ fn split_month_index(year: i64, month: u32, months: i64) -> (i128, i128) {
 /// `None` when the instant, or the result, cannot be represented exactly.
 #[must_use]
 pub fn add_seconds(temporal: &Temporal, seconds: f64) -> Option<Temporal> {
-    // `unwrap_or(UTC_OFFSET_MINUTES)`: a value with no timezone is read as UTC (XPath 2.0, F&O 9.3).
-    let offset = f64::from(temporal.offset_minutes().unwrap_or(UTC_OFFSET_MINUTES)) * 60.0;
-    let shifted = from_unix_seconds(temporal.kind(), temporal.to_seconds()? + seconds + offset)?;
-    Some(Temporal {
-        offset_minutes: temporal.offset_minutes(),
-        ..shifted
-    })
+    if !seconds.is_finite() {
+        return None;
+    }
+    let (utc_minutes, sec) = temporal.normalized_instant_in(UTC_OFFSET_MINUTES)?;
+    let offset = temporal.offset_minutes().unwrap_or(UTC_OFFSET_MINUTES);
+    let whole_minutes_f = (seconds / 60.0).trunc();
+    let whole_minutes = numeric::f64_to_i64(whole_minutes_f)?;
+    // Both parts are less than a minute, so at most one minute carries.
+    let mut second = sec + (seconds - whole_minutes_f * 60.0);
+    let mut carry_minutes = 0_i128;
+    if second < 0.0 {
+        second += 60.0;
+        carry_minutes = -1;
+    }
+    // Also catches a tiny negative remainder that rounded up to 60 above.
+    if second >= 60.0 {
+        second -= 60.0;
+        carry_minutes += 1;
+    }
+    let local_minutes =
+        utc_minutes + i128::from(offset) + i128::from(whole_minutes) + carry_minutes;
+    from_local_minutes_and_seconds(
+        temporal.kind(),
+        local_minutes,
+        second,
+        temporal.offset_minutes(),
+    )
 }
 
 /// The offset of UTC, in minutes: how a value with no timezone is read.
@@ -433,13 +453,15 @@ pub fn adjust_to_timezone(temporal: &Temporal, new_offset: Option<i32>) -> Optio
             offset_minutes: None,
             ..*temporal
         }),
-        (Some(_), Some(new)) => temporal
-            .to_seconds()
-            .and_then(|instant| from_unix_seconds(temporal.kind, instant + f64::from(new) * 60.0))
-            .map(|shifted| Temporal {
-                offset_minutes: Some(new),
-                ..shifted
-            }),
+        (Some(_), Some(new)) => {
+            let (utc_minutes, second) = temporal.normalized_instant_in(UTC_OFFSET_MINUTES)?;
+            from_local_minutes_and_seconds(
+                temporal.kind,
+                utc_minutes + i128::from(new),
+                second,
+                Some(new),
+            )
+        }
     }
 }
 
@@ -687,6 +709,19 @@ impl Temporal {
         )
     }
 
+    /// Normalizes the instant to exact UTC minutes plus residual seconds in
+    /// `[0, 60)`, keeping sub-microsecond precision intact on modern dates.
+    pub(crate) fn normalized_instant_in(&self, implicit_minutes: i32) -> Option<(i128, f64)> {
+        let days = days_from_civil(self.year, self.month, self.day)?;
+        let _ = numeric::i64_to_f64(days)?;
+        let offset = i128::from(self.offset_minutes.unwrap_or(implicit_minutes));
+        let utc_minutes =
+            i128::from(days) * 1_440 + i128::from(self.hour) * 60 + i128::from(self.minute)
+                - offset;
+        let second = if self.second == 0.0 { 0.0 } else { self.second };
+        Some((utc_minutes, second))
+    }
+
     /// Orders two values, reading a value with no timezone as being in
     /// `implicit_minutes`.
     #[must_use]
@@ -695,8 +730,12 @@ impl Temporal {
         other: &Temporal,
         implicit_minutes: i32,
     ) -> Option<std::cmp::Ordering> {
-        self.to_seconds_in(implicit_minutes)?
-            .partial_cmp(&other.to_seconds_in(implicit_minutes)?)
+        let (left_minutes, left_second) = self.normalized_instant_in(implicit_minutes)?;
+        let (right_minutes, right_second) = other.normalized_instant_in(implicit_minutes)?;
+        match left_minutes.cmp(&right_minutes) {
+            std::cmp::Ordering::Equal => left_second.partial_cmp(&right_second),
+            ordering => Some(ordering),
+        }
     }
 
     /// The lexical form, as XPath's `string()` would render it.
@@ -719,18 +758,12 @@ impl Temporal {
         }
         if matches!(self.kind, TemporalKind::Time | TemporalKind::DateTime) {
             out.push_str(&format!("{:02}:{:02}:", self.hour, self.minute));
-            if self.second.fract() == 0.0 {
-                // Whole seconds, and always below 60; `Display` prints a whole
-                // `f64` without a fraction, so this is the integer padded.
-                out.push_str(&format!("{:02}", self.second));
-            } else {
-                let mut formatted = format!("{:09.6}", self.second);
-                if formatted.starts_with("60") {
-                    formatted = "59.999999".to_string();
-                }
-                let trimmed = formatted.trim_end_matches('0').trim_end_matches('.');
-                out.push_str(trimmed);
+            let second = if self.second == 0.0 { 0.0 } else { self.second };
+            let formatted = super::value::format_number(second);
+            if formatted.find('.').unwrap_or(formatted.len()) == 1 {
+                out.push('0');
             }
+            out.push_str(&formatted);
         }
         match self.offset_minutes {
             None => {}
@@ -753,13 +786,14 @@ impl fmt::Display for Temporal {
 
 impl PartialEq for Temporal {
     fn eq(&self, other: &Self) -> bool {
-        self.to_seconds() == other.to_seconds()
+        self.normalized_instant_in(UTC_OFFSET_MINUTES)
+            == other.normalized_instant_in(UTC_OFFSET_MINUTES)
     }
 }
 
 impl PartialOrd for Temporal {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        self.to_seconds()?.partial_cmp(&other.to_seconds()?)
+        self.compare_in(other, UTC_OFFSET_MINUTES)
     }
 }
 
@@ -1028,10 +1062,86 @@ pub fn from_unix_seconds(kind: TemporalKind, seconds: f64) -> Option<Temporal> {
     })
 }
 
+fn from_local_minutes_and_seconds(
+    kind: TemporalKind,
+    local_minutes: i128,
+    second: f64,
+    offset_minutes: Option<i32>,
+) -> Option<Temporal> {
+    // Callers start from a day count below 2^53 and move it by at most
+    // i64::MAX minutes, so the day count fits an i64 and has a date.
+    let days = i64::try_from(local_minutes.div_euclid(1_440))
+        .expect("a day count within i64 minutes of an exact one fits an i64");
+    let _ = numeric::i64_to_f64(days)?;
+    let day_minutes =
+        u32::try_from(local_minutes.rem_euclid(1_440)).expect("a minute of the day is below 1440");
+    let (year, month, day) = civil_from_days(days).expect("every i64 day count has a date");
+    let hour = day_minutes / 60;
+    let minute = day_minutes % 60;
+    let second = if second == 0.0 { 0.0 } else { second };
+    Some(match kind {
+        TemporalKind::Date => Temporal {
+            kind,
+            year,
+            month,
+            day,
+            hour: 0,
+            minute: 0,
+            second: 0.0,
+            offset_minutes,
+        },
+        TemporalKind::DateTime => Temporal {
+            kind,
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            offset_minutes,
+        },
+        TemporalKind::Time => Temporal {
+            kind,
+            year: TIME_REFERENCE.0,
+            month: TIME_REFERENCE.1,
+            day: TIME_REFERENCE.2,
+            hour,
+            minute,
+            second,
+            offset_minutes,
+        },
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::cast_precision_loss)] // Day counts in tests are tiny.
 mod tests {
     use super::*;
+
+    #[test]
+    fn adding_seconds_carries_at_most_one_minute_and_refuses_the_unrepresentable() {
+        let midnight = Temporal::parse("2026-12-07T00:00:00Z", TemporalKind::DateTime).unwrap();
+        // A remainder so small that adding a minute to it rounds to 60.
+        let earlier = add_seconds(&midnight, -1e-17).unwrap();
+        assert_eq!(earlier.to_lexical(), "2026-12-07T00:00:00Z");
+        assert!(add_seconds(&midnight, f64::NAN).is_none());
+        assert!(add_seconds(&midnight, f64::INFINITY).is_none());
+        // More minutes than an i64 holds.
+        assert!(add_seconds(&midnight, 1e30).is_none());
+        // A day count past 2^53 has no exact place on the calendar.
+        let far = Temporal {
+            year: 24_000_000_000_000,
+            ..midnight
+        };
+        assert!(add_seconds(&far, 0.0).is_some());
+        assert!(add_seconds(&far, 5e20).is_none());
+    }
+
+    #[test]
+    fn a_tiny_negative_unix_time_is_midnight_not_hour_24() {
+        let instant = from_unix_seconds(TemporalKind::DateTime, -1e-13).unwrap();
+        assert_eq!((instant.year(), instant.hour()), (1970, 0));
+    }
 
     #[test]
     fn parses_a_date() {

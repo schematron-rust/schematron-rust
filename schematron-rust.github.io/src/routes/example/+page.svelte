@@ -8,10 +8,6 @@
 
 <svelte:head>
   <title>{data.title}</title>
-  <meta
-    name="description"
-    content="One schema, two documents, and the real output: phases, first-matching-rule, diagnostics, flags, and what --explain and --verbose actually print."
-  />
 </svelte:head>
 
 <div class="page-header">

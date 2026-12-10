@@ -160,9 +160,10 @@ cannot accidentally acquire 2.0 behaviour.
 | `if (E) then E else E` | Both branches required, as XPath 2.0 requires |
 | `(E, E, E)` | Sequence construction; nested sequences flatten |
 | `E to E` | An ascending range of integers; descending yields the empty sequence |
-| `for $v in E return E` | Iterates a sequence or node-set, yielding a sequence |
-| `some $v in E satisfies E` | True when any item satisfies the test |
-| `every $v in E satisfies E` | True when every item does; true for an empty input |
+| `'a''b'`, `"a""b"` | Doubled quote delimiter escaping inside string literals |
+| `for $v in E, ... return E` | Iterates one or more bound sequences or node-sets, yielding a sequence |
+| `some $v in E, ... satisfies E` | True when any tuple of items satisfies the test |
+| `every $v in E, ... satisfies E` | True when every tuple of items does; true for an empty first input |
 | `E eq E`, `ne`, `lt`, `le`, `gt`, `ge` | Value comparisons; see below |
 | `E instance of T` | Whether a value matches a sequence type |
 | `E castable as T` | Whether a value **could** be cast, without casting it |
@@ -662,13 +663,15 @@ phase 2.
 but not identical with the XML Schema regular expressions XPath 2.0
 specifies.
 
-Supported: character classes, quantifiers, alternation, groups, anchors, the
-`\d \w \s` shorthands and their negations, Unicode categories via `\p{…}`.
+Supported: character classes (including XML Schema character-class subtraction
+such as `[a-z-[aeiou]]`), quantifiers, alternation, groups, anchors, `\d \w \s`
+and their negations (`\s` and `\S` match/exclude only the four XML whitespace
+characters `#x20`, `#x09`, `#x0A`, and `#x0D`), and Unicode categories via
+`\p{…}`.
 
 Not supported, and an error rather than a wrong match: backreferences and
-lookaround, neither of which XML Schema regular expressions have either. The
-XML Schema shorthands `\i` and `\c`, and character-class subtraction
-`[a-z-[aeiou]]`, are **not** translated and will fail to compile as patterns.
+lookaround, neither of which XML Schema regular expressions have either, and
+the XML Schema shorthands `\i` and `\c`, which fail to compile as patterns.
 
 A **literal** pattern that does not compile is an error when the schema loads,
 naming the pattern — the schema fails before it touches a document. A pattern

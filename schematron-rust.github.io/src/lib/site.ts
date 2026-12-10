@@ -26,7 +26,7 @@ export const SPEC_DOCS: SpecDoc[] = [
   { file: 'xml/index.md', title: 'XML', covers: 'The XML parser and its data model.' },
   { file: 'xpath/index.md', title: 'XPath 1.0', covers: 'The XPath 1.0 engine: axes, functions, conversions.' },
   { file: 'xpath2/index.md', title: 'XPath 2.0 subset', covers: 'What is in, what is out, and where 1.0 semantics still apply.' },
-  { file: 'xpath3/index.md', title: 'XPath 3.0 subset', covers: 'Function items, =>, ||, !, let, and the higher-order sequence functions.' },
+  { file: 'xpath3/index.md', title: 'XPath 3.0 subset', covers: 'Function items, =>, ||, !, let, EQNames (Q{uri}local), and the higher-order sequence functions.' },
   { file: 'data-model/index.md', title: 'Data model', covers: 'Every Schematron element and its Rust type.' },
   { file: 'parsing/index.md', title: 'Parsing', covers: 'The five schema compilation passes.' },
   { file: 'validation/index.md', title: 'Validation', covers: 'The validation algorithm, exactly.' },

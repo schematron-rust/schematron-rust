@@ -8,10 +8,6 @@
 
 <svelte:head>
   <title>{data.title}</title>
-  <meta
-    name="description"
-    content="About the schematron crate: what it is, who maintains it, how it is licensed, and how this site is built."
-  />
 </svelte:head>
 
 <div class="page-header">

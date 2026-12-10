@@ -51,8 +51,12 @@ jobs:
         with:
           workspaces: schematron
 
+      # Optimization level 1 for the crate under test only: it keeps debug
+      # assertions, overflow checks and doctests, and roughly halves the
+      # integration binary's run time (see the 2026-12-07 audit record in tasks.md). The
+      # coverage job keeps the plain test profile, whose regions it measures.
       - name: Test
-        run: cargo test --locked --all-features
+        run: cargo --config 'profile.test.package.schematron.opt-level=1' test --locked --all-features
 
       # The fuzz crate is outside the workspace and needs nightly to run, but
       # type-checks on stable: enough to catch a target that no longer compiles.
@@ -77,14 +81,20 @@ jobs:
 
   # Advisories, yanked versions, licenses and sources, per schematron/deny.toml.
   # Dependabot proposes updates; this decides whether a dependency may land.
+  # The fuzz crate has its own lockfile, checked against schematron/fuzz/deny.toml
+  # (the same policy, plus what a libFuzzer harness needs).
   dependencies:
-    name: Dependency policy (cargo deny)
+    name: Dependency policy (cargo deny, ${{ matrix.manifest }})
+    strategy:
+      fail-fast: false
+      matrix:
+        manifest: [schematron/Cargo.toml, schematron/fuzz/Cargo.toml]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          manifest-path: schematron/Cargo.toml
+          manifest-path: ${{ matrix.manifest }}
           command: check
 
   native:
@@ -105,7 +115,33 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: schematron
-      - run: cargo test --locked --all-features
+      - run: cargo --config 'profile.test.package.schematron.opt-level=1' test --locked --all-features
+
+  # Agreement with the ISO reference implementation: the corpus and the
+  # generated cases, run through xsltproc and the reference stylesheets.
+  # The tests are #[ignore]d locally because they need both; here they get them.
+  differential:
+    name: Differential (ISO reference implementation)
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    defaults:
+      run:
+        working-directory: schematron
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: schematron
+      - name: Install xsltproc
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends xsltproc
+      - name: Fetch the reference stylesheets
+        run: sh tests/differential/fetch-skeleton.sh "$RUNNER_TEMP/skeleton"
+      - name: Test
+        run: cargo --config 'profile.test.package.schematron.opt-level=1' test --locked --all-features --test main differential -- --ignored
+        env:
+          SCHEMATRON_SKELETON: ${{ runner.temp }}/skeleton
 
   coverage:
     name: Coverage (100% of merged source)
@@ -154,7 +190,7 @@ jobs:
           workspaces: schematron
 
       - name: Test
-        run: cargo test --locked --all-targets --all-features
+        run: cargo --config 'profile.test.package.schematron.opt-level=1' test --locked --all-targets --all-features
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
 
@@ -185,11 +221,18 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Known advisories in the site's npm dependencies, the counterpart of
+      # cargo deny for the crate.
+      - name: Audit dependencies
+        run: pnpm audit
+
       - name: Typecheck
         run: pnpm check
 
+      # The one project is headless Chromium, so the headless shell is all it
+      # needs; full Chrome and FFmpeg are skipped.
       - name: Install Playwright browser
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium
 
       # Includes spec-sync, which asserts SPEC_DOCS matches the crate's spec/
       # directory. It runs here and cannot run in the published site repo,

@@ -543,9 +543,13 @@ impl Schema {
     }
 
     fn compile_one(&self, source: &str, location: &str) -> Result<Expr> {
-        let expr = crate::xpath::parse(source).map_err(|error| {
-            Error::xpath_syntax(location, source, error.position, error.message)
-        })?;
+        let (expr, used_doubled_quote) =
+            crate::xpath::parse_with_flags(source).map_err(|error| {
+                Error::xpath_syntax(location, source, error.position, error.message)
+            })?;
+        if used_doubled_quote {
+            self.require_v2("a doubled quote in a string literal", source, location)?;
+        }
         self.check_expression(&expr, source, location)?;
         Ok(expr)
     }
@@ -1239,7 +1243,9 @@ fn calls_document_function(expr: &Expr) -> bool {
             calls_document_function(input) || calls_document_function(test)
         }
         Expr::InlineFunction { body, .. } => calls_document_function(body),
-        Expr::NamedFunctionRef { name, .. } => name == "document",
+        Expr::NamedFunctionRef { name, .. } => {
+            matches!(name.as_str(), "document" | "function-lookup")
+        }
         Expr::DynamicCall { function, args } => {
             calls_document_function(function) || args.iter().any(calls_document_function)
         }
@@ -1441,7 +1447,10 @@ fn wrapper_expression(expr: &Expr, on_attribute: bool) -> bool {
                         && (step.axis == Axis::Attribute
                             || (on_attribute
                                 && step.axis == Axis::SelfAxis
-                                && step.node_test == NodeTest::AnyNode))
+                                && matches!(
+                                    step.node_test,
+                                    NodeTest::AnyNode | NodeTest::ContextItem
+                                )))
                 )
         }
         Expr::Negate(inner) => wrapper_expression(inner, on_attribute),

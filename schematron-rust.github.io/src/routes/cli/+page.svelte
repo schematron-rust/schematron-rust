@@ -14,8 +14,8 @@
     { flag: '-f, --format <FMT>', description: 'text (default), svrl, or json.' },
     { flag: '-o, --output <PATH>', description: 'Write the report here instead of stdout.' },
     { flag: '--flag <FLAG>', description: 'Report only assertions with this flag. Repeatable.' },
-    { flag: '--max-failures <N>', description: 'Stop after N findings.' },
-    { flag: '--parallel', description: 'Evaluate patterns on separate threads.' },
+    { flag: '--max-failures <N>', description: 'Stop after N failed assertions. With --flag, only failed assertions carrying one of those flags count. Evaluation is then sequential, so the run stops as early as it can.' },
+    { flag: '--parallel', description: 'Evaluate patterns on separate threads. The report is unchanged. Ignored when --max-failures is given.' },
     { flag: '--stream', description: 'Validate one repeating record at a time, in bounded memory. Refused, naming why, unless the schema and document qualify. Cannot combine with --parallel.' },
     { flag: '--svrl-findings-only', description: 'Omit fired-rule events from SVRL.' },
     { flag: '--allow-unknown-query-binding', description: 'Compile an unsupported binding (xpath31 and later) anyway, best effort.' },
@@ -40,10 +40,6 @@
 
 <svelte:head>
   <title>{data.title}</title>
-  <meta
-    name="description"
-    content="The schematron command line tool: every option, every exit code, text and SVRL and JSON output, and the flags that diagnose a schema that does nothing."
-  />
 </svelte:head>
 
 <div class="page-header">

@@ -2,6 +2,7 @@
 """Run the complete Rust suite and require exact merged source coverage."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -23,6 +24,10 @@ with tempfile.TemporaryDirectory(prefix="schematron-coverage-") as temporary:
             str(report),
         ],
         cwd=crate,
+        # A caching compiler wrapper (sccache, kache, ...) can remap source
+        # paths, which hides tests/ from llvm-cov's default filter and counts
+        # test helpers as uncovered library code.
+        env={**os.environ, "RUSTC_WRAPPER": ""},
         check=True,
     )
     coverage = json.loads(report.read_text(encoding="utf-8"))

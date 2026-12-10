@@ -106,48 +106,112 @@ fn g02_strings_held_in_sequences_are_capped_together() {
     }
 }
 
+/// The fixed part and the part per node of the scaled allowance the `g03`
+/// fixtures run under: a ten-thousandth and a thousandth of the shipped ones,
+/// so that they reach the same boundaries with small documents.
+const FIXED: u64 = 1_000;
+const PER_NODE: u64 = 10;
+
+fn scaled<T>(body: impl FnOnce() -> T) -> T {
+    Schema::with_scaled_work_allowance(FIXED, PER_NODE, body)
+}
+
+#[test]
+fn g03_the_shipped_allowance_is_pinned() {
+    assert_eq!(Schema::shipped_work_allowance(), (100_000_000, 10_000));
+
+    // The boundary itself: `<r><e/></r>` is three nodes (the root, `r` and
+    // `e`), whole or as a skeleton and one record, so the allowance is
+    // exactly FIXED + 3 * PER_NODE items.
+    let document = "<r><e/></r>";
+    let exact = FIXED + 3 * PER_NODE;
+    let within = rule("r/e", &format!("count(1 to {exact}) gt 0"));
+    let over = rule("r/e", &format!("count(1 to {}) gt 0", exact + 1));
+    scaled(|| {
+        assert_eq!(validate(&within, document), Ok(0));
+        assert_eq!(stream(&within, document), Ok(0));
+        for error in [validate(&over, document), stream(&over, document)] {
+            let error = error.unwrap_err();
+            assert!(
+                error.contains(&format!(
+                    "more than {FIXED} items plus {PER_NODE} for each node"
+                )),
+                "{error}"
+            );
+        }
+    });
+
+    // The scaled allowance ends with the closure that set it.
+    assert_eq!(validate(&over, document), Ok(0));
+}
+
+#[test]
+fn g03_work_is_bounded_over_a_whole_pattern_at_shipped_settings() {
+    // One end-to-end refusal at the shipped allowance, so slower than the
+    // rest: a million items for each of 105 nodes is past 100,000,000 plus
+    // 10,000 per node, which allows about 101 of them.
+    let items = "<r>".to_string() + &"<e/>".repeat(105) + "</r>";
+    let error = validate(&rule("e", "count(1 to 1000000) gt 0"), &items).unwrap_err();
+    assert!(
+        error.contains("more than 100000000 items plus 10000 for each node"),
+        "{error}"
+    );
+}
+
 #[test]
 fn g03_work_is_bounded_over_a_whole_pattern() {
-    // A million items for each of 200 nodes: 100,000,000 plus 10,000 per
-    // node allows about 100 of them.
+    // A hundred items for each of 200 nodes: FIXED plus PER_NODE per node
+    // allows about 30 of them, while any one node is well under FIXED, so a
+    // budget that restarted per node or per record would pass.
     let items = "<r>".to_string() + &"<e/>".repeat(200) + "</r>";
-    let costly = "count(1 to 1000000) gt 0";
-    for (what, schema) in [
-        ("rule", rule("e", costly)),
-        ("predicate", rule("/r", &format!("count(e[{costly}]) gt 0"))),
-        (
-            "key",
-            schema(
-                r#"<key name="k" match="e" use="string(count(1 to 1000000))"/><pattern><rule context="/r"><assert test="true()">no</assert></rule></pattern>"#,
+    let costly = "count(1 to 100) gt 0";
+    scaled(|| {
+        for (what, schema) in [
+            ("rule", rule("e", costly)),
+            ("predicate", rule("/r", &format!("count(e[{costly}]) gt 0"))),
+            (
+                "key",
+                schema(
+                    r#"<key name="k" match="e" use="string(count(1 to 100))"/><pattern><rule context="/r"><assert test="true()">no</assert></rule></pattern>"#,
+                ),
             ),
-        ),
-    ] {
-        let error = validate(&schema, &items).unwrap_err();
-        assert!(error.contains("over the whole document"), "{what}: {error}");
-    }
-    let error = stream(&rule("r/e", costly), &items).unwrap_err();
-    assert!(error.contains("over the whole document"), "{error}");
+        ] {
+            let error = validate(&schema, &items).unwrap_err();
+            assert!(error.contains("over the whole document"), "{what}: {error}");
+        }
+        let error = stream(&rule("r/e", costly), &items).unwrap_err();
+        assert!(error.contains("over the whole document"), "{error}");
 
-    // Parallel patterns refuse the same thing.
-    let two = schema(&format!(
-        r#"<pattern><rule context="e"><assert test="{costly}">no</assert></rule></pattern><pattern><rule context="e"><assert test="true()">no</assert></rule></pattern>"#
-    ));
-    let document = Document::from_str(&items).unwrap();
-    let parallel = two.validate_with(
-        &document,
-        &ValidateOptions::new().with_parallel_patterns(true),
-    );
-    assert!(parallel
-        .unwrap_err()
-        .to_string()
-        .contains("over the whole document"));
+        // Parallel patterns refuse the same thing: the workers run under the
+        // caller's allowance, not the shipped one.
+        let two = schema(&format!(
+            r#"<pattern><rule context="e"><assert test="{costly}">no</assert></rule></pattern><pattern><rule context="e"><assert test="true()">no</assert></rule></pattern>"#
+        ));
+        let document = Document::from_str(&items).unwrap();
+        let parallel = two.validate_with(
+            &document,
+            &ValidateOptions::new().with_parallel_patterns(true),
+        );
+        assert!(parallel
+            .unwrap_err()
+            .to_string()
+            .contains("over the whole document"));
+    });
 }
 
 #[test]
 fn g03_a_large_document_earns_a_large_allowance() {
-    // 5,000 items for each of 30,000 nodes is 150,000,000, past the fixed part.
-    let items = "<r>".to_string() + &"<e/>".repeat(30_000) + "</r>";
-    let lookup = "some $i in 1 to 5000 satisfies $i eq 1";
-    assert_eq!(validate(&rule("e", lookup), &items), Ok(0));
-    assert_eq!(stream(&rule("r/e", lookup), &items), Ok(0));
+    // 5 items for each of 300 nodes is 1,500, past FIXED: only the part that
+    // grows with the document, whole or record by record, lets it through.
+    let items = "<r>".to_string() + &"<e/>".repeat(300) + "</r>";
+    let lookup = "some $i in 1 to 5 satisfies $i eq 1";
+    scaled(|| {
+        assert_eq!(validate(&rule("e", lookup), &items), Ok(0));
+        assert_eq!(stream(&rule("r/e", lookup), &items), Ok(0));
+    });
+    // And the fixed part alone would not.
+    Schema::with_scaled_work_allowance(FIXED, 0, || {
+        assert!(validate(&rule("e", lookup), &items).is_err());
+        assert!(stream(&rule("r/e", lookup), &items).is_err());
+    });
 }

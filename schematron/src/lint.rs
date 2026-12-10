@@ -624,19 +624,28 @@ impl Schema {
 ///
 /// A computed name cannot be traced, so a schema that builds one is
 /// conservatively treated as looking up every key.
+fn key_call_matches(args: &[Expr], name: &str) -> bool {
+    let direct = match args.first() {
+        Some(Expr::Literal(literal)) => literal == name,
+        // A computed name might be any key, so assume it is this one.
+        Some(_) => true,
+        None => false,
+    };
+    direct || args.iter().skip(1).any(|arg| looks_up_key(arg, name))
+}
+
 fn looks_up_key(expr: &Expr, name: &str) -> bool {
     match expr {
-        Expr::Function { name: called, args } if called == "key" => {
-            let direct = match args.first() {
-                Some(Expr::Literal(literal)) => literal == name,
-                // A computed name might be any key, so assume it is this one.
-                Some(_) => true,
-                None => false,
-            };
-            direct || args.iter().skip(1).any(|arg| looks_up_key(arg, name))
+        Expr::Function { name: called, args } if called == "key" => key_call_matches(args, name),
+        Expr::Function { name: called, args } if called == "function-lookup" => {
+            let direct = matches!(args.first(), Some(Expr::Literal(literal)) if literal == "key")
+                || matches!(args.first(), Some(other) if !matches!(other, Expr::Literal(_)));
+            direct || args.iter().any(|arg| looks_up_key(arg, name))
         }
         Expr::Function { args, .. } => args.iter().any(|arg| looks_up_key(arg, name)),
-        Expr::NamedFunctionRef { name: called, .. } => called == "key",
+        Expr::NamedFunctionRef { name: called, .. } => {
+            matches!(called.as_str(), "key" | "function-lookup")
+        }
         Expr::Literal(_) | Expr::Number(_, _) | Expr::Variable(_) => false,
         Expr::Negate(inner) => looks_up_key(inner, name),
         Expr::Binary(_, left, right) => looks_up_key(left, name) || looks_up_key(right, name),
@@ -661,9 +670,21 @@ fn looks_up_key(expr: &Expr, name: &str) -> bool {
                 || looks_up_key(else_branch, name)
         }
         Expr::InlineFunction { body, .. } => looks_up_key(body, name),
-        Expr::DynamicCall { function, args } => {
-            looks_up_key(function, name) || args.iter().any(|a| looks_up_key(a, name))
-        }
+        Expr::DynamicCall { function, args } => match function.as_ref() {
+            Expr::NamedFunctionRef { name: called, .. } if called == "key" => {
+                key_call_matches(args, name)
+            }
+            Expr::Function {
+                name: called,
+                args: lookup_args,
+            } if called == "function-lookup"
+                && matches!(lookup_args.first(), Some(Expr::Literal(literal)) if literal == "key") =>
+            {
+                lookup_args.iter().any(|arg| looks_up_key(arg, name))
+                    || key_call_matches(args, name)
+            }
+            _ => looks_up_key(function, name) || args.iter().any(|a| looks_up_key(a, name)),
+        },
         Expr::Arrow(called) => looks_up_key(called, name),
         Expr::Path(path) => {
             let start = match &path.start {
@@ -738,7 +759,7 @@ fn node_test_subsumes(broad: &NodeTest, narrow: &NodeTest) -> bool {
         // of the axis's principal type, which is what a name test and a
         // namespace wildcard both select — so on one axis the two cases
         // coincide.
-        (NodeTest::AnyNode, _)
+        (NodeTest::AnyNode | NodeTest::ContextItem, _)
         | (
             NodeTest::Wildcard,
             NodeTest::Wildcard | NodeTest::Name(_) | NodeTest::NamespaceWildcard(_),

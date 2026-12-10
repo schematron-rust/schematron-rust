@@ -80,6 +80,7 @@
         { "title": "spec/rust-msrv-n-minus-2/", "url": "schematron/spec/rust-msrv-n-minus-2/index.md", "description": "MSRV policy — current stable minus two." },
         { "title": "Repository spec/", "url": "spec/index.md", "description": "Governance — funding, publishing, agent skills." },
         { "title": "spec/agent-skills/", "url": "spec/agent-skills/index.md", "description": "Claude Code skills for using or maintaining this project." },
+        { "title": "spec/post-quantum-cryptography/", "url": "spec/post-quantum-cryptography/index.md", "description": "Post-quantum cryptography guidance, and the cryptography inventory of every direct dependency." },
         { "title": "AGENTS.md", "url": "schematron/AGENTS.md", "description": "Instructions for AI coding agents working on the crate." },
         { "title": "GitHub issues", "url": "https://github.com/schematron-rust/schematron-rust/issues", "description": "Bug reports and feature requests." }
       ]

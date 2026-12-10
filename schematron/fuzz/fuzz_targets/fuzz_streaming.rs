@@ -13,6 +13,12 @@
 //!    `fuzz_xml` already shows parses, is exactly the input space a
 //!    disagreement between the two `run_pattern` variants
 //!    (`src/validate/engine.rs`) would show up in.
+//! 3. Streaming never accepts a document that whole-document parsing
+//!    rejects as malformed. The one deliberate exception is the namespace
+//!    node cap, which streaming applies only to the nodes it holds at once
+//!    (`spec/streaming/`, `tests/resource_limits.rs`). The converse is
+//!    allowed: streaming refuses UTF-16 and non-UTF-8 encoding declarations
+//!    that `Document::from_bytes` transcodes.
 
 #![no_main]
 
@@ -41,18 +47,22 @@ fuzz_target!(|input: Input<'_>| {
         return;
     };
 
-    // `Document::from_bytes` strips a UTF-8 byte-order mark before
-    // treating the rest as UTF-8 (`src/xml/parser.rs`); streaming does
-    // not, since detecting one would mean buffering the start of the
-    // input specially for a case real batch files essentially never have.
-    // A BOM-prefixed document is exactly the case where the two can
-    // legitimately part ways — streaming rejecting it as stray character
-    // data outside the document element while whole-document parsing
-    // accepts it — so that divergence is skipped here, not asserted away.
-    let Ok(document) = Document::from_bytes(input.document.as_bytes()) else {
-        return;
+    // Streaming accepted the document, so whole-document parsing must too:
+    // both check the same well-formedness rules, and both accept an optional
+    // UTF-8 byte-order mark (`spec/streaming/`). Only the namespace node
+    // cap may part them, by design.
+    let document = match Document::from_bytes(input.document.as_bytes()) {
+        Ok(document) => document,
+        Err(error) if error.to_string().contains("namespace nodes") => return,
+        Err(error) => panic!(
+            "streaming accepted a document whole-document parsing rejects: {error}\n\
+             schema: {:?}\ndocument: {:?}",
+            input.schema, input.document,
+        ),
     };
 
+    // A whole-document evaluation error with no streaming counterpart (a
+    // work allowance counted differently, say) is not this target's property.
     let Ok(full) = schema.validate_with(&document, &options) else {
         return;
     };

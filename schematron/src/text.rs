@@ -81,6 +81,59 @@ impl TextOptions {
         self.include_reports = include;
         self
     }
+
+    /// Sets whether to list the rules that fired without finding anything.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use schematron::{Document, Schema, TextOptions};
+    ///
+    /// let schema = Schema::from_str(r#"
+    ///     <schema xmlns="http://purl.oclc.org/dsdl/schematron">
+    ///       <pattern><rule context="a"><assert test="true()">Fine.</assert></rule></pattern>
+    ///     </schema>
+    /// "#)?;
+    /// let report = schema.validate(&Document::from_str("<a/>")?)?;
+    ///
+    /// let options = TextOptions::new().with_fired_rules(true);
+    /// assert!(report.to_text_with(&options).contains("fired"));
+    /// assert!(!report.to_text().contains("fired"));
+    /// # Ok::<(), schematron::Error>(())
+    /// ```
+    #[must_use]
+    pub fn with_fired_rules(mut self, include: bool) -> Self {
+        self.include_fired_rules = include;
+        self
+    }
+
+    /// Sets whether to show instantiated diagnostics.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use schematron::{Document, Schema, TextOptions};
+    ///
+    /// let schema = Schema::from_str(r#"
+    ///     <schema xmlns="http://purl.oclc.org/dsdl/schematron">
+    ///       <pattern><rule context="a">
+    ///         <assert test="b" diagnostics="why">Needs a b.</assert>
+    ///       </rule></pattern>
+    ///       <diagnostics><diagnostic id="why">There is no b.</diagnostic></diagnostics>
+    ///     </schema>
+    /// "#)?;
+    /// let report = schema.validate(&Document::from_str("<a/>")?)?;
+    ///
+    /// assert!(report.to_text().contains("There is no b."));
+    /// let options = TextOptions::new().with_diagnostics(false);
+    /// assert!(!report.to_text_with(&options).contains("There is no b."));
+    /// # Ok::<(), schematron::Error>(())
+    /// ```
+    #[must_use]
+    pub fn with_diagnostics(mut self, include: bool) -> Self {
+        self.include_diagnostics = include;
+        self
+    }
 }
 
 impl Report {
@@ -300,8 +353,7 @@ mod tests {
 
     #[test]
     fn diagnostics_can_be_suppressed() {
-        let mut options = TextOptions::new();
-        options.include_diagnostics = false;
+        let options = TextOptions::new().with_diagnostics(false);
         let output = text("<order><line/></order>", &options);
         assert!(!output.contains("Quantity is required."), "{output}");
     }
@@ -354,5 +406,19 @@ mod tests {
         let json = schema.validate(&document).unwrap().to_json().unwrap();
         assert!(json.contains("\"patterns\""), "{json}");
         assert!(json.contains("\"FailedAssert\""), "{json}");
+    }
+
+    #[test]
+    fn fired_rules_are_listed_only_when_asked_for() {
+        let document = "<order><line qty='1'/></order>";
+        let quiet = text(document, &TextOptions::new());
+        let listed = text(document, &TextOptions::new().with_fired_rules(true));
+        assert!(!quiet.contains("fired"), "{quiet}");
+        assert!(listed.contains("fired"), "{listed}");
+        assert!(
+            !TextOptions::verbose()
+                .with_fired_rules(false)
+                .include_fired_rules
+        );
     }
 }
