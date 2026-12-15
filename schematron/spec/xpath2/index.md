@@ -173,8 +173,10 @@ cannot accidentally acquire 2.0 behaviour.
 | `E << E`, `E >> E` | Whether one node precedes or follows another in document order |
 
 General comparisons treat a pair of durations as `eq`, `lt` and the others do:
-equality holds across the two duration subtypes, and ordering only within one
-subtype. A general comparison of an unordered pair is false.
+equality holds across the two duration subtypes, and ordering is defined only
+within one subtype; ordering across the two subtypes (or comparing a duration
+with a non-duration value other than an untyped node, which is cast to the
+other side's duration subtype) raises `XPTY0004`.
 
 ### Functions
 

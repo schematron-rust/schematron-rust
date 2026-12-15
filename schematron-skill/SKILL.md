@@ -77,8 +77,9 @@ The default query binding is **XPath 1.0**, the standard's original target
 and where the whole engine's semantics are proven. Schemas that declare
 `queryBinding="xslt2"` or `"xpath2"` get a **subset** of XPath 2.0 layered on
 top — sequences, `for`/`some`/`every`, dates/times/durations, value
-comparisons (`eq`/`ne`/…), `instance of`/`cast as`/`castable as`, and a
-numeric type hierarchy for `instance of` — but XPath 2.0 is a different
+comparisons (`eq`/`ne`/…), `instance of`/`cast as`/`castable as`, exact
+`xs:integer` and `xs:decimal` arithmetic (`0.1 + 0.2 = 0.3`), and a numeric
+type hierarchy for `instance of` — but XPath 2.0 is a different
 language with a different type system, not 1.0 plus extra functions, and the
 crate is explicit about exactly where 2.0 still behaves like 1.0 (an
 untyped-comparison quirk, the implicit timezone default, and a few others).
@@ -116,7 +117,7 @@ actually XPath 3.0 syntax to begin with. See `schematron/spec/xpath3/index.md`.
 
 ```sh
 cargo install schematron     # the `schematron` CLI (clap is a default feature)
-cargo add schematron         # the library (version 0.20.x; MSRV 1.98)
+cargo add schematron         # the library (version 0.21.3; MSRV 1.98)
 ```
 
 Default features bring `serde`/`serde_json` (JSON reports) and `clap` (CLI); the engine itself
@@ -171,8 +172,9 @@ sibling axes. See `schematron/spec/streaming/index.md`.
 ## When a schema seems to do nothing
 
 Reach for `schematron --schema rules.sch --lint` (or `Schema::lint()`) first — it catches the
-mistakes the model makes easy without needing a document at all: an
-`assert`/`report` mixed up, a context that can never match, a phase that
+mistakes the model makes easy without needing a document at all: a rule shadowed
+by an earlier rule in the same pattern, an unprefixed name in a namespaced
+schema, an empty message, a constant test, an unused variable, a phase that
 activates nothing, a key that's declared but never looked up (or looked up
 but never declared — the latter is a compile error naming it, not a
 silently empty result). See `schematron/spec/linting/index.md`. The other common cause

@@ -3,6 +3,18 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## 0.21.3 - 2026-12-15
+
+- `tokenize()`, `data()` and `distinct-values()` enforce the documented
+  sequence-item (`1,000,000`) and sequence string-byte (`128 MiB`) limits
+  incrementally before materializing oversized sequences, and the remaining
+  sequence-returning built-ins check the item limit on oversized node-sets.
+- Passing a function item to `distinct-values()` includes the `FOTY0013`
+  error code, matching the other atomizing built-ins.
+- A primary document opened through `..` segments, a `file://` URI, or a
+  relative base URI under `DirectoryResolver` keeps its node identity when
+  referenced by `document()` or `pattern/@documents`.
+
 ## 0.21.2 - 2026-12-15
 
 - A file opened through a redundant `./` path segment keeps its node identity

@@ -2,16 +2,13 @@
 
 ## Next, in priority order (2026-12-15)
 
-1. [ ] **Answer [issue #35](https://github.com/schematron-rust/schematron-rust/issues/35)** (maintainer). A draft reply is under [maintenance](#maintenance-2026-12-03).
-2. [ ] **G08** Decide whether to make `SvrlOptions` and `TextOptions`
+1. [ ] **G08** Decide whether to make `SvrlOptions` and `TextOptions`
    `#[non_exhaustive]` before 1.0. The builders are ready. This breaks
    struct literals and exhaustive destructuring, so schedule it with a
    breaking release if adopted.
-3. [ ] **TypeScript 7** Wait for a stable version in the peer ranges of
+2. [ ] **TypeScript 7** Wait for a stable version in the peer ranges of
    both SvelteKit and `svelte-check`.
-4. [ ] **Report the two Lily Design System issues** (maintainer). See the
-   reproduction notes under [maintenance](#maintenance-2026-12-03).
-5. [ ] **Publish from CI with OIDC** remains subject to the
+3. [ ] **Publish from CI with OIDC** remains subject to the
    [all-forges requirement](spec/trusted-publishing/index.md).
 
 ## Review of 0.21.1 and backlog (2026-12-15)
@@ -44,6 +41,27 @@ both reference suites. Both lockfiles passed `cargo deny`. The site passed
 typechecking, static build and Playwright. The changed workflows passed
 local linting. See the hosted runs for [CI](https://github.com/schematron-rust/schematron-rust/actions/workflows/ci.yml)
 and [Pages](https://github.com/schematron-rust/schematron-rust.github.io/actions/workflows/deploy.yml).
+
+### Follow-up review of 0.21.0–0.21.2 (2026-12-15)
+
+- [x] **Document identity across `..`, `file://`, and `DirectoryResolver`.**
+  Normalized `file://` schemes and `.`/`..` segments in `same_location`,
+  resolving relative primary base URIs via `resolver.rebase(primary, None)`
+  while keeping `MemoryResolver` keys literal (`schematron/src/schema/resolver.rs`,
+  `schematron/tests/documents.rs`).
+- [x] **Sequence item and byte limits in `tokenize`, `data`, and `distinct-values`.**
+  Enforced `MAX_SEQUENCE_ITEMS` and incremental `MAX_SEQUENCE_BYTES` before
+  full sequence allocation, checked item limits on sequence-returning path/list
+  built-ins, and added `FOTY0013` to `distinct-values()` function-item errors
+  (`schematron/src/xpath/{eval,functions}.rs`, `schematron/tests/resource_limits.rs`,
+  `schematron/tests/audit_fixes_2026_12_07.rs`).
+- [x] **Spec, skills, conventions, and workflow-pin sync.** Aligned
+  `schematron/spec/xpath2/index.md` duration general-comparison `XPTY0004` prose
+  with `compare_durations`, updated `schematron-skill/SKILL.md` (`0.21.2`,
+  exact decimals, `--lint` scope) and `schematron/agents/conventions.md`
+  (five crate-wide allowed Clippy lints), and enforced skill versions,
+  allowed lints, action `#` comments, and cross-workflow SHA parity in
+  `schematron/tests/docs.rs`.
 
 ## Audit 2026-12-07 and 0.20.0 review (fixed in 0.21.0)
 
@@ -472,17 +490,17 @@ Follow-up from the 0.19.0 release.
   rule resolved this transitive dev dependency back to 0.2.6. Run
   `cargo update -p pin-project-lite` now that 0.2.19 is old enough.
   Done on 2026-12-04: 0.2.6 to 0.2.19, released with 0.20.0.
-- [ ] **Answer [issue #35](https://github.com/schematron-rust/schematron-rust/issues/35).**
+- [x] **Answer [issue #35](https://github.com/schematron-rust/schematron-rust/issues/35).**
   It reports a failing test, `decimal_arithmetic_is_inexact_and_yields_a_double`,
   that is not in any commit, tag or published crate from 0.16.0 to 0.18.0. The
-  behaviour it describes as correct is what the crate does. Maintainer to reply:
-  ask which checkout it came from, or close it.
+  behaviour it describes as correct is what the crate does. Replied on
+  2026-12-15.
 
-  Draft reply (2026-12-15, unsent)
+  Reply (2026-12-15)
 
   > Thanks for the report. I couldn't find
   > `decimal_arithmetic_is_inexact_and_yields_a_double` in the repository
-  > history. On v0.21.1 the integration tests share one binary. From
+  > history. On v0.21.2 the integration tests share one binary. From
   > `schematron/`, run `cargo test --test main xpath2::`. The exact decimal
   > and XPath 1.0 double tests both pass here. Could you share the output
   > of `git rev-parse HEAD` and any local changes to `tests/xpath2.rs` so
@@ -504,12 +522,12 @@ Follow-up from the 0.19.0 release.
   TypeScript 7.0.2. SvelteKit 3.5.2 and `svelte-check` 4.8.0 both require
   at least 7.1.0 in the 7.x series. Update `svelte-check` from 4.7.9
   alongside TypeScript when a compatible stable version is available.
-- [ ] **Report to Lily Design System.** `CodeBlock` puts its template
+- [x] **Report to Lily Design System.** `CodeBlock` puts its template
   indentation inside the `<pre>`, and the picker tooltips shift their own
   buttons unless the consumer positions them. The site works around both in
-  `static/assets/style.css`.
+  `static/assets/style.css`. Sent upstream for fixing on 2026-12-15.
 
-  Reproduction notes for the two reports (unsent)
+  Reproduction notes for the two reports (sent 2026-12-15)
 
   - In `@lilydesignsystem/svelte-headless` 0.13.1 render
     `<CodeBlock><code>one</code></CodeBlock>` with native `pre` whitespace.

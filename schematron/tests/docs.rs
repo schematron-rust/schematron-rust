@@ -226,20 +226,93 @@ fn repository_governance_and_license_files_are_present() {
     }
 }
 
-/// The declared MSRV, read out of `Cargo.toml`.
-fn declared_msrv() -> String {
+/// Reads a string key out of `Cargo.toml`.
+fn declared_manifest_value(key: &str) -> String {
     let manifest = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
         .expect("Cargo.toml should be readable");
     manifest
         .lines()
         .find_map(|line| {
-            let rest = line.trim().strip_prefix("rust-version")?;
+            let rest = line.trim().strip_prefix(key)?;
             let value = rest.split_once('=')?.1;
             // Take what is inside the quotes, ignoring any trailing comment.
             let value = value.split('"').nth(1)?;
             Some(value.to_string())
         })
-        .expect("Cargo.toml should declare rust-version")
+        .unwrap_or_else(|| panic!("Cargo.toml should declare {key}"))
+}
+
+/// The declared crate version, read out of `Cargo.toml`.
+fn declared_version() -> String {
+    declared_manifest_value("version")
+}
+
+/// The declared MSRV, read out of `Cargo.toml`.
+fn declared_msrv() -> String {
+    declared_manifest_value("rust-version")
+}
+
+#[test]
+fn agent_skills_agree_with_cargo_toml() {
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let Some(repository_root) = crate_root.parent() else {
+        return;
+    };
+    if !repository_root.join("spec/index.md").is_file() {
+        return;
+    }
+
+    let version = declared_version();
+    let msrv = declared_msrv();
+
+    let user_skill = fs::read_to_string(repository_root.join("schematron-skill/SKILL.md"))
+        .expect("schematron-skill/SKILL.md should be readable");
+    assert!(
+        user_skill.contains(&format!("(version {version}; MSRV {msrv})")),
+        "schematron-skill/SKILL.md should name version {version} and MSRV {msrv}"
+    );
+
+    let maintainer_skill =
+        fs::read_to_string(repository_root.join("schematron-rust-maintainer-skill/SKILL.md"))
+            .expect("schematron-rust-maintainer-skill/SKILL.md should be readable");
+    assert!(
+        maintainer_skill.contains(&format!("(currently `{version}`, MSRV {msrv},")),
+        "schematron-rust-maintainer-skill/SKILL.md should name version {version} and MSRV {msrv}"
+    );
+    assert!(
+        maintainer_skill.contains(&format!("cargo +{msrv} test")),
+        "schematron-rust-maintainer-skill/SKILL.md does not list `cargo +{msrv} test`"
+    );
+}
+
+#[test]
+fn crate_wide_allowed_lints_in_conventions_match_cargo_toml() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).expect("Cargo.toml");
+    let conventions =
+        fs::read_to_string(root.join("agents/conventions.md")).expect("agents/conventions.md");
+
+    let mut in_clippy = false;
+    let mut allowed = Vec::new();
+    for line in manifest.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_clippy = line == "[lints.clippy]";
+        } else if in_clippy && !line.starts_with('#') {
+            if let Some((lint, value)) = line.split_once('=') {
+                if value.contains("\"allow\"") {
+                    allowed.push(lint.trim().to_string());
+                }
+            }
+        }
+    }
+    assert!(!allowed.is_empty(), "expected clippy allows in Cargo.toml");
+    for lint in allowed {
+        let wanted = format!("`{lint}`");
+        assert!(
+            conventions.contains(&wanted),
+            "agents/conventions.md does not list crate-wide allowed lint {wanted}"
+        );
+    }
 }
 
 #[test]
@@ -895,6 +968,8 @@ fn workflow_actions_are_pinned_to_full_commits() {
     if !root.join("spec/index.md").is_file() {
         return; // Published crate archives omit the workflows.
     }
+    let mut pinned: std::collections::HashMap<String, (String, PathBuf)> =
+        std::collections::HashMap::new();
     for directory in [
         ".github/workflows",
         "schematron-rust.github.io/.github/workflows",
@@ -912,21 +987,39 @@ fn workflow_actions_are_pinned_to_full_commits() {
                 let Some(value) = line.trim().trim_start_matches("- ").strip_prefix("uses:") else {
                     continue;
                 };
-                let action = value
-                    .split_whitespace()
-                    .next()
-                    .unwrap()
-                    .trim_matches(['\'', '"']);
+                let (action_ref, comment) = value
+                    .split_once('#')
+                    .map_or((value, None), |(before, after)| {
+                        (before, Some(after.trim()))
+                    });
+                let action = action_ref.trim().trim_matches(['\'', '"']);
                 if action.starts_with("./") {
                     continue;
                 }
+                let Some((name, sha)) = action.rsplit_once('@') else {
+                    panic!("{} contains an unpinned action: {action}", path.display());
+                };
                 assert!(
-                    action.rsplit_once('@').is_some_and(|(_, sha)| {
-                        sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
-                    }),
+                    sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()),
                     "{} contains an unpinned action: {action}",
                     path.display()
                 );
+                assert!(
+                    comment.is_some_and(|tag| !tag.is_empty()),
+                    "{} pins {action} without a # version comment",
+                    path.display()
+                );
+                if let Some((previous_sha, previous_path)) = pinned.get(name) {
+                    assert_eq!(
+                        previous_sha,
+                        sha,
+                        "action `{name}` pin differs between {} and {}",
+                        previous_path.display(),
+                        path.display()
+                    );
+                } else {
+                    pinned.insert(name.to_string(), (sha.to_string(), path.clone()));
+                }
             }
         }
     }
