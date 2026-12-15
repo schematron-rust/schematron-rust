@@ -3,6 +3,17 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## 0.21.2 - 2026-12-15
+
+- A file opened through a redundant `./` path segment keeps its node identity
+  when referenced by `document()` or `pattern/@documents`. A pattern target
+  no longer reuses an unrelated external document when the resolver supplies
+  no identity or returns different text under the same name.
+- UTF-16 input with a second byte-order mark is rejected. The extra mark
+  could hide a mismatched encoding declaration.
+- The portability warning for a shadowed variable now explains that rejection
+  depends on the version of libxslt.
+
 ## 0.21.1 - 2026-12-10
 
 - **Windows: `document()` on the instance's own file reuses its root.** A

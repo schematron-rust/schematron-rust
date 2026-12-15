@@ -4,8 +4,6 @@
 //! and — the piece that defines the language — first-matching-rule-wins
 //! within each pattern.
 
-use std::collections::HashMap;
-
 use super::options::{PhaseSelection, ValidateOptions};
 use super::report::{
     ActivePattern, AssertionResult, DiagnosticResult, FiredRule, PropertyResult, Report, ResultKind,
@@ -281,9 +279,6 @@ fn validate_loading_documents(
     let mut working = document.clone();
     let mut documents = Documents::new();
 
-    // One root per resolved document, however it was asked for.
-    let mut roots_by_origin: HashMap<String, (String, NodeId)> = HashMap::new();
-
     for _ in 0..MAX_DOCUMENT_PASSES {
         documents.clear_missing();
         let outcome = validate_once(schema, &working, &documents, options, time);
@@ -313,7 +308,10 @@ fn validate_loading_documents(
             let origin = rebased.clone().unwrap_or_else(|| uri.clone());
             // Requesting the primary document itself reuses `working.root()`
             // rather than appending a duplicate copy into the arena.
-            if matches!((rebased.as_deref(), document.base_uri()), (Some(resolved), Some(primary)) if same_location(primary, resolved))
+            if document
+                .base_uri()
+                .zip(rebased.as_deref())
+                .is_some_and(|(primary, name)| same_location(schema.resolver(), primary, name))
             {
                 documents.insert(uri.clone(), requested.clone(), origin, working.root());
                 progressed = true;
@@ -333,17 +331,16 @@ fn validate_loading_documents(
             // Only a resolver that names a document can say two requests are
             // for the same one, and the same text must have come back.
             let known = rebased
-                .as_ref()
-                .and_then(|origin| roots_by_origin.get(origin))
-                .filter(|(seen, _)| *seen == text)
-                .map(|&(_, root)| root);
+                .as_deref()
+                .and_then(|name| documents.root_for_source(name, &text));
             let root = known.unwrap_or_else(|| {
                 parsed.set_base_uri(origin.clone());
-                working.append_document(&parsed)
+                let root = working.append_document(&parsed);
+                if let Some(name) = rebased {
+                    documents.remember_source(name, text, root);
+                }
+                root
             });
-            if let Some(rebased) = rebased {
-                roots_by_origin.insert(rebased, (text, root));
-            }
             documents.insert(uri.clone(), requested.clone(), origin, root);
             progressed = true;
         }
@@ -372,12 +369,7 @@ fn validate_once(
     options: &ValidateOptions,
     time: ValidationTime,
 ) -> Result<Report> {
-    let keys = build_keys_for_roots(
-        schema,
-        document,
-        std::iter::once(document.root()).chain(documents.roots()),
-        time,
-    )?;
+    let keys = build_keys(schema, document, time)?;
     let run = Run {
         schema,
         checking_wrapper: false,
@@ -579,26 +571,18 @@ fn worker_result<T>(result: std::thread::Result<Result<T>>) -> Result<T> {
     result.unwrap_or_else(|_| Err(Error::xpath_eval("validate", "a worker thread panicked")))
 }
 
-/// Builds every declared key's index over the document under `root`. Several
-/// documents can share the same arena.
-///
-/// Eager rather than lazy: a schema that declares a key almost certainly uses
-/// it, and building on demand would need interior mutability in the
-/// evaluation path for no real gain. The linter reports a key nothing looks
-/// up, which is the case eagerness would waste work on. See `spec/keys/`.
-fn build_keys_for_roots(
-    schema: &Schema,
-    document: &Document,
-    roots: impl IntoIterator<Item = NodeId>,
-    time: ValidationTime,
-) -> Result<Keys> {
-    let roots: Vec<NodeId> = roots.into_iter().collect();
-    // A key's expressions run once per matched node, so they draw on the same
-    // kind of allowance a pattern does.
+/// Index the arena's roots once each. Several requests can alias the
+/// instance itself, and variables can reach it from a pattern target.
+fn build_keys(schema: &Schema, document: &Document, time: ValidationTime) -> Result<Keys> {
+    if schema.keys().is_empty() {
+        return Ok(Keys::new());
+    }
+    let roots = document.roots();
     let nodes = roots
         .iter()
-        .map(|&root| input_nodes(document, root))
-        .fold(0, usize::saturating_add);
+        .flat_map(|&root| document.nodes_in_subtree_order(root))
+        .filter(|&node| document.kind(node) != NodeKind::Namespace)
+        .count();
     let mut work = pattern_work(nodes);
     with_work_budget(&mut work, || index_keys(schema, document, &roots, time))
 }
@@ -620,9 +604,6 @@ fn index_keys(
     time: ValidationTime,
 ) -> Result<Keys> {
     let mut keys = Keys::new();
-    if schema.keys().is_empty() {
-        return Ok(keys);
-    }
 
     let variables = Variables::new();
     for key in schema.keys() {
@@ -729,6 +710,7 @@ fn active_patterns<'a>(model: &'a SchemaModel, phase: Option<&str>) -> Vec<&'a P
 /// its rebased origin URI.
 struct LoadedTarget {
     document: Document,
+    existing: Option<NodeId>,
     origin: String,
 }
 
@@ -778,14 +760,23 @@ fn pattern_targets(
     for uri in uris {
         let text = schema.resolver().resolve(&uri, document.base_uri())?;
         let loaded = Document::from_str(&text)?;
-        let origin = schema
-            .resolver()
-            .rebase(&uri, document.base_uri())
-            .unwrap_or_else(|| uri.clone());
+        let rebased = schema.resolver().rebase(&uri, document.base_uri());
+        let existing = rebased.as_deref().and_then(|name| {
+            if document
+                .base_uri()
+                .is_some_and(|base| same_location(schema.resolver(), base, name))
+            {
+                Some(document.root())
+            } else {
+                run.documents.root_for_source(name, &text)
+            }
+        });
+        let origin = rebased.unwrap_or_else(|| uri.clone());
         targets.push((
             Some(uri),
             Some(LoadedTarget {
                 document: loaded,
+                existing,
                 origin,
             }),
         ));
@@ -812,28 +803,14 @@ impl Target {
         // The target's URI becomes the static base of the run. A node still
         // resolves against its own document, so record the instance's first.
         let instance_base = document.base_uri().map(ToString::to_string);
-        document.set_root_base(run.document.root(), instance_base.clone());
-        let root = if instance_base
-            .as_deref()
-            .is_some_and(|base| same_location(base, &loaded.origin))
-        {
-            run.document.root()
-        } else if let Some(existing) = run.documents.root_for_origin(&loaded.origin) {
-            existing
-        } else {
+        document.set_root_base(run.document.root(), instance_base);
+        let root = loaded.existing.unwrap_or_else(|| {
             let root = document.append_document(&loaded.document);
             document.set_root_base(root, Some(loaded.origin.clone()));
             root
-        };
+        });
         document.set_base_uri(loaded.origin.clone());
-        // Retained variables can reach the instance, so it is indexed too.
-        let mut key_roots = vec![root];
-        for extra in std::iter::once(run.document.root()).chain(run.documents.roots()) {
-            if !key_roots.contains(&extra) {
-                key_roots.push(extra);
-            }
-        }
-        let keys = build_keys_for_roots(run.schema, &document, key_roots, run.time)?;
+        let keys = build_keys(run.schema, &document, run.time)?;
         Ok(Self {
             document,
             root,

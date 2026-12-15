@@ -888,3 +888,46 @@ fn the_cryptography_inventory_names_every_dependency_it_must() {
         );
     }
 }
+
+#[test]
+fn workflow_actions_are_pinned_to_full_commits() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    if !root.join("spec/index.md").is_file() {
+        return; // Published crate archives omit the workflows.
+    }
+    for directory in [
+        ".github/workflows",
+        "schematron-rust.github.io/.github/workflows",
+    ] {
+        for entry in fs::read_dir(root.join(directory)).unwrap() {
+            let path = entry.unwrap().path();
+            if !matches!(
+                path.extension().and_then(|ext| ext.to_str()),
+                Some("yml" | "yaml")
+            ) {
+                continue;
+            }
+            let workflow = fs::read_to_string(&path).unwrap();
+            for line in workflow.lines() {
+                let Some(value) = line.trim().trim_start_matches("- ").strip_prefix("uses:") else {
+                    continue;
+                };
+                let action = value
+                    .split_whitespace()
+                    .next()
+                    .unwrap()
+                    .trim_matches(['\'', '"']);
+                if action.starts_with("./") {
+                    continue;
+                }
+                assert!(
+                    action.rsplit_once('@').is_some_and(|(_, sha)| {
+                        sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    }),
+                    "{} contains an unpinned action: {action}",
+                    path.display()
+                );
+            }
+        }
+    }
+}

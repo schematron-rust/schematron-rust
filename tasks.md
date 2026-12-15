@@ -1,19 +1,49 @@
 # Production readiness tasks
 
-## Next, in priority order (2026-12-10)
+## Next, in priority order (2026-12-15)
 
-1. [ ] **Answer [issue #35](https://github.com/schematron-rust/schematron-rust/issues/35)** (maintainer). See "Maintenance (2026-12-03)" below.
-2. [ ] **XPath 2.0 and 3.0 differential coverage** (G06 remainder). The
-   reference comparison covers XPath 1.0 only; the CI `differential` job
-   fetches the reference stylesheets from upstream `master`, not a pinned
-   commit. Pin it.
-3. [ ] **Verify Playwright `--only-shell` on a fresh CI runner** and re-time
-   the site job.
-4. [ ] **Pin GitHub Actions to SHAs; publish from CI with OIDC** (backlog below).
-5. [ ] **G08 `#[non_exhaustive]`** on `SvrlOptions` and `TextOptions`:
-   breaking, decide before 1.0. The builders are in place.
-6. [ ] **TypeScript 7 on the website**, when `svelte-check` supports it.
-7. [ ] **Report the two Lily Design System issues** (below).
+1. [ ] **Answer [issue #35](https://github.com/schematron-rust/schematron-rust/issues/35)** (maintainer). A draft reply is under [maintenance](#maintenance-2026-12-03).
+2. [ ] **G08** Decide whether to make `SvrlOptions` and `TextOptions`
+   `#[non_exhaustive]` before 1.0. The builders are ready. This breaks
+   struct literals and exhaustive destructuring, so schedule it with a
+   breaking release if adopted.
+3. [ ] **TypeScript 7** Wait for a stable version in the peer ranges of
+   both SvelteKit and `svelte-check`.
+4. [ ] **Report the two Lily Design System issues** (maintainer). See the
+   reproduction notes under [maintenance](#maintenance-2026-12-03).
+5. [ ] **Publish from CI with OIDC** remains subject to the
+   [all-forges requirement](spec/trusted-publishing/index.md).
+
+## Review of 0.21.1 and backlog (2026-12-15)
+
+- [x] **Document identity.** Reproduced duplicate roots for a path containing
+  `./` and incorrect pattern targets when a custom resolver supplied no
+  identity or returned different documents under one name. Compare file
+  aliases through the resolver, preserve literal memory keys and index each
+  arena root once. See [document tests](schematron/tests/documents.rs).
+- [x] **UTF-16.** Rejected a duplicate byte-order mark that could mask an
+  encoding mismatch, with tests in both byte orders.
+- [x] **G06.** The ISO skeleton was already pinned in `24c27c4`. Limit
+  the two libxslt exceptions to the expected redeclarations and keep
+  nonbreaking spaces significant in message comparisons. Added
+  [XPath 2.0 and 3.0 comparisons](schematron/spec/testing/index.md#xpath-20-and-30)
+  with Saxon-HE, including the decimal expressions in #35.
+- [x] **Playwright on a fresh runner.** The [site job with `--only-shell`](https://github.com/schematron-rust/schematron-rust/actions/runs/48545615383/job/149148835947)
+  passed in 46 s (14 s browser install, 11 s tests). The
+  [earlier site job](https://github.com/schematron-rust/schematron-rust/actions/runs/47513903463/job/145655073900)
+  took 65 s (21 s install, 21 s tests). The tests and other steps changed
+  too, so these runs do not isolate the effect of the install flag.
+- [x] **Action pins.** Pinned the CI and Pages workflows and added a
+  [documentation audit](schematron/tests/docs.rs) for the
+  [pinning policy](spec/dependabot/index.md#github-actions).
+
+Local verification passed on Rust 1.98, 1.99 and 1.100.1, including the
+all-feature tests on each. The current toolchain also passed formatting,
+Clippy, rustdoc, exact merged coverage, the packaged feature checks and
+both reference suites. Both lockfiles passed `cargo deny`. The site passed
+typechecking, static build and Playwright. The changed workflows passed
+local linting. See the hosted runs for [CI](https://github.com/schematron-rust/schematron-rust/actions/workflows/ci.yml)
+and [Pages](https://github.com/schematron-rust/schematron-rust.github.io/actions/workflows/deploy.yml).
 
 ## Audit 2026-12-07 and 0.20.0 review (fixed in 0.21.0)
 
@@ -200,11 +230,7 @@ the audit's remediation notes had counted as handled (G01–G03).
   streaming accepts what `Document::from_bytes` rejects (namespace cap
   excepted); CI `differential` job (xsltproc + fetched skeleton); `cargo
   deny` matrix adds `schematron/fuzz` (`fuzz/deny.toml`); site job runs
-  `pnpm audit`. XPath 2.0/3.0 differential coverage still open. Was: `fuzz_streaming` returns without
-  asserting when streaming accepts a document that whole-document parsing
-  rejects. Differential tests cover XPath 1.0 only and do not run in CI.
-  `cargo deny` does not check `schematron/fuzz/Cargo.lock`. CI runs no
-  `pnpm audit`.
+  `pnpm audit`. XPath 2.0/3.0 comparisons added in the 2026-12-15 review.
 
 ### P3: polish
 
@@ -223,10 +249,10 @@ the audit's remediation notes had counted as handled (G01–G03).
 - `value-of` on a sequence writes the first item only (seen while probing). For
   node-sets this is a documented divergence in `spec/conformance/`; it was not
   changed here.
-- Pinning Actions to SHAs and publishing with OIDC: open under "Audit backlog
-  (assessed 2026-11-30)" below.
+- Action pins are in place. The all-forges requirement still blocks OIDC
+  publishing. See "Audit backlog (assessed 2026-11-30)" below.
 
-## Audit 2026-12-03 (fixed, not released)
+## Audit 2026-12-03 (fixed in 0.20.0)
 
 Assessed 2026-12-04 against `ffa7621` (crate 0.19.0; the audit reviewed
 `425527f`, and only a spec page was added between them). All 14 findings
@@ -428,17 +454,14 @@ regression tests in
 [`audit_fixes_2026_11_30.rs`](schematron/tests/audit_fixes_2026_11_30.rs). The
 [changelog](schematron/CHANGELOG.md) records the behaviour that changed.
 
-Still open:
-
-- [ ] **Pin GitHub Actions to commit SHAs.** CI and the Pages workflow use
-  major-version tags, and `dtolnay/rust-toolchain@master`. Needs a decision on
-  pinning policy; Dependabot can keep the pins current.
+- [x] **Pin GitHub Actions to commit SHAs.** Done for CI and Pages in the
+  2026-12-15 review.
 - [ ] **Publish from CI with OIDC.** Blocked by the all-forges condition in
   [`spec/trusted-publishing/`](spec/trusted-publishing/index.md).
 
 ## Maintenance (2026-12-03)
 
-0.19.0 is published, tagged and deployed. What is left:
+Follow-up from the 0.19.0 release.
 
 - [x] **Decide on the audit report.** `doc/audits/antigravity.md` was
   re-assessed on 2026-12-05 (section at the top) and deleted.
@@ -454,6 +477,17 @@ Still open:
   that is not in any commit, tag or published crate from 0.16.0 to 0.18.0. The
   behaviour it describes as correct is what the crate does. Maintainer to reply:
   ask which checkout it came from, or close it.
+
+  Draft reply (2026-12-15, unsent)
+
+  > Thanks for the report. I couldn't find
+  > `decimal_arithmetic_is_inexact_and_yields_a_double` in the repository
+  > history. On v0.21.1 the integration tests share one binary. From
+  > `schematron/`, run `cargo test --test main xpath2::`. The exact decimal
+  > and XPath 1.0 double tests both pass here. Could you share the output
+  > of `git rev-parse HEAD` and any local changes to `tests/xpath2.rs` so
+  > we can identify the checkout that produced the failure?
+
 - [x] **Axis predicates are slower in 0.19.0.** The `xpath_axes_500`
   benchmarks ran 11–18% slower than 0.18.0, about 1–2 ns per node tested.
   Fixed in working tree: `EvalContext::focus` copies `Copy` fields without
@@ -466,12 +500,25 @@ Still open:
   `line[250]/following::*` 23.84 µs → 7.01 µs,
   `line[250]/preceding::*` 29.70 µs → 7.26 µs,
   `line[250]/sku/ancestor::*` 18.10 µs → 1.89 µs.
-- [ ] **TypeScript 7 on the website.** Waits for `svelte-check`, whose peer
-  range stops at TypeScript 6.
+- [ ] **TypeScript 7 on the website.** On 2026-12-15 npm reported stable
+  TypeScript 7.0.2. SvelteKit 3.5.2 and `svelte-check` 4.8.0 both require
+  at least 7.1.0 in the 7.x series. Update `svelte-check` from 4.7.9
+  alongside TypeScript when a compatible stable version is available.
 - [ ] **Report to Lily Design System.** `CodeBlock` puts its template
   indentation inside the `<pre>`, and the picker tooltips shift their own
   buttons unless the consumer positions them. The site works around both in
   `static/assets/style.css`.
+
+  Reproduction notes for the two reports (unsent)
+
+  - In `@lilydesignsystem/svelte-headless` 0.13.1 render
+    `<CodeBlock><code>one</code></CodeBlock>` with native `pre` whitespace.
+    Compare the rendered indentation with the child text. The site applies
+    `white-space: normal` to the wrapper and `white-space: pre` to the child.
+  - In a horizontal header hover the theme, text-size or share picker
+    without the site's absolute tooltip positioning. Check whether showing
+    the tooltip moves the trigger away from the pointer before the click.
+    Document the out-of-flow positioning requirement for consumers.
 
 ## Audit backlog (assessed 2026-11-26)
 

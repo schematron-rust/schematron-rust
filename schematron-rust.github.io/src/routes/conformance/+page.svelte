@@ -137,20 +137,18 @@
   <SectionHeading class="section-heading-start" eyebrow="Measured" heading="Against the reference implementation" level={2} />
 
   <p>
-    Beyond the test suite, the crate is compared against the ISO Schematron
-    reference implementation — the XSLT stylesheets that compile a schema into a
-    validator — over the whole corpus. Every corpus case the reference can run
-    agrees exactly; the documented exceptions are each the reference's rather
-    than this crate's.
+    The corpus tests compare findings, rule firings and locations with the ISO
+    Schematron reference implementation. Separate tests compare selected
+    XPath 2.0 and 3.0 expressions with Saxon-HE.
   </p>
 
-  <CodeBlock label="Run the differential suite yourself"><code>{`sh tests/differential/fetch-skeleton.sh /tmp/skeleton
+  <CodeBlock label="Run the ISO reference comparison"><code>{`sh tests/differential/fetch-skeleton.sh /tmp/skeleton
 SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test main differential -- --ignored`}</code></CodeBlock>
 
   <p>The documented divergences include:</p>
   <ul>
     <li>rules on <code>text()</code>, <code>comment()</code> and processing instructions, which the reference never fires;</li>
-    <li>a <code>let</code> that shadows an outer one, which the reference refuses outright;</li>
+    <li>a <code>let</code> that shadows an outer one, which some libxslt releases reject;</li>
     <li>a rule's <code>@flag</code>, which the reference drops.</li>
   </ul>
 </section>

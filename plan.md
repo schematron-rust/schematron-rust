@@ -10,7 +10,7 @@ a rule actually fires on the wrapper.
 
 | Area | Evidence in this checkout | Production implication |
 |---|---|---|
-| Validation semantics | The corpus checks findings and locations. The differential suite compares these with the ISO skeleton and records known divergences. | Use both when changing the meaning of an expression. A validator can return a plausible report with the wrong result. |
+| Validation semantics | The corpus checks findings and locations. The differential suite compares these with the ISO skeleton and records known divergences. A separate Saxon-HE comparison checks selected XPath 2.0 and 3.0 expressions. | Use both when changing the meaning of an expression. A validator can return a plausible report with the wrong result. |
 | Streaming | A wrapper assertion that tests for an `order` child now raises a streaming error. Attribute-only wrapper checks agree with whole-document validation. Positional match contexts and paths that leave a record are refused. | Use whole-document mode for batch totals, cross-record constraints and rules outside the supported streaming subset. |
 | International text | The French amount fixture exercises narrow nonbreaking space in a number and nonbreaking space before a currency symbol. It also checks an ID list through both XPath argument forms. | Preserve the author's code points wherever XML treats them as data. Compare exact results in fixtures. |
 | Encodings | File input through the library, CLI and default resolver shares the UTF-8 and BOM-marked UTF-16 decoder. A fixture follows a relative include and an external instance through non-ASCII paths. | Schema authors can use either UTF-16 byte order. Streamed instance input requires UTF-8. |
@@ -29,10 +29,8 @@ a rule actually fires on the wrapper.
 
 ## Deferred by external prerequisites
 
-The actionable backlog from the 2026-11-26 audits is in the
-[task list](tasks.md#audit-backlog-assessed-2026-11-26): confirmed XML
-conformance, location and multi-document output defects, plus GitHub issue
-#28. These recorded items need evidence or state outside the checkout:
+The [task list](tasks.md) records the completed audits and the remaining
+work. These items need evidence or decisions outside the checkout.
 
 | Item | Prerequisite before work resumes |
 |---|---|

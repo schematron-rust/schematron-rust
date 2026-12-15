@@ -74,6 +74,11 @@ cargo +nightly fuzz run fuzz_validate -- -max_total_time=60 -report_slow_units=3
 # Agreement with the ISO reference implementation, curated and generated.
 # Needs xsltproc and the skeleton; see spec/testing/.
 SCHEMATRON_SKELETON=/path/to/skeleton cargo test --test main differential -- --ignored
+
+# Selected XPath 2.0 and 3.0 expressions against Saxon-HE (Java required).
+jars=$(mktemp -d)
+sh tests/differential/fetch-saxon.sh "$jars"
+SCHEMATRON_SAXON="$jars" cargo test --test main xpath_reference -- --ignored
 ```
 
 If a command fails for a reason unrelated to your change, say so explicitly

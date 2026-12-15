@@ -26,3 +26,4 @@ mod validation;
 mod xpath2;
 mod xpath3;
 mod xpath_api_edges;
+mod xpath_reference;

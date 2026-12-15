@@ -12,6 +12,7 @@
 | CLI tests | `tests/cli.rs` | Arguments, exit codes, output formats |
 | Fuzz targets | `fuzz/` | Crash and panic freedom on hostile input |
 | Differential | `tests/differential.rs` | Agreement with the ISO reference implementation |
+| XPath reference | `tests/xpath_reference.rs` | Selected XPath 2.0 and 3.0 expression results against Saxon-HE |
 | Benchmarks | `benches/` | Regression tracking with criterion |
 | Coverage | `cargo llvm-cov` | Executed lines across the complete all-feature Rust suite |
 
@@ -45,8 +46,10 @@ tests/corpus/<case>/
   phase           optional: the phase to run
 ```
 
-The runner discovers cases, runs each, and compares. Adding a case is adding a
-directory — no Rust code. The cases, and what each pins down:
+The runner discovers cases, runs each, and compares. Both the corpus and
+reference comparisons collapse XML formatting whitespace in messages and
+preserve nonbreaking spaces. Add a directory to add a case. The cases and
+what each pins down follow.
 
 | Case | Covers |
 |---|---|
@@ -100,25 +103,39 @@ It is `#[ignore]`d, because it needs `xsltproc` and the reference
 stylesheets, and those are third-party: they carry their own licence and
 release cadence, and a vendored copy here would rot. CI's `differential` job
 installs `xsltproc`, fetches the stylesheets with the script below, and runs
-both differential tests on every push and pull request.
+the corpus and generated comparisons on every push and pull request.
 
 ```sh
 sh tests/differential/fetch-skeleton.sh /tmp/skeleton
 SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test main differential -- --ignored
 ```
 
-Every corpus case the reference can run agrees exactly. The exceptions are
-listed in the test itself, each with its reason, and in
-[conformance/](../conformance/index.md). Two lists drive it:
+The test reports agreements and checks the cases listed in
+`KNOWN_DIVERGENCES` in both directions. Unexpected differences and newly
+agreeing cases both fail the test. Two shadowing cases can fail on some
+libxslt releases. Only the expected global variable redeclaration in the
+generated validator is accepted. See [conformance/](../conformance/index.md).
 
-- `KNOWN_DIVERGENCES` — cases where the two legitimately differ.
-- `REFERENCE_CANNOT_RUN` — cases the reference cannot compile at all.
+### XPath 2.0 and 3.0
 
-Both are checked in **both directions**. A case that stops diverging, or that
-the reference learns to run, fails the test just as an unexpected difference
-does — because a list of known problems that no longer describes reality is
-worse than no list. The test prints its own tally, so no count is repeated
-here to go stale.
+`tests/xpath_reference.rs` compares selected expressions with Saxon-HE.
+Run it with Java on your path and a fresh directory for the two test jars.
+The download script verifies their SHA-256 checksums. CI runs this check
+alongside the pinned ISO skeleton tests.
+
+```sh
+jars=$(mktemp -d)
+sh tests/differential/fetch-saxon.sh "$jars"
+SCHEMATRON_SAXON="$jars" cargo test --test main xpath_reference -- --ignored
+```
+
+Both engines evaluate the same expressions on the same element of the
+`predicate-context` fixture. The test compares each scalar result from a
+Schematron message with Saxon's text output in order. Cases cover decimal
+promotion, sequences, predicates, dates, regular expressions, lexical
+scope, map focus and higher-order functions. Each expression must produce
+one scalar without line breaks. A missing result or execution error fails
+the comparison.
 
 ### Rule dispatch
 

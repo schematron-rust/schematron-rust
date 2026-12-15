@@ -31,6 +31,78 @@ const CATALOGUE: &str = r#"
 "#;
 
 #[test]
+fn the_instance_keeps_its_identity_when_opened_through_a_dot_segment() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/no-findings/./input.xml");
+    let document = Document::from_path(path).unwrap();
+    let schema = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+             <let name="primary" value="/"/>
+             <pattern><rule context="/*">
+               <assert test="document('input.xml') is /">duplicate root</assert>
+             </rule></pattern>
+             <pattern documents="'input.xml'"><rule context="/*">
+               <assert test="$primary is /">duplicate target</assert>
+             </rule></pattern>
+           </schema>"#,
+    )
+    .unwrap();
+    let report = schema.validate(&document).unwrap();
+    assert_eq!(report.count_fired_rules(), 2);
+    assert!(report.is_valid(), "{}", report.to_text());
+}
+
+#[test]
+fn a_memory_key_that_looks_like_a_path_stays_literal() {
+    let schema = schema_with(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+             <pattern><rule context="r">
+               <assert test="document('in.xml')/r = 'other'">aliased key</assert>
+             </rule></pattern>
+             <pattern documents="'in.xml'"><rule context="r">
+               <assert test=". = 'other'">aliased target</assert>
+             </rule></pattern>
+           </schema>"#,
+        &[("in.xml", "<r>other</r>")],
+    );
+    let mut document = Document::from_str("<r>primary</r>").unwrap();
+    document.set_base_uri("./in.xml");
+    let report = schema.validate(&document).unwrap();
+    assert_eq!(report.count_fired_rules(), 2);
+    assert!(report.is_valid(), "{}", report.to_text());
+}
+
+#[test]
+fn a_target_cannot_borrow_an_unrelated_root_with_the_same_name() {
+    #[derive(Debug)]
+    struct Resolver;
+    impl schematron::schema::Resolver for Resolver {
+        fn resolve(&self, href: &str, _: Option<&str>) -> schematron::Result<String> {
+            Ok(format!("<r>{href}</r>"))
+        }
+
+        fn rebase(&self, href: &str, _: Option<&str>) -> Option<String> {
+            (href != "instance").then(|| "shared".to_string())
+        }
+    }
+    let schema = Schema::from_str_with(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+             <let name="other" value="document('other')"/>
+             <pattern documents="('instance', 'target')">
+               <rule context="r"><report test="true()"><value-of select="."/></report></rule>
+             </pattern>
+           </schema>"#,
+        &SchemaOptions::new().with_resolver(Arc::new(Resolver)),
+    )
+    .unwrap();
+    let mut document = Document::from_str("<r>primary</r>").unwrap();
+    document.set_base_uri("instance");
+    let report = schema.validate(&document).unwrap();
+    let texts: Vec<_> = report.assertions().map(|a| a.text.as_str()).collect();
+    assert_eq!(texts, ["instance", "target"]);
+}
+
+#[test]
 fn a_time_based_document_uri_is_stable_across_loading_passes() {
     #[derive(Debug)]
     struct ClockResolver;

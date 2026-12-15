@@ -58,7 +58,7 @@ XPath parser (see the [nesting limit](../spec/conformance/index.md#limits)), the
 elements), include resolution (64), and `extends` chains (64). Exceeding a
 bound is an error.
 
-Four `cargo-fuzz` targets enforce this over arbitrary input. This has already
+Six `cargo-fuzz` targets enforce this over arbitrary input. This has already
 caught a real panic: `not()` with no arguments indexed `args[0]`, because the
 function library trusted that the schema compiler had checked arity — but
 `evaluate` is public and that path never ran the check.

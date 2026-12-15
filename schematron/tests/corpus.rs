@@ -46,16 +46,23 @@ fn cases() -> Vec<PathBuf> {
     cases
 }
 
-/// Collapses whitespace, so a case file can wrap its expectations to a
-/// readable width without that changing what is compared.
-fn normalize(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+/// Ignore formatting whitespace in messages. Nonbreaking spaces in numbers
+/// and other data must survive both corpus and reference comparisons.
+pub(super) fn normalize(text: &str) -> String {
+    text.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn message_comparisons_preserve_nonbreaking_spaces() {
+    let amount = "12\u{202f}345\u{a0}€";
+    assert_eq!(normalize(&format!(" \t{amount}\n")), amount);
+    assert_ne!(normalize(amount), normalize("12 345 €"));
 }
 
 fn parse_expected(source: &str) -> Vec<Expected> {
     source
         .lines()
-        .map(str::trim)
+        .map(str::trim_ascii)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .map(|line| {
             let parts: Vec<&str> = line.splitn(3, '|').collect();

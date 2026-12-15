@@ -218,9 +218,8 @@ cat data.xml | schematron -s rules.sch -`}</code></CodeBlock>
     </Card>
     <Card heading="Correctness" headingLevel={3} href="/conformance/">
       <p>
-        Compared against the ISO reference implementation over the whole corpus.
-        Every corpus case the reference can run agrees exactly; the documented
-        exceptions are each the reference's.
+        The corpus tests compare findings and rule firings with the ISO reference
+        implementation. The conformance guide explains where the results differ.
       </p>
     </Card>
     <Card heading="Performance" headingLevel={3} href="/why/#performance">

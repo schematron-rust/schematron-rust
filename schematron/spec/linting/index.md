@@ -141,7 +141,7 @@ divergence in [conformance/](../conformance/index.md), established by running bo
 
 | Kind | What differs elsewhere |
 |---|---|
-| `VariableShadowsAnOuterScope` | A `let` redeclaring an enclosing name: the reference compiles all bindings into one XSLT scope and **refuses the schema** |
+| `VariableShadowsAnOuterScope` | Some libxslt releases reject the variable redeclaration that the reference generates when a `let` shadows an enclosing name |
 | `ContextSelectsANonElementKind` | A rule on `text()`, `comment()` or `processing-instruction()`: the reference visits only elements and attributes, so the rule never fires |
 | `FlagOrRoleOnTheRule` | `@flag`/`@role` on a rule, inherited by an assertion that sets neither: the reference leaves them off the finding |
 | `SubjectMovesTheLocation` | `@subject`: the reference reports the context node's location instead |

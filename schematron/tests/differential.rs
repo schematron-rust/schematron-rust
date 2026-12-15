@@ -36,6 +36,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::corpus::normalize;
+
 /// One finding, reduced to what both implementations should agree on.
 #[derive(Debug, PartialEq, Eq, Clone)]
 struct Finding {
@@ -124,26 +126,37 @@ const KNOWN_DIVERGENCES: &[(&str, &str)] = &[
     ),
 ];
 
-/// Cases in [`REFERENCE_CANNOT_RUN`] that some libxslt releases run anyway:
-/// the Ubuntu runner's libxslt accepts the variable redeclarations that
-/// macOS's libxslt 1.1.35 refuses. Either outcome is accepted, and when the
-/// reference does run one it is compared like any other case.
-const REFERENCE_RUNS_ON_SOME_LIBXSLT: &[&str] = &["let-shadowing", "let-phase-scope"];
+/// Some libxslt releases reject these redeclarations. A missing file or a
+/// failure in a different stage must still fail the comparison.
+fn refused_shadowing(case: &str, error: &str) -> bool {
+    let expected = match case {
+        "let-shadowing" => "Global variable x already defined",
+        "let-phase-scope" => "Global variable base already defined",
+        _ => return false,
+    };
+    let mut lines = error.lines();
+    lines
+        .next()
+        .is_some_and(|line| line.ends_with("validator.xsl:"))
+        && lines.any(|line| line.trim() == expected)
+}
 
-/// Corpus cases the reference cannot run at all.
-const REFERENCE_CANNOT_RUN: &[(&str, &str)] = &[
-    (
+#[test]
+fn only_the_expected_redeclaration_can_skip_a_shadowing_case() {
+    let error =
+        "validator.xsl:\nruntime error: variable\nGlobal variable x already defined\nno result";
+    assert!(refused_shadowing("let-shadowing", error));
+    assert!(!refused_shadowing("let-phase-scope", error));
+    assert!(!refused_shadowing(
         "let-shadowing",
-        "The reference compiles each <let> to an xsl:variable in one scope, so \
-         a schema that shadows a name is an XSLT error. This crate implements \
-         the four nested scopes the standard describes.",
-    ),
-    (
-        "let-phase-scope",
-        "Same cause: a phase-level <let> shadowing a schema-level one of the \
-         same name is an XSLT variable redeclaration.",
-    ),
-];
+        "cannot write validator.xsl"
+    ));
+    assert!(!refused_shadowing("let-scopes", error));
+    assert!(!refused_shadowing(
+        "let-shadowing",
+        &error.replace("validator.xsl", "include.xsl")
+    ));
+}
 
 fn skeleton() -> PathBuf {
     let path = std::env::var("SCHEMATRON_SKELETON").unwrap_or_else(|_| {
@@ -176,11 +189,7 @@ fn xsltproc(stylesheet: &Path, input: &Path, params: &[(&str, &str)]) -> Result<
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(stderr
-            .lines()
-            .next()
-            .unwrap_or("xsltproc failed")
-            .to_string());
+        return Err(format!("{}:\n{stderr}", stylesheet.display()));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -212,12 +221,6 @@ fn reference_svrl(
     let validator = write("validator.xsl", &validator)?;
 
     xsltproc(&validator, document, &[])
-}
-
-/// Collapses whitespace, which differs freely between the two and carries no
-/// meaning in a message.
-fn normalize(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Every rule firing, in order, as `pattern/rule@context`.
@@ -281,13 +284,16 @@ fn compare_locations(
     theirs: &[String],
     mine: &[String],
 ) -> Result<usize, String> {
-    let escape = |v: &str| v.replace('&', "&amp;").replace('<', "&lt;");
+    let escape = schematron::xml::escape_attribute;
     let mut probes = String::new();
     let mut pairs: Vec<usize> = Vec::new();
 
     for (index, (a, b)) in theirs.iter().zip(mine).enumerate() {
-        if a.is_empty() || b.is_empty() {
-            continue;
+        if b.is_empty() {
+            return Err(format!("this crate omitted location {index}"));
+        }
+        if a.is_empty() {
+            return Err(format!("the reference omitted location {index}"));
         }
         let (a, b) = (escape(a), escape(b));
         probes.push_str(&format!(
@@ -360,8 +366,6 @@ fn findings(svrl: &str) -> Result<Vec<Finding>, String> {
         .map(|assertion| Finding {
             kind: assertion.kind.as_str().to_string(),
             test: assertion.test.clone(),
-            // Whitespace differs freely between the two, and carries no
-            // meaning in a message.
             text: normalize(&assertion.text),
             flag: assertion.flag.clone(),
             role: assertion.role.clone(),
@@ -477,7 +481,6 @@ fn we_agree_with_the_reference_implementation() {
     std::fs::create_dir_all(&work).expect("work directory");
 
     let known: BTreeMap<&str, &str> = KNOWN_DIVERGENCES.iter().copied().collect();
-    let cannot_run: BTreeMap<&str, &str> = REFERENCE_CANNOT_RUN.iter().copied().collect();
 
     let mut cases: Vec<PathBuf> = std::fs::read_dir(root.join("tests/corpus"))
         .expect("tests/corpus should exist")
@@ -502,7 +505,7 @@ fn we_agree_with_the_reference_implementation() {
         let reference = match reference_svrl(&skeleton, &work, &schema, &document, phase) {
             Ok(svrl) => svrl,
             Err(why) => {
-                if cannot_run.contains_key(name.as_str()) {
+                if refused_shadowing(&name, &why) {
                     unrunnable += 1;
                 } else {
                     unexpected.push(format!("{name}: the reference could not run it: {why}"));
@@ -510,14 +513,6 @@ fn we_agree_with_the_reference_implementation() {
                 continue;
             }
         };
-
-        if cannot_run.contains_key(name.as_str())
-            && !REFERENCE_RUNS_ON_SOME_LIBXSLT.contains(&name.as_str())
-        {
-            stale.push(format!(
-                "{name}: listed as unrunnable, but the reference ran it"
-            ));
-        }
 
         let ours = match our_svrl(&schema, &document, phase) {
             Ok(svrl) => svrl,
@@ -1081,10 +1076,7 @@ fn generate_rule_body(
 ) {
     let mut variables = visible.to_vec();
 
-    // Names are unique across the whole schema. Two `let`s of one name in
-    // nested scopes is a case the reference cannot run at all — it compiles
-    // every `let` into one XSLT scope and rejects the redeclaration — so the
-    // generator stays out of that territory rather than rediscovering it.
+    // Unique names keep the generator portable across libxslt releases.
     if rng.chance(1, 2) {
         let name = format!("v{label}");
         let value = match rng.below(3) {

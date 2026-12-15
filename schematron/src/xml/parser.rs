@@ -650,6 +650,13 @@ pub(crate) fn decode_bytes(bytes: &[u8]) -> Result<String> {
             ExpectedEncoding::Utf8,
         )
     };
+    // quick-xml strips a leading UTF-8 BOM from the transcoded string.
+    // A second UTF-16 mark would otherwise hide the declaration below.
+    if decoded.starts_with('\u{feff}') {
+        return Err(parse_error(
+            "document has a duplicate UTF-16 byte-order mark".to_string(),
+        ));
+    }
     if let Some(raw) = leading_declaration(&decoded) {
         let declared = check_declaration(raw).map_err(parse_error)?;
         check_declared_encoding(declared, detected).map_err(parse_error)?;
