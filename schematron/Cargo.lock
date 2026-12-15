@@ -707,7 +707,7 @@ dependencies = [
 
 [[package]]
 name = "schematron"
-version = "0.21.2"
+version = "0.21.3"
 dependencies = [
  "assertables",
  "clap",

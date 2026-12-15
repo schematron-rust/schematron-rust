@@ -415,6 +415,7 @@ fn c08_a_function_item_is_not_atomized() {
         format!("sum(({f}, 1)) = 1"),
         format!("index-of((1, 2), {f})"),
         format!("data({f})"),
+        format!("distinct-values({f})"),
         format!("exists(function-lookup({f}, 1))"),
     ]
     .to_vec();
@@ -450,6 +451,17 @@ fn c08_a_function_item_is_not_atomized() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("FOTY0013"), "{error}");
+
+    let distinct_error = Schema::from_str(&one_assert(
+        "xslt3",
+        &format!("exists(distinct-values({f}))"),
+    ))
+    .unwrap()
+    .validate(&Document::from_str("<r/>").unwrap())
+    .unwrap_err()
+    .to_string();
+    assert!(distinct_error.contains("FOTY0013"), "{distinct_error}");
+    assert!(distinct_error.contains("function item"), "{distinct_error}");
 }
 
 #[test]

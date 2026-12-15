@@ -351,7 +351,7 @@ pub(crate) fn filter(
             kept.push(item);
         }
     }
-    Ok(Value::Sequence(kept))
+    bounded_items(kept)
 }
 
 /// One step of a fold. Only the accumulator outlives it, so temporary
@@ -2079,16 +2079,26 @@ fn value_item_count(value: &Value) -> usize {
     }
 }
 
-fn bounded_sequence(values: Vec<Value>) -> Result<Value, EvalError> {
-    let total = values
-        .iter()
-        .map(value_item_count)
-        .fold(0_usize, usize::saturating_add);
+pub(crate) fn check_sequence_len(total: usize) -> Result<(), EvalError> {
     if total > MAX_SEQUENCE_ITEMS {
         return Err(EvalError::new(format!(
             "a sequence of {total} items exceeds the limit of {MAX_SEQUENCE_ITEMS}"
         )));
     }
+    Ok(())
+}
+
+pub(crate) fn bounded_items(items: Vec<Item>) -> Result<Value, EvalError> {
+    check_sequence_len(items.len())?;
+    Ok(Value::Sequence(items))
+}
+
+fn bounded_sequence(values: Vec<Value>) -> Result<Value, EvalError> {
+    let total = values
+        .iter()
+        .map(value_item_count)
+        .fold(0_usize, usize::saturating_add);
+    check_sequence_len(total)?;
     Ok(Value::Sequence(flatten_into_sequence(values)))
 }
 
@@ -2101,10 +2111,10 @@ pub(crate) fn keep_sequence_bytes(items: Vec<Item>) -> Result<Value, EvalError> 
 
 /// Enters a construct that holds sequences, starting a fresh byte count at the
 /// outermost one.
-struct ByteScope;
+pub(crate) struct ByteScope;
 
 impl ByteScope {
-    fn enter() -> Self {
+    pub(crate) fn enter() -> Self {
         BYTE_DEPTH.with(|depth| {
             if depth.get() == 0 {
                 SEQUENCE_BYTES.with(|bytes| bytes.set(0));
@@ -2122,6 +2132,21 @@ impl Drop for ByteScope {
     }
 }
 
+/// Charges `added` string bytes against the active sequence byte limit.
+pub(crate) fn charge_sequence_bytes(added: usize) -> Result<(), EvalError> {
+    SEQUENCE_BYTES.with(|bytes| {
+        let total = bytes.get().saturating_add(added);
+        if total > MAX_SEQUENCE_BYTES {
+            return Err(EvalError::new(format!(
+                "this expression collects more than {MAX_SEQUENCE_BYTES} bytes of \
+                 strings into sequences"
+            )));
+        }
+        bytes.set(total);
+        Ok(())
+    })
+}
+
 /// Counts the string bytes of `value`, about to be kept in a sequence.
 fn keep(value: Value) -> Result<Value, EvalError> {
     let added = match &value {
@@ -2135,17 +2160,8 @@ fn keep(value: Value) -> Result<Value, EvalError> {
             .fold(0, usize::saturating_add),
         _ => 0,
     };
-    SEQUENCE_BYTES.with(|bytes| {
-        let total = bytes.get().saturating_add(added);
-        if total > MAX_SEQUENCE_BYTES {
-            return Err(EvalError::new(format!(
-                "this expression collects more than {MAX_SEQUENCE_BYTES} bytes of \
-                 strings into sequences"
-            )));
-        }
-        bytes.set(total);
-        Ok(value)
-    })
+    charge_sequence_bytes(added)?;
+    Ok(value)
 }
 
 /// Enters a multiplying construct, starting a fresh budget at the outermost

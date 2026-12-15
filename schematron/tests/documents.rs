@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use assertables::*;
-use schematron::schema::{MemoryResolver, SchemaOptions};
+use schematron::schema::{DirectoryResolver, MemoryResolver, SchemaOptions};
 use schematron::{Document, Schema};
 
 /// Compiles a schema whose `document()` targets are served from memory.
@@ -48,6 +48,51 @@ fn the_instance_keeps_its_identity_when_opened_through_a_dot_segment() {
     )
     .unwrap();
     let report = schema.validate(&document).unwrap();
+    assert_eq!(report.count_fired_rules(), 2);
+    assert!(report.is_valid(), "{}", report.to_text());
+}
+
+#[test]
+fn the_instance_keeps_its_identity_with_parent_segments_file_uri_and_directory_resolver() {
+    let identity_schema = r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+             <let name="primary" value="/"/>
+             <pattern><rule context="/*">
+               <assert test="document('input.xml') is /">duplicate root</assert>
+             </rule></pattern>
+             <pattern documents="'input.xml'"><rule context="/*">
+               <assert test="$primary is /">duplicate target</assert>
+             </rule></pattern>
+           </schema>"#;
+    let schema = Schema::from_str(identity_schema).unwrap();
+
+    // Parent (`..`) segment with the default FileResolver.
+    let parent_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/corpus/no-findings/../no-findings/input.xml");
+    let report = schema
+        .validate(&Document::from_path(&parent_path).unwrap())
+        .unwrap();
+    assert_eq!(report.count_fired_rules(), 2);
+    assert!(report.is_valid(), "{}", report.to_text());
+
+    // `file://` URI base with the default FileResolver.
+    let direct_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/no-findings/input.xml");
+    let mut uri_doc = Document::from_path(&direct_path).unwrap();
+    uri_doc.set_base_uri(format!("file://{}", direct_path.display()));
+    let report = schema.validate(&uri_doc).unwrap();
+    assert_eq!(report.count_fired_rules(), 2);
+    assert!(report.is_valid(), "{}", report.to_text());
+
+    // Relative primary base URI resolved under DirectoryResolver.
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/no-findings");
+    let dir_schema = Schema::from_str_with(
+        identity_schema,
+        &SchemaOptions::new().with_resolver(Arc::new(DirectoryResolver::new(&dir).unwrap())),
+    )
+    .unwrap();
+    let mut relative_doc = Document::from_path(&direct_path).unwrap();
+    relative_doc.set_base_uri("./sub/../input.xml");
+    let report = dir_schema.validate(&relative_doc).unwrap();
     assert_eq!(report.count_fired_rules(), 2);
     assert!(report.is_valid(), "{}", report.to_text());
 }

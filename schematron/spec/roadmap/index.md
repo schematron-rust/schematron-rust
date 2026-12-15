@@ -282,7 +282,9 @@
 - Checked XML encoding declarations, XML Schema regular expression
   classes, and further XPath 2.0 and 3.0 conformance fixes (0.21.0)
 - Fixes to document identity, rejection of duplicate UTF-16 byte-order
-  marks, and checks against Saxon-HE for selected XPath expressions (0.21.2)
+  marks, incremental sequence limits across `tokenize()`, `data()` and
+  `distinct-values()`, and checks against Saxon-HE for selected XPath
+  expressions (0.21.2–0.21.3)
 
 ## Next
 

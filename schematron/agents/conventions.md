@@ -81,11 +81,11 @@ afternoon and one that ends their minute.
 
 `clippy::pedantic` is on crate-wide and CI runs it with `-D warnings`.
 
-Four lints are allowed crate-wide in `Cargo.toml`, each with a written
-reason — `doc_markdown`, `float_cmp`, `module_name_repetitions`,
-`format_push_string`. **Do not add a fifth without a comment explaining why**,
-and prefer a narrow `#[allow]` at the item with a one-line reason over a
-crate-wide allow.
+Five lints are allowed crate-wide in `Cargo.toml`, each with a written
+reason — `doc_markdown`, `assert_is_empty`, `float_cmp`,
+`module_name_repetitions`, `format_push_string`. **Do not add another without a
+comment explaining why**, and prefer a narrow `#[allow]` at the item with a
+one-line reason over a crate-wide allow.
 
 Existing narrow allows all carry their reason:
 

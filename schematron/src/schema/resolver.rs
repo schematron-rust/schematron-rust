@@ -69,14 +69,22 @@ fn base_uri_of(path: &Path) -> String {
     text.into_owned()
 }
 
-/// File paths may contain redundant separators, dot segments or Windows
-/// backslashes. Ask the resolver before treating those spellings as aliases,
-/// since a memory resolver can use the same strings as distinct opaque keys.
+/// File paths may contain `file://` schemes, redundant separators, `.` or `..`
+/// segments, relative paths confined to a [`DirectoryResolver`] root, or
+/// Windows backslashes. Ask the resolver before treating those spellings as
+/// aliases, since a memory resolver can use the same strings as distinct
+/// opaque keys and a custom resolver may map unrelated names to one token.
 pub(crate) fn same_location(resolver: &dyn Resolver, primary: &str, origin: &str) -> bool {
-    let path = Path::new(primary);
-    primary == origin
-        || (path.strip_prefix(".").unwrap_or(path) == Path::new(origin)
-            && resolver.rebase(primary, None).as_deref() == Some(origin))
+    if primary == origin {
+        return true;
+    }
+    let primary_path = normalize_path(Path::new(strip_file_scheme(primary)));
+    let origin_path = normalize_path(Path::new(strip_file_scheme(origin)));
+    let lexical_alias = primary_path == origin_path
+        || (primary_path.is_relative()
+            && primary_path.file_name().is_some()
+            && origin_path.ends_with(&primary_path));
+    lexical_alias && resolver.rebase(primary, None).as_deref() == Some(origin)
 }
 
 /// Joins a relative `href` onto the directory containing `base`.
@@ -368,5 +376,26 @@ mod tests {
         let resolver = MemoryResolver::new().with("a", "<x/>");
         assert_eq!(resolver.resolve("a", None).unwrap(), "<x/>");
         assert!(resolver.resolve("b", None).is_err());
+    }
+
+    #[test]
+    fn same_location_resolves_file_aliases_without_collapsing_opaque_keys() {
+        let file = FileResolver::new();
+        assert!(same_location(&file, "/a/b.xml", "/a/b.xml"));
+        assert!(same_location(&file, "/a/sub/../b.xml", "/a/b.xml"));
+        assert!(same_location(&file, "file:///a/b.xml", "/a/b.xml"));
+        assert!(!same_location(&file, "/a/primary.xml", "/a/other.xml"));
+        assert!(!same_location(&file, ".", "/a/other.xml"));
+        assert!(!same_location(&file, "..", "/a/other.xml"));
+        assert!(!same_location(&file, "primary.xml", "/a/other.xml"));
+
+        let memory = MemoryResolver::new();
+        assert!(!same_location(&memory, "./in.xml", "in.xml"));
+        assert!(!same_location(&memory, "file:///in.xml", "/in.xml"));
+        assert!(!same_location(&memory, "in.xml", "/dir/in.xml"));
+
+        let directory = DirectoryResolver::new(std::env::temp_dir()).unwrap();
+        let expected = directory.rebase("input.xml", None).unwrap();
+        assert!(same_location(&directory, "./sub/../input.xml", &expected));
     }
 }

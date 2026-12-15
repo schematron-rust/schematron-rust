@@ -562,19 +562,7 @@ fn call_v2(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Valu
             Ok(Value::String(out))
         }
 
-        "tokenize" => {
-            let regex = compile_regex(name, args, document)?;
-            let input = args[0].to_xpath_string(document);
-            if input.is_empty() {
-                return Ok(Value::Sequence(Vec::new()));
-            }
-            Ok(Value::Sequence(
-                regex
-                    .split(&input)
-                    .map(|part| Item::String(part.to_string()))
-                    .collect(),
-            ))
-        }
+        "tokenize" => tokenize_call(name, args, document),
 
         "distinct-values" => distinct_values(&args[0], context),
 
@@ -725,16 +713,16 @@ fn call_v2_rest(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result
         "reverse" => {
             let mut items = sequence_items(&args[0]);
             items.reverse();
-            Ok(Value::Sequence(items))
+            super::eval::bounded_items(items)
         }
 
         // The result order is implementation-defined by the spec — the
         // point of the name is that a caller may not rely on it. Returning
         // the input unchanged is a conformant choice, and a deterministic
         // one is easier to write a test against than any other.
-        "unordered" => Ok(Value::Sequence(sequence_items(&args[0]))),
+        "unordered" => super::eval::bounded_items(sequence_items(&args[0])),
 
-        "subsequence" => subsequence(args, context).map(Value::Sequence),
+        "subsequence" => subsequence(args, context).and_then(super::eval::bounded_items),
 
         "insert-before" => {
             let mut items = sequence_items(&args[0]);
@@ -754,12 +742,7 @@ fn call_v2_rest(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result
             // Check item count before splicing so an oversized sequence is refused
             // without allocating it.
             let total = items.len().saturating_add(inserts.len());
-            if total > super::eval::MAX_SEQUENCE_ITEMS {
-                return Err(EvalError::new(format!(
-                    "a sequence of {total} items exceeds the limit of {}",
-                    super::eval::MAX_SEQUENCE_ITEMS
-                )));
-            }
+            super::eval::check_sequence_len(total)?;
             // F&O declares the bounds: before the start is the front, past the
             // end appends. `round_half_up` returns an integral value or an infinity.
             let end = items.len();
@@ -786,7 +769,7 @@ fn call_v2_rest(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result
             if let Some(index) = index {
                 items.remove(index);
             }
-            Ok(Value::Sequence(items))
+            super::eval::bounded_items(items)
         }
 
         // The three cardinality assertions. Each passes its argument through
@@ -812,7 +795,7 @@ fn call_v2_rest(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result
                     "one-or-more() requires a sequence of at least one item, but got 0",
                 ));
             }
-            Ok(Value::Sequence(items))
+            super::eval::bounded_items(items)
         }
         "exactly-one" => {
             let items = sequence_items(&args[0]);
@@ -825,12 +808,7 @@ fn call_v2_rest(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result
             Ok(Value::Sequence(items))
         }
 
-        "data" => super::eval::keep_sequence_bytes(
-            sequence_items(&args[0])
-                .into_iter()
-                .map(|item| item.atomize_node(document))
-                .collect(),
-        ),
+        "data" => atomize_sequence(&args[0], document),
 
         // Structural equality: same length, and each pair of items
         // deep-equal — never an error, unlike `eq`, because mismatched
@@ -1191,6 +1169,41 @@ fn distinct_double_bits(number: f64) -> u64 {
     }
 }
 
+/// Splits `$input` on matches of `$pattern` while enforcing both sequence item
+/// and string-byte limits before collecting an oversized result.
+fn tokenize_call(name: &str, args: &[Value], document: &Document) -> Result<Value, EvalError> {
+    let regex = compile_regex(name, args, document)?;
+    let input = args[0].to_xpath_string(document);
+    if input.is_empty() {
+        return Ok(Value::Sequence(Vec::new()));
+    }
+    let _bytes = super::eval::ByteScope::enter();
+    let mut items = Vec::new();
+    for part in regex.split(&input) {
+        super::eval::check_sequence_len(items.len().saturating_add(1))?;
+        super::eval::charge_sequence_bytes(part.len())?;
+        items.push(Item::String(part.to_string()));
+    }
+    Ok(Value::Sequence(items))
+}
+
+/// Atomizes a sequence while checking both sequence item and string-byte
+/// limits incrementally before copying node string values.
+fn atomize_sequence(value: &Value, document: &Document) -> Result<Value, EvalError> {
+    let items = sequence_items(value);
+    super::eval::check_sequence_len(items.len())?;
+    let _bytes = super::eval::ByteScope::enter();
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let atomized = item.atomize_node(document);
+        if let Item::String(text) = &atomized {
+            super::eval::charge_sequence_bytes(text.len())?;
+        }
+        out.push(atomized);
+    }
+    Ok(Value::Sequence(out))
+}
+
 /// Keeps the first atomized item equal to each value under XPath promotion.
 fn distinct_values(value: &Value, context: &EvalContext<'_>) -> Result<Value, EvalError> {
     use std::collections::HashSet;
@@ -1206,6 +1219,7 @@ fn distinct_values(value: &Value, context: &EvalContext<'_>) -> Result<Value, Ev
         Duration(i64, u64),
     }
 
+    let _bytes = super::eval::ByteScope::enter();
     let mut seen = HashSet::new();
     let mut exact_as_double = HashSet::new();
     let mut out = Vec::new();
@@ -1244,12 +1258,16 @@ fn distinct_values(value: &Value, context: &EvalContext<'_>) -> Result<Value, Ev
             }
             other => {
                 return Err(EvalError::new(format!(
-                    "distinct-values() cannot atomize a {}",
+                    "FOTY0013: cannot atomize a {} in distinct-values()",
                     other.type_name()
                 )))
             }
         };
         if keep {
+            super::eval::check_sequence_len(out.len().saturating_add(1))?;
+            if let Item::String(text) = &item {
+                super::eval::charge_sequence_bytes(text.len())?;
+            }
             out.push(item);
         }
     }
@@ -1287,7 +1305,7 @@ fn index_of(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalErro
             );
         }
     }
-    Ok(Value::Sequence(positions))
+    super::eval::bounded_items(positions)
 }
 
 /// A count as an `xs:double` value, for the functions that report one.
@@ -3483,5 +3501,59 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn sequence_functions_enforce_item_limits_on_oversized_inputs() {
+        let document = Document::from_str("<root/>").unwrap();
+        let variables = Variables::new();
+        let namespaces = Namespaces::new();
+        let root = document.document_element().unwrap();
+        let ctx = EvalContext::new(&document, root, &variables, &namespaces)
+            .with_version(XPathVersion::V3);
+
+        let oversized_count = super::super::eval::MAX_SEQUENCE_ITEMS + 1;
+        let oversized_nodes = Value::NodeSet(vec![root; oversized_count]);
+        for (name, args) in [
+            ("data", vec![oversized_nodes.clone()]),
+            ("reverse", vec![oversized_nodes.clone()]),
+            ("unordered", vec![oversized_nodes.clone()]),
+            ("subsequence", vec![oversized_nodes.clone(), double(1.0)]),
+            ("remove", vec![oversized_nodes.clone(), double(0.0)]),
+            ("one-or-more", vec![oversized_nodes.clone()]),
+            (
+                "index-of",
+                vec![oversized_nodes.clone(), Value::String(String::new())],
+            ),
+            (
+                "filter",
+                vec![
+                    oversized_nodes,
+                    Value::Sequence(vec![Item::Function(FunctionItem::Named {
+                        name: "boolean".into(),
+                        arity: 1,
+                    })]),
+                ],
+            ),
+        ] {
+            let error = call(name, &args, &ctx).unwrap_err();
+            assert!(
+                error.message.contains("exceeds the limit"),
+                "{name}: {}",
+                error.message
+            );
+        }
+
+        let distinct_numbers = Value::Sequence(
+            (0..u32::try_from(oversized_count).unwrap())
+                .map(|i| Item::Number(f64::from(i), NumericType::Double))
+                .collect(),
+        );
+        let error = call("distinct-values", &[distinct_numbers], &ctx).unwrap_err();
+        assert!(
+            error.message.contains("exceeds the limit"),
+            "{}",
+            error.message
+        );
     }
 }

@@ -88,6 +88,7 @@ fn g02_strings_held_in_sequences_are_capped_together() {
         "count(for-each(1 to 200, function($i) { $m })) gt 0",
         "count(for-each-pair(1 to 200, 1 to 200, function($i, $j) { $m })) gt 0",
         "let $s := for $i in 1 to 70 return $m return count(($s, $s)) gt 0",
+        "for $i in 1 to 200 return count(tokenize($m, 'z'))",
     ] {
         let error = validate(&rule("/r", &format!("{big}{held}")), "<r/>").unwrap_err();
         assert!(error.contains("bytes of strings"), "{held}: {error}");
@@ -102,6 +103,58 @@ fn g02_strings_held_in_sequences_are_capped_together() {
             validate(&rule("/r", &format!("{big}{kept}")), "<r/>"),
             Ok(0),
             "{kept}"
+        );
+    }
+
+    // Splitting a string past MAX_SEQUENCE_ITEMS must fail without materializing
+    // millions of Item::String entries.
+    let too_many_commas = format!("<r>{}</r>", ",".repeat(1_000_000));
+    let item_limit_error = validate(
+        &rule("/r", "count(tokenize(., ',')) gt 0"),
+        &too_many_commas,
+    )
+    .unwrap_err();
+    assert!(
+        item_limit_error.contains("exceeds the limit of 1000000"),
+        "{item_limit_error}"
+    );
+    let max_commas = format!("<r>{}</r>", ",".repeat(999_999));
+    assert_eq!(
+        validate(
+            &rule("/r", "count(tokenize(., ',')) eq 1000000"),
+            &max_commas
+        ),
+        Ok(0)
+    );
+
+    // Distinct nested elements sharing one large tail payload exceed
+    // MAX_SEQUENCE_BYTES in `data()` and `distinct-values()` without holding
+    // all strings simultaneously.
+    let nested_doc = |depth: usize| {
+        use std::fmt::Write as _;
+
+        let mut open = String::new();
+        for i in 0..depth {
+            let _ = write!(open, "<a>{i}:");
+        }
+        let payload = "x".repeat(1_048_576);
+        let close = "</a>".repeat(depth);
+        format!("<r>{open}{payload}{close}</r>")
+    };
+    let over_bytes_doc = nested_doc(140);
+    for expr in ["count(data(//a)) gt 0", "count(distinct-values(//a)) gt 0"] {
+        let error = validate(&rule("/r", expr), &over_bytes_doc).unwrap_err();
+        assert!(error.contains("bytes of strings"), "{expr}: {error}");
+    }
+    let within_bytes_doc = nested_doc(100);
+    for expr in [
+        "count(data(//a)) eq 100",
+        "count(distinct-values(//a)) eq 100",
+    ] {
+        assert_eq!(
+            validate(&rule("/r", expr), &within_bytes_doc),
+            Ok(0),
+            "{expr}"
         );
     }
 }
