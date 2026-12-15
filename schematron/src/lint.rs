@@ -203,9 +203,8 @@ impl Schema {
         let mut lints = Vec::new();
         let model = self.model();
 
-        // A `let` that redeclares an enclosing name. The reference compiles
-        // every binding into one XSLT scope, so this is not a divergence in
-        // behaviour but a schema it cannot compile at all.
+        // Some libxslt releases reject the reference's generated variables
+        // when two bindings share a name.
         let mut outer: Vec<(&str, &str)> = model
             .lets
             .iter()
@@ -1042,9 +1041,8 @@ fn shadowing(
         LintKind::VariableShadowsAnOuterScope,
         format!("{location}/let[@name='{}']", binding.name),
         format!("${} is already bound at {where_} level", binding.name),
-        "the four nested scopes are what the standard describes, and this \
-         crate implements them — but the ISO reference implementation compiles \
-         every binding into one XSLT scope and refuses the schema outright. \
+        "this crate uses nested scopes. Some libxslt releases reject the \
+         variable redeclaration in the ISO reference implementation's output. \
          Rename one of them to be portable.",
     ));
 }

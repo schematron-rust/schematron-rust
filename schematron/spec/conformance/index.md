@@ -172,19 +172,15 @@ Each returns an error when exceeded — never a panic and never a crash. Six
 
 ## Measured against the reference implementation
 
-The crate is compared against the ISO Schematron reference implementation —
-the XSLT stylesheets that compile a schema into a validator — over the whole
-corpus in [testing/](../testing/index.md). The comparison is of *findings*: for each,
-whether it is a failed assertion or a successful report, the test that
-produced it, and the message.
+The ISO Schematron reference implementation compiles a schema into a
+validator. The [differential suite](../testing/index.md) compares ordered
+findings, diagnostics, flags, roles, rule firings and locations.
 
-**Twenty-four of the thirty-one corpus cases agree exactly.** Seven differ.
-Two of the twenty-four, `let-shadowing` and `let-phase-scope`, redeclare a
-variable: the libxslt on the CI's Ubuntu runner accepts that and agrees with
-this crate, while libxslt 1.1.35 (macOS) refuses to run them. Each is listed with its reason
-in `tests/differential.rs` and explained below or under
-[Known divergences](#known-divergences), and in both directions the difference
-is the reference's, not this crate's.
+On the Ubuntu CI runner, **24 of 31 corpus cases agree**. The seven
+differences are listed in `tests/differential.rs` and explained here or in
+[Known divergences](#known-divergences). On macOS with libxslt 1.1.35,
+22 agree and two fail to run because of variable redeclarations
+(`let-shadowing` and `let-phase-scope`).
 
 ### Rules on text, comments and processing instructions
 
@@ -198,32 +194,26 @@ This crate visits all seven node kinds, so such a rule works. See
 
 ### A `let` that shadows another
 
-The reference compiles every `let` into an `xsl:variable` in a single scope,
-so a schema that binds the same name at two scopes is an XSLT error and does
-not run at all. Two corpus cases hit this.
-
-The standard describes four nested scopes — schema, phase, pattern, rule —
-with an inner binding shadowing an outer one, and this crate implements that.
+The reference can generate two global XSLT variables with the same name.
+Some libxslt releases reject the redeclaration. Where it runs, the
+differential test checks the resulting value. This crate implements four
+nested scopes, with an inner binding shadowing an outer one.
 See [validation/](../validation/index.md).
 
-### What is not compared
+### Comparing locations
 
-The `@location` attribute, textually. Both implementations emit an absolute
-XPath 1.0 path, in different but equally valid syntax — `/list/item` against
-`/list[1]/item[2]` — and SVRL prescribes neither. Comparing the strings would
-report a difference on every finding and bury the real ones.
+The differential test resolves each pair of locations against the input.
+It checks that each selects one node and that their union selects one node.
+It skips the comparison when a reference path selects no unique node or
+uses the reference's unreliable namespace positions. For example, the
+reference can emit `/@x` for a nested attribute. This crate emits
+`/root[1]/c[1]/@x`. The corpus independently checks that every location
+from this crate selects exactly one node.
 
-Comparing them *semantically* — resolving each and checking it picks the same
-node — would be worth doing, and is the natural next step, but it would have
-to record one reference-side defect first: **the reference emits `/@x` as the
-location of every attribute**, whatever element carries it. That is not a
-namespace artifact; it happens in a document with no namespaces at all, every
-attribute in a document gets the identical location, and libxml2 itself
-resolves `/@x` to zero nodes. A finding whose location cannot be resolved
-does not do the one job a location has.
+### XPath 2.0 and 3.0
 
-This crate emits `/root[1]/c[1]/@x`, and every location in the corpus is
-checked to select exactly one node — see [validation/](../validation/index.md).
+The [Saxon comparison](../testing/index.md#xpath-20-and-30) checks selected
+expression results. It does not measure agreement over entire schemas.
 
 ## Known divergences
 

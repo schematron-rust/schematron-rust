@@ -6,6 +6,13 @@ crate's behavior. The crate's own release notes are
 everything else that is worth a reader noticing, starting from when this file
 was created.
 
+## 2026-12-15
+
+- **`schematron` 0.21.2** fixes document identity and rejects duplicate
+  UTF-16 byte-order marks. See the [changelog](schematron/CHANGELOG.md).
+- CI now compares selected XPath 2.0 and 3.0 expressions with Saxon-HE.
+  Both the CI and website workflows pin GitHub Actions to specific commits.
+
 ## 2026-12-10
 
 - **`schematron` 0.21.0**, then **0.21.1** for a Windows `document()` fix:

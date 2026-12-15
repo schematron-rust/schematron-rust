@@ -41,6 +41,14 @@ Given a schema `S`, an instance document `D`, and a phase `P`:
 5. Emit the recorded events in the order they occurred.
 ```
 
+For both `pattern/@documents` and `document()`, a reference to the instance
+itself reuses its root. File paths may contain redundant `./` segments or
+Windows separators. The memory resolver compares its keys literally.
+Two external loads share a root only when the resolver supplies the same
+rebased URI and the same text for both. A raw href used as a fallback base
+when `rebase` returns `None` cannot establish identity. Each document root
+contributes to the key index once.
+
 ## The one rule that matters most
 
 > Within a single pattern, a node is processed by **at most one** rule: the

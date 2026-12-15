@@ -66,6 +66,7 @@ A new direct dependency fails the test until it is listed.
 | `regex` | XPath 2.0 regular expressions |
 | `rust_decimal` | Exact decimals |
 | `assertables`, `criterion` | Tests and benchmarks |
+| `Saxon-HE`, `xmlresolver` | External XPath comparison only. The test script verifies the two Maven Central jars with SHA-256. |
 | `libfuzzer-sys`, `arbitrary`, `schematron` | Fuzz targets |
 | `@lilydesignsystem/svelte-headless`, `@lilydesignsystem/svelte-share-picker`, `@lilydesignsystem/svelte-text-size-picker`, `@lilydesignsystem/svelte-theme-picker`, `@playwright/test`, `@sveltejs/adapter-static`, `@sveltejs/kit`, `@sveltejs/vite-plugin-svelte`, `@types/node`, `svelte`, `svelte-check`, `typescript`, `vite` | Website build, checks and components |
 

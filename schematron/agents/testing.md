@@ -100,8 +100,8 @@ SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test main differential -- --ignor
 Run it when changing validation semantics. If a case starts differing, decide
 which implementation is right *before* adding it to `KNOWN_DIVERGENCES` — the
 list is for differences that have been understood, not for silencing the test.
-Both lists are checked in both directions, so an entry that no longer
-describes reality fails just as loudly.
+A case that stops diverging fails too. For XPath 2.0 and 3.0, also run
+[the Saxon comparison](../spec/testing/index.md#xpath-20-and-30).
 
 ## Fuzzing
 

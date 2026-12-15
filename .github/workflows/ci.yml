@@ -35,11 +35,12 @@ jobs:
         working-directory: schematron
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           components: clippy, rustfmt
 
       # First, because it is the fastest to fail and needs no build.
@@ -47,7 +48,7 @@ jobs:
         run: cargo fmt --check
 
       - name: Cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: schematron
 
@@ -91,8 +92,8 @@ jobs:
         manifest: [schematron/Cargo.toml, schematron/fuzz/Cargo.toml]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
         with:
           manifest-path: ${{ matrix.manifest }}
           command: check
@@ -110,9 +111,11 @@ jobs:
       run:
         working-directory: schematron
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: schematron
       - run: cargo --config 'profile.test.package.schematron.opt-level=1' test --locked --all-features
@@ -121,7 +124,7 @@ jobs:
   # generated cases, run through xsltproc and the reference stylesheets.
   # The tests are #[ignore]d locally because they need both; here they get them.
   differential:
-    name: Differential (ISO reference implementation)
+    name: Differential (ISO skeleton and Saxon-HE)
     runs-on: ubuntu-latest
     env:
       RUSTUP_TOOLCHAIN: stable
@@ -129,9 +132,11 @@ jobs:
       run:
         working-directory: schematron
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: schematron
       - name: Install xsltproc
@@ -143,20 +148,28 @@ jobs:
         env:
           SCHEMATRON_SKELETON: ${{ runner.temp }}/skeleton
 
+      - name: Fetch Saxon-HE and verify checksums
+        run: sh tests/differential/fetch-saxon.sh "$RUNNER_TEMP/saxon"
+      - name: Compare XPath 2.0 and 3.0 with Saxon-HE
+        run: cargo --config 'profile.test.package.schematron.opt-level=1' test --locked --all-features --test main xpath_reference -- --ignored
+        env:
+          SCHEMATRON_SAXON: ${{ runner.temp }}/saxon
+
   coverage:
     name: Coverage (100% of merged source)
     runs-on: ubuntu-latest
     env:
       RUSTUP_TOOLCHAIN: stable
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           components: llvm-tools-preview
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: cargo-llvm-cov
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: schematron
       - run: bin/test-coverage
@@ -169,7 +182,7 @@ jobs:
         working-directory: schematron
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Read the pin from Cargo.toml rather than repeating it here. The crate
       # already forces Cargo.toml and the MSRV spec to agree; taking the
@@ -180,12 +193,12 @@ jobs:
         run: echo "version=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
 
       - name: Install Rust ${{ steps.msrv.outputs.version }}
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
 
       - name: Cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: schematron
 
@@ -202,17 +215,17 @@ jobs:
         working-directory: schematron-rust.github.io
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # No `version:` — pnpm/action-setup reads package.json's
       # `packageManager` field, so CI uses the same pnpm that wrote the lockfile.
       - name: Install pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           package_json_file: schematron-rust.github.io/package.json
 
       - name: Install Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: pnpm

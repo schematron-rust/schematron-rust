@@ -69,12 +69,14 @@ fn base_uri_of(path: &Path) -> String {
     text.into_owned()
 }
 
-/// Whether two base URIs name the same location once spelled as
-/// [`Resolver::rebase`] spells them. On Windows a path from
-/// `Document::from_path` keeps its backslashes, while a rebased one uses
-/// forward slashes.
-pub(crate) fn same_location(a: &str, b: &str) -> bool {
-    a == b || base_uri_of(Path::new(a)) == base_uri_of(Path::new(b))
+/// File paths may contain redundant separators, dot segments or Windows
+/// backslashes. Ask the resolver before treating those spellings as aliases,
+/// since a memory resolver can use the same strings as distinct opaque keys.
+pub(crate) fn same_location(resolver: &dyn Resolver, primary: &str, origin: &str) -> bool {
+    let path = Path::new(primary);
+    primary == origin
+        || (path.strip_prefix(".").unwrap_or(path) == Path::new(origin)
+            && resolver.rebase(primary, None).as_deref() == Some(origin))
 }
 
 /// Joins a relative `href` onto the directory containing `base`.

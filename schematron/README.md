@@ -255,10 +255,9 @@ same under another Schematron processor?**
 schematron --schema rules.sch --portability
 ```
 
-What it reports is not wrong. It is correct, and works here, and the ISO
-reference implementation treats it differently: a `let` shadowing an outer
-one, which that implementation refuses outright; a rule on `comment()`, which
-it never fires; a rule's `@flag`, which it drops. Each check is backed by a
+These constructs work here. Some libxslt releases reject a `let` shadowing
+an outer one when running the ISO reference implementation. The reference
+also skips rules on `comment()` and drops a rule's `@flag`. Each check has a
 divergence in [spec/conformance/](spec/conformance/index.md), established by
 running both implementations against the same schema. Kept out of `--lint`,
 because a linter that reports correct code gets switched off.
@@ -275,14 +274,11 @@ evaluates with XPath 1.0 semantics.
 
 ## Correctness
 
-Beyond the test suite, the crate is compared against the **ISO Schematron
-reference implementation** — the XSLT stylesheets that compile a schema into a
-validator — over the whole corpus. Twenty-four of the thirty-one cases agree
-exactly (twenty-two where an older libxslt cannot run two of them), and the
-other seven differ for reasons
-documented in
-[spec/conformance/](spec/conformance/index.md#measured-against-the-reference-implementation),
-and in each the difference is the reference's rather than this crate's.
+The differential tests compare the whole corpus with the **ISO Schematron
+reference implementation**. The [conformance guide](spec/conformance/index.md#measured-against-the-reference-implementation)
+records differences and the cases that depend on your libxslt version.
+A [separate comparison](spec/testing/index.md#xpath-20-and-30) checks
+XPath 2.0 and 3.0 expressions against Saxon-HE.
 
 ```sh
 sh tests/differential/fetch-skeleton.sh /tmp/skeleton

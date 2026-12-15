@@ -29,16 +29,18 @@ fn portability_of(case: &str) -> Vec<schematron::Lint> {
 }
 
 #[test]
-fn the_cases_the_reference_cannot_compile_are_reported() {
-    // These two are in the differential test's `REFERENCE_CANNOT_RUN` list:
-    // the reference does not merely disagree, it refuses the schema. A schema
-    // author running only this crate would never find out.
+fn variable_shadowing_warns_about_libxslt_version_differences() {
     for case in ["let-shadowing", "let-phase-scope"] {
         let found = portability_of(case);
         assert!(
-            found
-                .iter()
-                .any(|lint| lint.kind == schematron::LintKind::VariableShadowsAnOuterScope),
+            found.iter().any(
+                |lint| lint.kind == schematron::LintKind::VariableShadowsAnOuterScope
+                    && lint
+                        .help
+                        .as_deref()
+                        .unwrap()
+                        .contains("Some libxslt releases")
+            ),
             "{case} should report a shadowed variable, but reported {found:?}"
         );
     }

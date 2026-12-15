@@ -82,7 +82,9 @@ Handled:
 - XML declaration; UTF-8 and UTF-16 input, transcoded to UTF-8 internally. Any
   `encoding` declaration must name `UTF-8` or `UTF-16` (`UTF-16LE` / `UTF-16BE`)
   and match the decoded byte order; unsupported encodings such as `ISO-8859-1`
-  and mismatches between byte encoding and declaration are rejected.
+  and mismatches between byte encoding and declaration are rejected. A byte
+  stream may start with only one byte-order mark, in UTF-8 or UTF-16. A second
+  mark would hide the declaration from the encoding check.
 - Element depth is capped at `xml::MAX_DEPTH` (`1024`), and namespace nodes are
   capped at `xml::MAX_NAMESPACE_NODES` (`1,000,000`, plus one per byte in
   whole-document mode).

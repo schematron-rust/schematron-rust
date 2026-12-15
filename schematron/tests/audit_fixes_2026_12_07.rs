@@ -116,6 +116,18 @@ fn utf16(text: &str, big_endian: bool) -> Vec<u8> {
 }
 
 #[test]
+fn a_second_utf16_bom_cannot_hide_an_encoding_mismatch() {
+    for big_endian in [false, true] {
+        for body in ["<r/>", "<?xml version='1.0' encoding='UTF-8'?><r/>"] {
+            let bytes = utf16(&format!("\u{feff}{body}"), big_endian);
+            let error = Document::from_bytes(&bytes).unwrap_err();
+            assert!(error.to_string().contains("duplicate UTF-16"), "{error}");
+        }
+        Document::from_bytes(&utf16("<r>\u{feff}</r>", big_endian)).unwrap();
+    }
+}
+
+#[test]
 fn c01_a_declared_encoding_must_match_the_bytes() {
     // The audit's two probes: UTF-8 bytes declared as something else.
     for declared in ["UTF-16", "ISO-8859-1", "UTF-16LE"] {

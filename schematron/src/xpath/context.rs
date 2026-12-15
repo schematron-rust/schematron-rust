@@ -54,6 +54,9 @@ pub struct Documents {
     /// The URI each loaded root came from, so that a node in it can serve as
     /// the base for a further `document()` call.
     origins: HashMap<NodeId, String>,
+    /// Only a resolver-supplied origin and identical source establish that
+    /// two loads, including a pattern target, share the same nodes.
+    sources: HashMap<String, HashMap<String, NodeId>>,
     /// URIs asked for that are not in `loaded`, in a deterministic order so
     /// that a validation run is reproducible.
     ///
@@ -105,16 +108,12 @@ impl Documents {
         self.origins.get(&root).map(String::as_str)
     }
 
-    /// Every loaded document root currently registered in this arena.
-    pub(crate) fn roots(&self) -> impl Iterator<Item = NodeId> + '_ {
-        self.origins.keys().copied()
+    pub(crate) fn remember_source(&mut self, origin: String, text: String, root: NodeId) {
+        self.sources.entry(origin).or_default().insert(text, root);
     }
 
-    /// Finds an already-loaded document root whose canonical origin matches `origin`.
-    pub(crate) fn root_for_origin(&self, origin: &str) -> Option<NodeId> {
-        self.origins
-            .iter()
-            .find_map(|(&root, seen)| (seen == origin).then_some(root))
+    pub(crate) fn root_for_source(&self, origin: &str, text: &str) -> Option<NodeId> {
+        self.sources.get(origin)?.get(text).copied()
     }
 
     /// Records a request that was not found.
