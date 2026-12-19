@@ -15,8 +15,8 @@ importers:
         specifier: ^0.3.2
         version: 0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2))(svelte@5.60.2)
       '@lilydesignsystem/svelte-text-size-picker':
-        specifier: ^0.3.2
-        version: 0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2))(svelte@5.60.2)
+        specifier: ^0.4.1
+        version: 0.4.1(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2))(svelte@5.60.2)
       '@lilydesignsystem/svelte-theme-picker':
         specifier: ^0.6.0
         version: 0.6.0(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2))(svelte@5.60.2)
@@ -70,6 +70,7 @@ packages:
   '@lilydesignsystem/svelte-headless@0.13.1':
     resolution: {integrity: sha512-Ye3CIn6zAiFSFPlgxtwnYW6oud/nhDknL2SxusEsokMy6zusWFNc5TtMrtKkOhR7HwwvoXv7OlKQyoXMHONlTQ==}
     engines: {node: '>=26'}
+    deprecated: Known clinical safety defects (hazard log 4 to 7); upgrade to 0.17.0 or later.
     peerDependencies:
       svelte: ^5.0.0
 
@@ -80,8 +81,8 @@ packages:
       '@lilydesignsystem/svelte-headless': '>=0.4.0 <1.0.0'
       svelte: ^5.0.0
 
-  '@lilydesignsystem/svelte-text-size-picker@0.3.2':
-    resolution: {integrity: sha512-b3roJ28glzogpXABkFVNLoGFhfrPMwt+UHX7V0r55hrfVvgGkr1nu0kvWyGtdXmALGy3eAZN5zn1ONVBbK1g/g==}
+  '@lilydesignsystem/svelte-text-size-picker@0.4.1':
+    resolution: {integrity: sha512-6bOQUGjRgLT6WFD/Zpk7LQHdI6VKf7OcwjnUZyvLsf1VzgVsOoH3X+SmyQfcXljtVP6NdVwVAC9rbRHEhQ/23Q==}
     engines: {node: '>=26'}
     peerDependencies:
       '@lilydesignsystem/svelte-headless': '>=0.4.0 <1.0.0'
@@ -581,7 +582,7 @@ snapshots:
       '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.60.2)
       svelte: 5.60.2
 
-  '@lilydesignsystem/svelte-text-size-picker@0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2))(svelte@5.60.2)':
+  '@lilydesignsystem/svelte-text-size-picker@0.4.1(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2))(svelte@5.60.2)':
     dependencies:
       '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.60.2)
       svelte: 5.60.2
