@@ -9,17 +9,17 @@ importers:
   .:
     dependencies:
       '@lilydesignsystem/svelte-headless':
-        specifier: ^0.13.1
-        version: 0.13.1(svelte@5.60.2)
+        specifier: ^0.19.0
+        version: 0.19.0(svelte@5.60.2)
       '@lilydesignsystem/svelte-share-picker':
         specifier: ^0.3.2
-        version: 0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2))(svelte@5.60.2)
+        version: 0.3.2(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.60.2))(svelte@5.60.2)
       '@lilydesignsystem/svelte-text-size-picker':
         specifier: ^0.3.2
-        version: 0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2))(svelte@5.60.2)
+        version: 0.3.2(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.60.2))(svelte@5.60.2)
       '@lilydesignsystem/svelte-theme-picker':
         specifier: ^0.6.0
-        version: 0.6.0(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2))(svelte@5.60.2)
+        version: 0.6.0(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.60.2))(svelte@5.60.2)
     devDependencies:
       '@playwright/test':
         specifier: ^1.65.2
@@ -67,11 +67,11 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@lilydesignsystem/svelte-headless@0.13.1':
-    resolution: {integrity: sha512-Ye3CIn6zAiFSFPlgxtwnYW6oud/nhDknL2SxusEsokMy6zusWFNc5TtMrtKkOhR7HwwvoXv7OlKQyoXMHONlTQ==}
+  '@lilydesignsystem/svelte-headless@0.19.0':
+    resolution: {integrity: sha512-t+zm29g+r4FLJ/MQFo9qCSUgaVnr0YWLgt/il8Jj6pzOcJqOYPBapo7ojC+ecmXxCDX4f0uNTiA4ehjkCtepEQ==}
     engines: {node: '>=26'}
     peerDependencies:
-      svelte: ^5.0.0
+      svelte: ^5.29.0
 
   '@lilydesignsystem/svelte-share-picker@0.3.2':
     resolution: {integrity: sha512-GdFnr8TjLgqp5BTYX6YbKvt3vThYu6a/GJNu97zew3ZoxwV9h2VGNR18woTGZ3q53Wk20OuHTQ0JcqpE1DA5Mw==}
@@ -262,10 +262,6 @@ packages:
 
   aria-query@5.3.1:
     resolution: {integrity: sha512-Z/ZeOgVl7bcSYZ/u/rh0fOpvEpq//LZmdbkXyc7syVzjPAhfOa9ebsdTSjEBDU4vs5nC98Kfduj1uFo0qyET3g==}
-    engines: {node: '>= 0.4'}
-
-  aria-query@5.3.2:
-    resolution: {integrity: sha512-COROpnaoap1E2F000S62r6A60uHZnmlvomhfyT2DlTcrY1OrBKn2UhH7qn5wTC9zMvD0AY7csdPSNwKP+7WiQw==}
     engines: {node: '>= 0.4'}
 
   axobject-query@4.1.0:
@@ -571,24 +567,23 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2)':
+  '@lilydesignsystem/svelte-headless@0.19.0(svelte@5.60.2)':
     dependencies:
-      aria-query: 5.3.2
       svelte: 5.60.2
 
-  '@lilydesignsystem/svelte-share-picker@0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2))(svelte@5.60.2)':
+  '@lilydesignsystem/svelte-share-picker@0.3.2(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.60.2))(svelte@5.60.2)':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.60.2)
+      '@lilydesignsystem/svelte-headless': 0.19.0(svelte@5.60.2)
       svelte: 5.60.2
 
-  '@lilydesignsystem/svelte-text-size-picker@0.3.2(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2))(svelte@5.60.2)':
+  '@lilydesignsystem/svelte-text-size-picker@0.3.2(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.60.2))(svelte@5.60.2)':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.60.2)
+      '@lilydesignsystem/svelte-headless': 0.19.0(svelte@5.60.2)
       svelte: 5.60.2
 
-  '@lilydesignsystem/svelte-theme-picker@0.6.0(@lilydesignsystem/svelte-headless@0.13.1(svelte@5.60.2))(svelte@5.60.2)':
+  '@lilydesignsystem/svelte-theme-picker@0.6.0(@lilydesignsystem/svelte-headless@0.19.0(svelte@5.60.2))(svelte@5.60.2)':
     dependencies:
-      '@lilydesignsystem/svelte-headless': 0.13.1(svelte@5.60.2)
+      '@lilydesignsystem/svelte-headless': 0.19.0(svelte@5.60.2)
       svelte: 5.60.2
 
   '@oxc-project/types@0.161.0': {}
@@ -696,8 +691,6 @@ snapshots:
   acorn@8.19.0: {}
 
   aria-query@5.3.1: {}
-
-  aria-query@5.3.2: {}
 
   axobject-query@4.1.0: {}
 

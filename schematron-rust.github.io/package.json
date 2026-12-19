@@ -35,7 +35,7 @@
     "#lib/*": "./src/lib/*"
   },
   "dependencies": {
-    "@lilydesignsystem/svelte-headless": "^0.13.1",
+    "@lilydesignsystem/svelte-headless": "^0.19.0",
     "@lilydesignsystem/svelte-share-picker": "^0.3.2",
     "@lilydesignsystem/svelte-text-size-picker": "^0.3.2",
     "@lilydesignsystem/svelte-theme-picker": "^0.6.0"
