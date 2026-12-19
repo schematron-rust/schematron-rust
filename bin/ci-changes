@@ -1,0 +1,166 @@
+#!/bin/sh
+# Classify changed files into CI scopes so docs/site-only changes can skip Cargo.
+set -eu
+
+usage() {
+  cat <<'EOF'
+Usage: bin/ci-changes [--stdin | --base REF] [--format=env|human]
+
+Classifies changed files into scopes:
+  rust     schematron/*, rust-toolchain.toml
+  docs     root *.md, spec/*, docs/*, llms.txt, llms.json, skill dirs, LICENSES/*
+  site     schematron-rust.github.io/*
+  scripts  bin/*, Makefile, .githooks/*
+  ci       .github/*, .gitignore
+  other    any other path
+
+Input sources (mutually exclusive; default is staged + unstaged + untracked):
+  --stdin      Read newline-separated repository-relative paths from stdin
+  --base REF   Compare working tree (plus untracked) against git REF
+
+Output formats:
+  --format=env     Shell-compatible key=value pairs (default)
+  --format=human   Human-readable summary
+EOF
+}
+
+mode="working-tree"
+base_ref=""
+format="env"
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --stdin)
+      mode="stdin"
+      shift
+      ;;
+    --base)
+      if [ "$#" -lt 2 ]; then
+        echo "error: --base requires a git ref" >&2
+        exit 2
+      fi
+      mode="base"
+      base_ref="$2"
+      shift 2
+      ;;
+    --base=*)
+      mode="base"
+      base_ref="${1#--base=}"
+      shift
+      ;;
+    --format=env|--format=human)
+      format="${1#--format=}"
+      shift
+      ;;
+    --format)
+      if [ "$#" -lt 2 ]; then
+        echo "error: --format requires env or human" >&2
+        exit 2
+      fi
+      case "$2" in
+        env|human) format="$2" ;;
+        *)
+          echo "error: unsupported format '$2' (expected env or human)" >&2
+          exit 2
+          ;;
+      esac
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "error: unknown option '$1'" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
+
+tmp_list=$(mktemp "${TMPDIR:-/tmp}/ci-changes.XXXXXX")
+trap 'rm -f "$tmp_list"' EXIT HUP INT TERM
+
+collect_paths() {
+  case "$mode" in
+    stdin)
+      cat
+      ;;
+    base)
+      (
+        cd "$repo_root"
+        git diff --name-only "$base_ref" --
+        git ls-files --others --exclude-standard
+      )
+      ;;
+    working-tree)
+      (
+        cd "$repo_root"
+        git diff --cached --name-only --
+        git diff --name-only --
+        git ls-files --others --exclude-standard
+      )
+      ;;
+  esac
+}
+
+# Deduplicate while preserving non-empty lines and stripping leading "./".
+collect_paths | awk '
+  {
+    sub(/^\.\//, "", $0)
+    if ($0 != "" && !seen[$0]++) print $0
+  }
+' > "$tmp_list"
+
+rust=false
+docs=false
+site=false
+scripts=false
+ci=false
+other=false
+changed_count=0
+
+while IFS= read -r path; do
+  [ -z "$path" ] && continue
+  changed_count=$((changed_count + 1))
+  case "$path" in
+    schematron|schematron/*|rust-toolchain.toml)
+      rust=true
+      ;;
+    schematron-rust.github.io|schematron-rust.github.io/*)
+      site=true
+      ;;
+    bin|bin/*|Makefile|.githooks|.githooks/*)
+      scripts=true
+      ;;
+    .github|.github/*|.gitignore)
+      ci=true
+      ;;
+    spec|spec/*|docs|docs/*|llms.txt|llms.json|*.md|LICENSES|LICENSES/*|schematron-skill|schematron-skill/*|schematron-rust-maintainer-skill|schematron-rust-maintainer-skill/*)
+      docs=true
+      ;;
+    *)
+      other=true
+      ;;
+  esac
+done < "$tmp_list"
+
+if [ "$format" = "env" ]; then
+  printf 'rust=%s\n' "$rust"
+  printf 'docs=%s\n' "$docs"
+  printf 'site=%s\n' "$site"
+  printf 'scripts=%s\n' "$scripts"
+  printf 'ci=%s\n' "$ci"
+  printf 'other=%s\n' "$other"
+  printf 'changed_count=%s\n' "$changed_count"
+else
+  printf 'Changed files (%s):\n' "$changed_count"
+  printf '  rust=%s docs=%s site=%s scripts=%s ci=%s other=%s\n' \
+    "$rust" "$docs" "$site" "$scripts" "$ci" "$other"
+  if [ "$changed_count" -gt 0 ]; then
+    sed 's/^/  - /' "$tmp_list"
+  fi
+fi

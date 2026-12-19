@@ -1,0 +1,94 @@
+# Testing and local CI optimizations
+
+This specification defines the fast local CI loop, change-aware scope skipping, `cargo-nextest` profiles, clean-room compiler/runner sanitization, and 4-mirror `pre-push` hook deduplication for the `schematron-rust` monorepo.
+
+## Scope and invariants
+
+Local optimizations speed up developer feedback without relaxing any release, safety, or GitHub Actions CI guarantee:
+
+- `-D warnings` remains mandatory for `cargo clippy` and `cargo doc` (`RUSTDOCFLAGS="-D warnings"`).
+- `overflow-checks = true` remains enabled in `schematron/Cargo.toml` `[profile.release]`, alongside `debug = "line-tables-only"` and `split-debuginfo = "unpacked"` in `[profile.dev]`.
+- `retries = 0` is enforced in every `nextest` profile (`default`, `ci`, `smoke`) so flaky tests cannot pass by retry.
+- `bin/test-packaged-features`, `bin/test-coverage` (100% merged source coverage), MSRV verification (`1.98`), differential tests, and Playwright site tests remain unaltered.
+
+## Configuration and scripts
+
+### 1. `schematron/.config/nextest.toml`
+
+`schematron/.config/nextest.toml` sits at the crate workspace root so `cargo nextest` invoked inside `schematron/` loads it automatically:
+
+| Profile | `fail-fast` | `retries` | `slow-timeout` | Output levels |
+|---|---|---|---|---|
+| `default` | `false` | `0` | `60s` | `status-level = "pass"`, `final-status-level = "slow"` |
+| `ci` | `false` | `0` | `60s` | default |
+| `smoke` | `true` | `0` | — | `status-level = "fail"`, `final-status-level = "slow"` |
+
+`cargo-nextest` does not execute rustdoc tests, so `--fast` and `--full` explicitly run `cargo test --doc` after `cargo nextest run`.
+
+### 2. `bin/ci-changes`
+
+`bin/ci-changes` (POSIX `sh`) classifies changed repository paths (`--stdin`, `--base REF`, or staged + unstaged + untracked working-tree paths) and prints `--format=env` or `--format=human`:
+
+| Scope | Matched paths |
+|---|---|
+| `rust` | `schematron/*`, `rust-toolchain.toml` |
+| `site` | `schematron-rust.github.io/*` |
+| `scripts` | `bin/*`, `Makefile`, `.githooks/*` |
+| `ci` | `.github/*`, `.gitignore` |
+| `docs` | root `*.md`, `spec/*`, `docs/*`, `llms.txt`, `llms.json`, skill directories, `LICENSES/*` |
+| `other` | any unmatched path |
+
+Changes strictly inside `docs`, `site`, `scripts`, or `ci` yield `rust=false`, causing `bin/ci-local --changed` to execute **0 Cargo invocations**.
+
+### 3. `bin/ci-local`
+
+`bin/ci-local` (POSIX `sh`) runs cheap checks first and fails fast by default:
+
+- `--smoke` (default): fast Python/shell checks on `spec/`, `schematron/spec/`, relative Markdown links, `< 40,000`-byte budgets, `llms.txt`/`llms.json` synchronization, and script syntax; `bin/test-ci-local`; `cargo fmt --check`; single-pass `cargo clippy --all-targets -- -D warnings`; and `cargo nextest run --profile smoke --lib` (falling back to `cargo test --lib` when `CARGO_NEXTEST=0` or `cargo-nextest` is absent).
+- `--changed [BASE]`: queries `bin/ci-changes` and runs only the gates required for changed scopes.
+- `--fast`: `--smoke` checks plus `cargo clippy --all-targets --all-features -- -D warnings`, `cargo nextest run --profile ci` + `cargo test --doc` across both `--all-features` and `--no-default-features`, `cargo check --locked --bins --manifest-path fuzz/Cargo.toml`, and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features`.
+- `--full`: `--fast` plus `cargo check --release --locked --all-features`, `python3 bin/test-packaged-features`, and `schematron-rust.github.io` `pnpm check`, `pnpm build`, and `pnpm test` when `pnpm` dependencies are installed.
+- `--list` prints the execution plan without running checks; `--keep-going` reports all step failures before exiting non-zero.
+- Clean-room sanitization unsets `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, and any `CARGO_TARGET_*_RUNNER` referencing `kache` unless `CI_KEEP_CACHE=1`.
+
+### 4. `.githooks/pre-push` and `bin/install-hooks`
+
+`bin/install-hooks` sets `git config core.hooksPath .githooks` and marks hook files executable. `origin` pushes to four mirrors (`github.com`, `gitlab.com`, `codefloe.com`, `codeberg.org`), so `git push` invokes `.githooks/pre-push` four times.
+
+`.githooks/pre-push` hashes the pushed ref SHAs (or `HEAD`) with `CI_PRE_PUSH_MODE` into `$(git rev-parse --git-dir)/ci-local-pre-push.stamp` so mirrors 2–4 reuse the passing result from mirror 1. Supported environment variables:
+
+- `CI_PRE_PUSH_MODE=smoke|changed|fast|full|off` (default `smoke`)
+- `CI_PRE_PUSH_NO_CACHE=1` (bypass stamp reuse)
+- `CI_PRE_PUSH_DRY_RUN=1` (print action without running `bin/ci-local` or writing the stamp)
+
+### 5. `Makefile` targets
+
+Root `Makefile` exposes `.PHONY` targets `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, and `install-hooks` alongside existing publishing and verification targets.
+
+## Measured timings
+
+Measured on Apple Silicon (`aarch64-apple-darwin`, Rust `1.100.1`, `cargo-nextest 0.9.149`) with `/usr/bin/time -p`:
+
+| Command | Real (s) | User (s) | Sys (s) | Notes |
+|---|---|---|---|---|
+| `cargo test` (baseline) | 45.58 | 91.95 | 7.30 | 507 unit + 6 bin + 536 integration (4 ignored) + 43 doctests |
+| `cargo test --all-features` (baseline) | 40.94 | 80.57 | 5.11 | 507 unit + 6 bin + 536 integration (4 ignored) + 43 doctests |
+| `cargo test --no-default-features` (baseline) | 44.95 | 92.19 | 6.59 | 506 unit + 500 integration (2 ignored) + 42 doctests |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 2.30 | 3.65 | 0.58 | Warm target cache |
+| `cargo nextest run --profile smoke --lib` | 3.00 | 7.02 | 1.83 | 507 unit tests, clean-room env |
+| `bin/ci-local --smoke` | 4.96 | 7.89 | 2.72 | Fast doc/link checks + `bin/test-ci-local` + `fmt` + `clippy` + `nextest smoke --lib` |
+| `bin/ci-local --changed` | 6.79 | 10.67 | 2.61 | Mixed change set (`rust`, `site`, `docs`, `scripts`), including `pnpm check` |
+
+## Deferred CI matrix
+
+To keep `--smoke` under a few seconds locally, the following remain in `--fast`, `--full`, `Makefile`, or `.github/workflows/ci.yml`:
+
+| Check | Where it runs |
+|---|---|
+| Integration suite (`tests/main.rs`), doctests, `--no-default-features`, `fuzz/` check, `cargo doc` | `bin/ci-local --fast`, CI `crate` job |
+| `--release` check, `bin/test-packaged-features`, full `pnpm` site build + Playwright | `bin/ci-local --full`, CI `crate` / `site` jobs |
+| `cargo deny check` | CI `dependencies` job |
+| Cross-OS (`macos-latest`, `windows-latest`) | CI `native` job |
+| Differential (`xsltproc` ISO skeleton + Saxon-HE) | CI `differential` job |
+| 100% merged source coverage (`bin/test-coverage`) | `make test-coverage`, CI `coverage` job |
+| MSRV boundary (`1.98` / `1.99`) | `make ci-minimum-supported-rust-version`, CI `msrv` job |

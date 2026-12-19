@@ -1,0 +1,509 @@
+#!/bin/sh
+# Local CI runner: cheap-first, fail-fast by default (--smoke).
+set -eu
+
+usage() {
+  cat <<'EOF'
+Usage: bin/ci-local [--smoke | --changed [BASE] | --fast | --full] [--list] [--keep-going]
+
+Modes (mutually exclusive; default is --smoke):
+  --smoke          Fast local gate: doc/link checks, ci-local self-tests,
+                   cargo fmt --check, single-pass clippy, and lib unit tests
+                   (cargo nextest --profile smoke --lib, fallback cargo test --lib)
+  --changed [BASE] Inspect changed files via bin/ci-changes and run only affected
+                   checks (docs/site-only changes run 0 Cargo invocations)
+  --fast           Full Rust local matrix: smoke checks plus all-features and
+                   no-default-features tests (nextest ci + doctests), fuzz check,
+                   and warning-free cargo doc
+  --full           Everything in --fast plus release check, bin/test-packaged-features,
+                   and website check/build/tests (when pnpm dependencies exist)
+
+Flags:
+  --list           Print planned steps without running them
+  --keep-going     Continue running remaining steps after a failure
+  -h, --help       Show this help
+
+Environment:
+  CARGO_NEXTEST=0  Force cargo test instead of cargo nextest run
+  CI_KEEP_CACHE=1  Preserve RUSTC_WRAPPER / kache runner variables
+EOF
+}
+
+mode="smoke"
+mode_set=0
+base_ref=""
+list_only=0
+keep_going=0
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --smoke)
+      if [ "$mode_set" -eq 1 ] && [ "$mode" != "smoke" ]; then
+        echo "error: choose only one of --smoke, --changed, --fast, --full" >&2
+        exit 2
+      fi
+      mode="smoke"
+      mode_set=1
+      shift
+      ;;
+    --changed)
+      if [ "$mode_set" -eq 1 ] && [ "$mode" != "changed" ]; then
+        echo "error: choose only one of --smoke, --changed, --fast, --full" >&2
+        exit 2
+      fi
+      mode="changed"
+      mode_set=1
+      shift
+      if [ "$#" -gt 0 ]; then
+        case "$1" in
+          -*) ;;
+          *)
+            base_ref="$1"
+            shift
+            ;;
+        esac
+      fi
+      ;;
+    --fast)
+      if [ "$mode_set" -eq 1 ] && [ "$mode" != "fast" ]; then
+        echo "error: choose only one of --smoke, --changed, --fast, --full" >&2
+        exit 2
+      fi
+      mode="fast"
+      mode_set=1
+      shift
+      ;;
+    --full)
+      if [ "$mode_set" -eq 1 ] && [ "$mode" != "full" ]; then
+        echo "error: choose only one of --smoke, --changed, --fast, --full" >&2
+        exit 2
+      fi
+      mode="full"
+      mode_set=1
+      shift
+      ;;
+    --list)
+      list_only=1
+      shift
+      ;;
+    --keep-going)
+      keep_going=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "error: unknown option '$1'" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
+crate_dir="$repo_root/schematron"
+site_dir="$repo_root/schematron-rust.github.io"
+
+# Clean-room sanitization: strip caching compiler wrappers and kache test runners
+# unless the caller explicitly opts in with CI_KEEP_CACHE=1.
+if [ "${CI_KEEP_CACHE:-0}" != "1" ]; then
+  unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER || true
+  runner_vars=$(env | sed -n 's/^\(CARGO_TARGET_[A-Z0-9_]*_RUNNER\)=.*/\1/p' || true)
+  for var in $runner_vars; do
+    eval "val=\${$var:-}"
+    case "$val" in
+      *kache*) unset "$var" || true ;;
+    esac
+  done
+fi
+
+use_nextest=0
+if [ "${CARGO_NEXTEST:-1}" != "0" ] && command -v cargo-nextest >/dev/null 2>&1; then
+  use_nextest=1
+fi
+
+failures=0
+failed_steps=""
+
+run_step() {
+  step_label="$1"
+  shift
+  if [ "$list_only" -eq 1 ]; then
+    printf '[list] %s\n' "$step_label"
+    return 0
+  fi
+  printf '==> %s\n' "$step_label"
+  if "$@"; then
+    return 0
+  else
+    status=$?
+    printf 'FAIL (%s): %s\n' "$status" "$step_label" >&2
+    failures=$((failures + 1))
+    if [ -z "$failed_steps" ]; then
+      failed_steps="$step_label"
+    else
+      failed_steps="$failed_steps; $step_label"
+    fi
+    if [ "$keep_going" -eq 0 ]; then
+      exit "$status"
+    fi
+    return 0
+  fi
+}
+
+check_scripts_syntax() {
+  for f in \
+    "$repo_root/bin/ci-changes" \
+    "$repo_root/bin/ci-local" \
+    "$repo_root/bin/test-ci-local" \
+    "$repo_root/bin/install-hooks" \
+    "$repo_root/bin/make-github-pages" \
+    "$repo_root/bin/test-benchmarks" \
+    "$repo_root/.githooks/pre-push"
+  do
+    [ -f "$f" ] || continue
+    sh -n "$f"
+  done
+  if [ -f "$repo_root/bin/make-ci-minimum-supported-rust-version" ] && command -v bash >/dev/null 2>&1; then
+    bash -n "$repo_root/bin/make-ci-minimum-supported-rust-version"
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    for py in "$repo_root/bin/test-coverage" "$repo_root/bin/test-packaged-features"; do
+      [ -f "$py" ] || continue
+      python3 - "$py" <<'PY'
+import ast, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+PY
+    done
+  fi
+}
+
+check_docs_fast() {
+  check_scripts_syntax
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "warning: python3 not found; skipping fast Markdown/llms checks" >&2
+    return 0
+  fi
+  python3 - "$repo_root" <<'PY'
+import json
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(sys.argv[1])
+max_doc_bytes = 40_000
+errors = []
+
+def check_spec_tree(spec_dir: pathlib.Path, require_dir_index: bool):
+    if not spec_dir.is_dir():
+        return
+    index_path = spec_dir / "index.md"
+    if not index_path.is_file():
+        errors.append(f"missing {index_path.relative_to(root)}")
+        return
+    index_text = index_path.read_text(encoding="utf-8")
+    for child in sorted(spec_dir.iterdir()):
+        if not child.is_dir():
+            continue
+        name = child.name
+        if require_dir_index and not (child / "index.md").is_file():
+            errors.append(f"missing {child.relative_to(root)}/index.md")
+        if f"({name}/index.md)" not in index_text:
+            errors.append(
+                f"{index_path.relative_to(root)} does not link ({name}/index.md)"
+            )
+
+check_spec_tree(root / "spec", require_dir_index=True)
+check_spec_tree(root / "schematron" / "spec", require_dir_index=False)
+
+md_files = []
+budgeted_files = set()
+for rel in [
+    "README.md",
+    "CONTRIBUTING.md",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "schematron/README.md",
+    "schematron/index.md",
+    "schematron/AGENTS.md",
+    "schematron/CLAUDE.md",
+]:
+    p = root / rel
+    if p.is_file():
+        md_files.append(p)
+        if rel.startswith("schematron/") or rel in ("AGENTS.md", "CLAUDE.md"):
+            budgeted_files.add(p)
+
+for tree in [root / "spec", root / "schematron" / "spec", root / "schematron" / "agents"]:
+    if tree.is_dir():
+        found = sorted(tree.rglob("*.md"))
+        md_files.extend(found)
+        if tree != root / "spec":
+            budgeted_files.update(found)
+        else:
+            budgeted_files.update(p for p in found if (root / "spec" / "tests") in p.parents)
+
+link_re = re.compile(r"\]\(([^)\s]+)\)")
+for md in md_files:
+    raw = md.read_bytes()
+    if md in budgeted_files and len(raw) > max_doc_bytes:
+        errors.append(f"{md.relative_to(root)}: {len(raw)} bytes > {max_doc_bytes}")
+    text = raw.decode("utf-8")
+    for target in link_re.findall(text):
+        if target.startswith(("http://", "https://", "mailto:", "#")):
+            continue
+        path_part = target.split("#", 1)[0]
+        if not path_part:
+            continue
+        resolved = md.parent / path_part
+        if not resolved.exists():
+            errors.append(f"broken relative link in {md.relative_to(root)}: {target}")
+
+def parse_txt_sections(txt: str):
+    sections = []
+    for line in txt.splitlines():
+        m = re.match(r"^## (.+)$", line)
+        if m:
+            sections.append((m.group(1), []))
+            continue
+        m = re.match(r"^- \[([^\]]+)\]\(([^)]+)\)", line)
+        if m and sections:
+            sections[-1][1].append((m.group(1), m.group(2)))
+    return sections
+
+def check_llms_pair(txt_path: pathlib.Path, json_path: pathlib.Path):
+    if not txt_path.is_file() and not json_path.is_file():
+        return None
+    if not txt_path.is_file() or not json_path.is_file():
+        errors.append(f"incomplete llms pair under {txt_path.parent}")
+        return None
+    txt_bytes = txt_path.read_bytes()
+    json_bytes = json_path.read_bytes()
+    for p, b in [(txt_path, txt_bytes), (json_path, json_bytes)]:
+        if len(b) >= max_doc_bytes:
+            errors.append(f"{p.relative_to(root)}: {len(b)} bytes >= {max_doc_bytes}")
+    txt = txt_bytes.decode("utf-8")
+    data = json.loads(json_bytes.decode("utf-8"))
+    from_txt = parse_txt_sections(txt)
+    txt_titles = [re.sub(r" \(.*\)$", "", t) for t, _ in from_txt]
+    json_titles = [s["title"] for s in data["sections"]]
+    if txt_titles != json_titles:
+        errors.append(f"{txt_path.relative_to(root)} headings differ from {json_path.relative_to(root)}")
+        return txt, data
+    pkg_urls = set(data.get("package", {}).values())
+    for ( _, t_links), sec in zip(from_txt, data["sections"]):
+        filtered = [pair for pair in t_links if pair[1] not in pkg_urls]
+        j_links = [(l["title"], l["url"]) for l in sec["links"]]
+        if filtered != j_links:
+            errors.append(f"{txt_path.relative_to(root)} section '{sec['title']}' differs from JSON")
+    return txt, data
+
+root_pair = check_llms_pair(root / "llms.txt", root / "llms.json")
+if root_pair is not None:
+    _, root_json = root_pair
+    for sec in root_json["sections"]:
+        for link in sec["links"]:
+            url = link["url"]
+            if url.startswith(("http://", "https://")):
+                continue
+            if not (root / url).exists():
+                errors.append(f"llms.json missing target: {url}")
+
+site_static = root / "schematron-rust.github.io" / "static"
+site_pair = check_llms_pair(site_static / "llms.txt", site_static / "llms.json")
+if root_pair is not None and site_pair is not None:
+    root_txt, root_json = root_pair
+    site_txt, site_json = site_pair
+    blob = "https://github.com/schematron-rust/schematron-rust/blob/main/"
+    expected_txt = re.sub(r"\]\((?!https?:)([^)]+)\)", lambda m: f"]({blob}{m.group(1)})", root_txt)
+    if site_txt != expected_txt:
+        errors.append("schematron-rust.github.io/static/llms.txt differs from absolutized root llms.txt")
+    if site_json.get("canonical_source") != f"{blob}llms.json":
+        errors.append("schematron-rust.github.io/static/llms.json has wrong canonical_source")
+    expected_sections = []
+    for sec in root_json["sections"]:
+        new_sec = dict(sec)
+        new_sec["links"] = [
+            {**l, "url": l["url"] if l["url"].startswith(("http://", "https://")) else blob + l["url"]}
+            for l in sec["links"]
+        ]
+        expected_sections.append(new_sec)
+    site_cmp = {k: v for k, v in site_json.items() if k != "canonical_source"}
+    root_cmp = {**root_json, "sections": expected_sections}
+    if site_cmp != root_cmp:
+        errors.append("schematron-rust.github.io/static/llms.json differs from absolutized root llms.json")
+
+if errors:
+    for err in errors:
+        print(f"error: {err}", file=sys.stderr)
+    sys.exit(1)
+PY
+}
+
+run_self_tests() {
+  if [ "${CI_LOCAL_IN_SELF_TEST:-0}" = "1" ]; then
+    return 0
+  fi
+  "$repo_root/bin/test-ci-local"
+}
+
+run_cargo_fmt() {
+  (cd "$crate_dir" && cargo fmt --check)
+}
+
+run_cargo_clippy_default() {
+  (cd "$crate_dir" && cargo clippy --all-targets -- -D warnings)
+}
+
+run_cargo_clippy_all_features() {
+  (cd "$crate_dir" && cargo clippy --all-targets --all-features -- -D warnings)
+}
+
+run_rust_smoke_tests() {
+  if [ "$use_nextest" -eq 1 ]; then
+    (cd "$crate_dir" && cargo nextest run --profile smoke --lib)
+  else
+    (cd "$crate_dir" && cargo test --lib)
+  fi
+}
+
+run_rust_all_features_tests() {
+  if [ "$use_nextest" -eq 1 ]; then
+    (cd "$crate_dir" && cargo nextest run --profile ci --locked --all-features && cargo test --doc --locked --all-features)
+  else
+    (cd "$crate_dir" && cargo test --locked --all-features)
+  fi
+}
+
+run_rust_no_default_features_tests() {
+  if [ "$use_nextest" -eq 1 ]; then
+    (cd "$crate_dir" && cargo nextest run --profile ci --locked --no-default-features && cargo test --doc --locked --no-default-features)
+  else
+    (cd "$crate_dir" && cargo test --locked --no-default-features)
+  fi
+}
+
+run_fuzz_check() {
+  (cd "$crate_dir" && cargo check --locked --bins --manifest-path fuzz/Cargo.toml)
+}
+
+run_cargo_doc() {
+  (cd "$crate_dir" && RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features)
+}
+
+run_release_check() {
+  (cd "$crate_dir" && cargo check --release --locked --all-features)
+}
+
+run_packaged_features() {
+  python3 "$repo_root/bin/test-packaged-features"
+}
+
+run_site_check() {
+  if ! command -v pnpm >/dev/null 2>&1 || [ ! -d "$site_dir/node_modules" ]; then
+    echo "skipping site check (pnpm or schematron-rust.github.io/node_modules unavailable)"
+    return 0
+  fi
+  (cd "$site_dir" && pnpm check)
+}
+
+run_site_build_and_test() {
+  if ! command -v pnpm >/dev/null 2>&1 || [ ! -d "$site_dir/node_modules" ]; then
+    echo "skipping site build/test (pnpm or schematron-rust.github.io/node_modules unavailable)"
+    return 0
+  fi
+  (cd "$site_dir" && pnpm check && pnpm build && pnpm test)
+}
+
+run_smoke_rust_steps() {
+  run_step "cargo fmt --check (schematron)" run_cargo_fmt
+  run_step "cargo clippy --all-targets -- -D warnings (schematron)" run_cargo_clippy_default
+  if [ "$use_nextest" -eq 1 ]; then
+    run_step "cargo nextest run --profile smoke --lib (schematron)" run_rust_smoke_tests
+  else
+    run_step "cargo test --lib (schematron)" run_rust_smoke_tests
+  fi
+}
+
+case "$mode" in
+  smoke)
+    run_step "fast docs, links, llms, and script syntax checks" check_docs_fast
+    if [ "${CI_LOCAL_IN_SELF_TEST:-0}" != "1" ] && [ -x "$repo_root/bin/test-ci-local" ]; then
+      run_step "bin/test-ci-local" run_self_tests
+    fi
+    run_smoke_rust_steps
+    ;;
+  changed)
+    if [ -n "$base_ref" ]; then
+      changes_env=$("$repo_root/bin/ci-changes" --base "$base_ref" --format=env)
+      changes_human=$("$repo_root/bin/ci-changes" --base "$base_ref" --format=human)
+    else
+      changes_env=$("$repo_root/bin/ci-changes" --format=env)
+      changes_human=$("$repo_root/bin/ci-changes" --format=human)
+    fi
+    eval "$changes_env"
+    printf '%s\n' "$changes_human"
+    if [ "${changed_count:-0}" -eq 0 ]; then
+      echo "No changed files detected; skipping checks (0 Cargo invocations)."
+      exit 0
+    fi
+    run_step "fast docs, links, llms, and script syntax checks" check_docs_fast
+    if { [ "$scripts" = "true" ] || [ "$ci" = "true" ]; } && [ "${CI_LOCAL_IN_SELF_TEST:-0}" != "1" ] && [ -x "$repo_root/bin/test-ci-local" ]; then
+      run_step "bin/test-ci-local" run_self_tests
+    fi
+    if [ "$site" = "true" ]; then
+      run_step "site check (pnpm check)" run_site_check
+    fi
+    if [ "$rust" = "true" ] || [ "$other" = "true" ]; then
+      run_smoke_rust_steps
+    else
+      echo "No Rust files changed (rust=false); skipping Cargo (0 Cargo invocations)."
+    fi
+    ;;
+  fast)
+    run_step "fast docs, links, llms, and script syntax checks" check_docs_fast
+    if [ "${CI_LOCAL_IN_SELF_TEST:-0}" != "1" ] && [ -x "$repo_root/bin/test-ci-local" ]; then
+      run_step "bin/test-ci-local" run_self_tests
+    fi
+    run_step "cargo fmt --check (schematron)" run_cargo_fmt
+    run_step "cargo clippy --all-targets --all-features -- -D warnings (schematron)" run_cargo_clippy_all_features
+    if [ "$use_nextest" -eq 1 ]; then
+      run_step "cargo nextest ci + doctests --all-features (schematron)" run_rust_all_features_tests
+      run_step "cargo nextest ci + doctests --no-default-features (schematron)" run_rust_no_default_features_tests
+    else
+      run_step "cargo test --locked --all-features (schematron)" run_rust_all_features_tests
+      run_step "cargo test --locked --no-default-features (schematron)" run_rust_no_default_features_tests
+    fi
+    run_step "cargo check --locked --bins --manifest-path fuzz/Cargo.toml" run_fuzz_check
+    run_step "RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --all-features" run_cargo_doc
+    ;;
+  full)
+    run_step "fast docs, links, llms, and script syntax checks" check_docs_fast
+    if [ "${CI_LOCAL_IN_SELF_TEST:-0}" != "1" ] && [ -x "$repo_root/bin/test-ci-local" ]; then
+      run_step "bin/test-ci-local" run_self_tests
+    fi
+    run_step "cargo fmt --check (schematron)" run_cargo_fmt
+    run_step "cargo clippy --all-targets --all-features -- -D warnings (schematron)" run_cargo_clippy_all_features
+    if [ "$use_nextest" -eq 1 ]; then
+      run_step "cargo nextest ci + doctests --all-features (schematron)" run_rust_all_features_tests
+      run_step "cargo nextest ci + doctests --no-default-features (schematron)" run_rust_no_default_features_tests
+    else
+      run_step "cargo test --locked --all-features (schematron)" run_rust_all_features_tests
+      run_step "cargo test --locked --no-default-features (schematron)" run_rust_no_default_features_tests
+    fi
+    run_step "cargo check --locked --bins --manifest-path fuzz/Cargo.toml" run_fuzz_check
+    run_step "RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --all-features" run_cargo_doc
+    run_step "cargo check --release --locked --all-features (schematron)" run_release_check
+    run_step "python3 bin/test-packaged-features" run_packaged_features
+    run_step "site check, build, and Playwright tests" run_site_build_and_test
+    ;;
+esac
+
+if [ "$failures" -gt 0 ]; then
+  printf 'ci-local failed (%s step(s)): %s\n' "$failures" "$failed_steps" >&2
+  exit 1
+fi

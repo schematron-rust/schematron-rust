@@ -1,0 +1,17 @@
+#!/bin/sh
+# Configure git to use .githooks/ in this repository clone.
+set -eu
+
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
+
+cd "$repo_root"
+
+for hook in .githooks/*; do
+  [ -f "$hook" ] || continue
+  chmod +x "$hook"
+done
+
+git config core.hooksPath .githooks
+configured=$(git config --get core.hooksPath)
+echo "Installed git hooks: core.hooksPath=$configured"

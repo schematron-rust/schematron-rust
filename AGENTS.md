@@ -1,0 +1,34 @@
+# AGENTS.md
+
+Instructions for AI coding agents working at the `schematron-rust` monorepo root.
+
+`CLAUDE.md` points to this file. Subprojects have their own more specific guides:
+
+| Path | Role | Guide |
+|---|---|---|
+| `schematron/` | Pure Rust `schematron` crate | [`schematron/AGENTS.md`](schematron/AGENTS.md) |
+| `schematron-rust.github.io/` | Public SvelteKit website | [`schematron-rust.github.io/AGENTS.md`](schematron-rust.github.io/AGENTS.md) |
+| `spec/` | Repository-level governance and process specs | [`spec/index.md`](spec/index.md) |
+| `bin/` | Local CI, coverage, MSRV, and packaging scripts | [`spec/tests/optimizations/index.md`](spec/tests/optimizations/index.md) |
+
+## Repository rules
+
+1. **Specification first.** `schematron/spec/` is normative for crate behaviour; root `spec/` is normative for repository process. Every directory directly under `spec/` must contain `index.md` and be linked from [`spec/index.md`](spec/index.md) (enforced by `schematron/tests/docs.rs`).
+2. **Keep `llms.txt` and `llms.json` synced.** Updating root [`llms.txt`](llms.txt) or [`llms.json`](llms.json) requires updating [`schematron-rust.github.io/static/llms.txt`](schematron-rust.github.io/static/llms.txt) and [`schematron-rust.github.io/static/llms.json`](schematron-rust.github.io/static/llms.json) with absolute GitHub `blob/main/` links.
+3. **Never weaken safety or CI invariants.** Keep `-D warnings` on `clippy` and `cargo doc`, `overflow-checks = true` in `[profile.release]`, `retries = 0` in `schematron/.config/nextest.toml`, and `bin/test-packaged-features`.
+4. **Stage named files.** Never run `git add -A` or `git add .`, and never force-push.
+5. **AI disclosure.** Follow [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AI_STATEMENT.md`](AI_STATEMENT.md).
+
+## Local CI and git hooks
+
+Run `bin/install-hooks` (or `make install-hooks`) once per clone so `git push` runs [`.githooks/pre-push`](.githooks/pre-push) with 4-mirror stamp deduplication across `origin`'s push URLs (`CI_PRE_PUSH_MODE=smoke|changed|fast|full|off`, `CI_PRE_PUSH_NO_CACHE=1`, `CI_PRE_PUSH_DRY_RUN=1`).
+
+| Command | Purpose |
+|---|---|
+| `bin/ci-local --smoke` / `make smoke` | Fast fail-fast gate: docs/links/`llms.*` checks, `bin/test-ci-local`, `cargo fmt --check`, single-pass `clippy`, and `nextest --profile smoke --lib` |
+| `bin/ci-local --changed [BASE]` / `make test-changed` | Scope-aware gate via `bin/ci-changes` (docs/site-only runs 0 Cargo invocations) |
+| `bin/ci-local --fast` / `make ci-fast` | Full Rust local matrix (`--all-features` + `--no-default-features` nextest + doctests, `fuzz/` check, `cargo doc`) |
+| `bin/ci-local --full` | Adds `--release` check, `bin/test-packaged-features`, and site `pnpm` checks |
+| `bin/test-ci-local` / `make test-ci-local` | Self-tests for `bin/ci-changes`, `bin/ci-local`, and 4-mirror `pre-push` deduplication |
+| `make test-coverage` | Exact 100% merged source coverage via `bin/test-coverage` |
+| `make ci-minimum-supported-rust-version` | MSRV (`1.98`) and `N-1` verification |

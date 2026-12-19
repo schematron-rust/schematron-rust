@@ -1,0 +1,51 @@
+#!/bin/sh
+# Pre-push hook with 4-mirror deduplication via ci-local-pre-push.stamp.
+set -eu
+
+remote_name="${1:-origin}"
+remote_url="${2:-}"
+
+mode="${CI_PRE_PUSH_MODE:-smoke}"
+case "$mode" in
+  off)
+    echo "[pre-push] CI_PRE_PUSH_MODE=off; skipping."
+    exit 0
+    ;;
+  smoke|changed|fast|full)
+    ;;
+  *)
+    echo "error: invalid CI_PRE_PUSH_MODE '$mode' (expected smoke, changed, fast, full, or off)" >&2
+    exit 2
+    ;;
+esac
+
+repo_root=$(git rev-parse --show-toplevel)
+git_dir=$(git rev-parse --git-dir)
+stamp_file="$git_dir/ci-local-pre-push.stamp"
+
+# Consume stdin (<local ref> <local sha> <remote ref> <remote sha>) so all 4
+# mirror pushurl invocations compute the same signature.
+push_shas=$(awk '{ if ($2 != "") print $2 }' | sort -u | tr '\n' ',' | sed 's/,$//')
+if [ -z "$push_shas" ]; then
+  push_shas=$(git rev-parse HEAD 2>/dev/null || echo "unborn")
+fi
+
+stamp_key="${mode}:${push_shas}"
+
+if [ "${CI_PRE_PUSH_NO_CACHE:-0}" != "1" ] && [ -f "$stamp_file" ]; then
+  cached_key=$(cat "$stamp_file" 2>/dev/null || true)
+  if [ "$cached_key" = "$stamp_key" ]; then
+    echo "[pre-push] already verified ($stamp_key) for $remote_name${remote_url:+ ($remote_url)}; skipping duplicate mirror check."
+    exit 0
+  fi
+fi
+
+if [ "${CI_PRE_PUSH_DRY_RUN:-0}" = "1" ]; then
+  echo "[pre-push dry-run] would run: $repo_root/bin/ci-local --$mode (key=$stamp_key, target=${remote_url:-$remote_name})"
+  exit 0
+fi
+
+echo "[pre-push] running bin/ci-local --$mode for $remote_name${remote_url:+ ($remote_url)}"
+"$repo_root/bin/ci-local" "--$mode"
+
+printf '%s\n' "$stamp_key" > "$stamp_file"

@@ -46,9 +46,14 @@ PREFIX       := $(NAME).github.io
 REMOTE       := pages
 URL          := git@github.com:schematron-rust/schematron-rust.github.io.git
 
-.PHONY: help publish github-pages test-benchmarks test-coverage ci-minimum-supported-rust-version
+.PHONY: help publish github-pages test-benchmarks test-coverage ci-minimum-supported-rust-version smoke test-changed ci-fast test-ci-local install-hooks
 
 help:
+	@echo "make smoke         run the fast local CI gate (bin/ci-local --smoke)"
+	@echo "make test-changed  run checks for changed scopes only (bin/ci-local --changed)"
+	@echo "make ci-fast       run the full Rust local matrix (bin/ci-local --fast)"
+	@echo "make test-ci-local run self-tests for bin/ci-local and .githooks/pre-push"
+	@echo "make install-hooks configure git core.hooksPath=.githooks"
 	@echo "make publish       publish $(PREFIX)/ to the Pages repo (recommended)"
 	@echo "make github-pages  publish $(PREFIX)/ via a plain 'git subtree push'"
 	@echo "make test-benchmarks  build and smoke-test the Criterion benchmarks"
@@ -113,3 +118,18 @@ ci-minimum-supported-rust-version:
 
 test-benchmarks:
 	bin/test-benchmarks
+
+smoke:
+	bin/ci-local --smoke
+
+test-changed:
+	bin/ci-local --changed
+
+ci-fast:
+	bin/ci-local --fast
+
+test-ci-local:
+	bin/test-ci-local
+
+install-hooks:
+	bin/install-hooks
