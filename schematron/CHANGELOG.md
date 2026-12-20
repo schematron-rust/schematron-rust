@@ -3,6 +3,12 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## 0.21.4 - 2026-12-20
+
+- Updated locked dependencies (`serde` 1.0.230, `indexmap` 2.15.0) and
+  synchronized repository and agent skill documentation. No public API or
+  validation behavior changes.
+
 ## 0.21.3 - 2026-12-15
 
 - `tokenize()`, `data()` and `distinct-values()` enforce the documented

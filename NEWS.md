@@ -6,6 +6,14 @@ crate's behavior. The crate's own release notes are
 everything else that is worth a reader noticing, starting from when this file
 was created.
 
+## 2026-12-20
+
+- **`schematron` 0.21.4**: dependency refresh and synchronized repository and
+  agent skill documentation. See the [changelog](schematron/CHANGELOG.md).
+- Local CI gates (`bin/ci-local`, `bin/ci-changes`) and 4-mirror `pre-push`
+  deduplication, plus website upgrades to TypeScript 7.1, Lily Design System
+  0.23, and Schema.org JSON-LD entity and FAQ metadata.
+
 ## 2026-12-15
 
 - **`schematron` 0.21.2**, then **0.21.3**: document identity fixes (including
