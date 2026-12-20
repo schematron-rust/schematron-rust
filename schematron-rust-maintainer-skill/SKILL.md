@@ -30,10 +30,10 @@ disagree).
 ## Repo-level tooling
 
 There is no root Cargo workspace; `cargo` runs inside `schematron/` (currently `0.21.3`, MSRV 1.98, with `fuzz/`, `benches/`,
-`examples/`, `deny.toml`, `CHANGELOG.md`). Root `Makefile` targets: `test-coverage`, `ci-minimum-supported-rust-version`,
-`test-benchmarks`, `github-pages` / `publish` (push the site subtree). Scripts in `bin/`: `make-ci-minimum-supported-rust-version`,
-`make-github-pages`, `test-benchmarks`, `test-coverage`, `test-packaged-features`. Repo-level `spec/` holds governance and policy
-(`release-process`, `trusted-publishing`, `rust-msrv-n-minus-2`, `rust-checked-arithmetic`, `dependabot`, `agent-skills`, ...); CI is in
+`examples/`, `deny.toml`, `CHANGELOG.md`). Root `Makefile` targets: `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, `install-hooks`, `test-coverage`, `ci-minimum-supported-rust-version`,
+`test-benchmarks`, `github-pages` / `publish` (push the site subtree). Scripts in `bin/`: `ci-local`, `ci-changes`, `install-hooks`, `test-ci-local`, `make-ci-minimum-supported-rust-version`,
+`make-github-pages`, `test-benchmarks`, `test-coverage`, `test-packaged-features`, plus `.githooks/pre-push` (4-mirror stamp deduplication). Repo-level `spec/` holds governance and policy
+(`release-process`, `trusted-publishing`, `rust-msrv-n-minus-2`, `rust-checked-arithmetic`, `dependabot`, `agent-skills`, `tests`, ...); CI is in
 `.github/workflows/`. Plan and backlog: `plan.md`, `tasks.md`. Governance/contribution: `MAINTAINERS.md`, `CONTRIBUTING.md`, `SECURITY.md`,
 `AI_STATEMENT.md`.
 

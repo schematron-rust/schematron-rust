@@ -15,15 +15,16 @@
     "test": "playwright test"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "^1.66.1",
     "@sveltejs/adapter-static": "^4.0.1",
-    "@sveltejs/kit": "^3.5.2",
+    "@sveltejs/kit": "^3.5.3",
+    "@sveltejs/ts-content-mapper": "^0.2.1",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
-    "@types/node": "^26.6.11",
-    "svelte": "^5.60.2",
-    "svelte-check": "^4.7.9",
-    "typescript": "^6.0.3",
-    "vite": "^8.4.2"
+    "@types/node": "^26.6.12",
+    "svelte": "^5.61.1",
+    "svelte-check": "^4.8.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
   },
   "pnpm": {
     "ignoredBuiltDependencies": [
@@ -35,9 +36,9 @@
     "#lib/*": "./src/lib/*"
   },
   "dependencies": {
-    "@lilydesignsystem/svelte-headless": "^0.13.1",
-    "@lilydesignsystem/svelte-share-picker": "^0.3.2",
-    "@lilydesignsystem/svelte-text-size-picker": "^0.3.2",
-    "@lilydesignsystem/svelte-theme-picker": "^0.6.0"
+    "@lilydesignsystem/svelte-headless": "^0.23.0",
+    "@lilydesignsystem/svelte-share-picker": "^0.3.3",
+    "@lilydesignsystem/svelte-text-size-picker": "^0.4.1",
+    "@lilydesignsystem/svelte-theme-picker": "^0.6.1"
   }
 }

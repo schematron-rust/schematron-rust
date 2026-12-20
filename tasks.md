@@ -1,15 +1,45 @@
 # Production readiness tasks
 
-## Next, in priority order (2026-12-15)
+## Next, in priority order (2026-12-20)
 
 1. [ ] **G08** Decide whether to make `SvrlOptions` and `TextOptions`
    `#[non_exhaustive]` before 1.0. The builders are ready. This breaks
    struct literals and exhaustive destructuring, so schedule it with a
    breaking release if adopted.
-2. [ ] **TypeScript 7** Wait for a stable version in the peer ranges of
-   both SvelteKit and `svelte-check`.
-3. [ ] **Publish from CI with OIDC** remains subject to the
+2. [ ] **Publish from CI with OIDC** remains subject to the
    [all-forges requirement](spec/trusted-publishing/index.md).
+
+## Maintenance and dependency review (2026-12-20)
+
+- [x] **Cargo, npm, and GitHub Actions updates.** Updated `schematron/Cargo.lock`
+  and `schematron/fuzz/Cargo.lock` (`serde` 1.0.230, `indexmap` 2.15.0,
+  `toml_edit` 0.25.22+spec-1.1.0, `cc` 1.14.0, `autocfg` 1.5.2,
+  `find-msvc-tools` 0.1.18, `jobserver` 0.1.36 in fuzz), pinned
+  `taiki-e/install-action` (`8ec25d6c...`, v2.91.5) and
+  `actions/upload-pages-artifact` (`184611a9...`, v5.0.1), and updated all
+  website npm dependencies including `@lilydesignsystem/svelte-headless` 0.23.0
+  (upstream fix for `CodeBlock` `<pre>` indentation in 0.18.0),
+  `@lilydesignsystem/svelte-text-size-picker` 0.4.1 (tooltip positioning docs),
+  `@sveltejs/kit` 3.5.3, `svelte-check` 4.8.1, `@playwright/test` 1.66.1,
+  `svelte` 5.61.1, `vite` 8.4.4, and `@types/node` 26.6.12. Supersedes
+  Dependabot PRs #37–#43.
+- [x] **TypeScript 7 on the website.** Upgraded to `typescript` 7.1.2 with
+  `@sveltejs/ts-content-mapper` 0.2.1 (`contentMappers` in `tsconfig.json`),
+  listed in [`spec/post-quantum-cryptography/inventory.md`](spec/post-quantum-cryptography/inventory.md).
+  `svelte-check` reports 0 errors and 0 warnings.
+- [x] **Schema.org JSON-LD entity and FAQ markup.** Added
+  `schematron-rust.github.io/src/lib/schema-org.ts` deriving `WebSite`,
+  `SoftwareApplication`, `SoftwareSourceCode`, and `WebPage` JSON-LD from
+  `src/lib/site.ts` across all routes, plus `FAQPage` JSON-LD matching the
+  `<Details>` items on `/` and `/help/`. Playwright verifies JSON-LD validity,
+  version sync, FAQ counts, zero page errors, and zero CSP violations.
+- [x] **Issue #35 confirmation, notifications, and PVR.** Reporter confirmed
+  `cargo test --test main xpath2::` passes on issue #35; cleared repo
+  notifications and enabled GitHub private vulnerability reporting on
+  `schematron-rust.github.io` (already enabled on `schematron-rust`).
+- [x] **Docs, skills, and `llms.*` sync.** Updated `AI_STATEMENT.md` (1.3.1),
+  `schematron-rust.github.io/AGENTS.md`, `schematron-rust-maintainer-skill/SKILL.md`
+  (local CI scripts and targets), and all four `llms.{txt,json}` files.
 
 ## Review of 0.21.1 and backlog (2026-12-15)
 
@@ -518,10 +548,9 @@ Follow-up from the 0.19.0 release.
   `line[250]/following::*` 23.84 µs → 7.01 µs,
   `line[250]/preceding::*` 29.70 µs → 7.26 µs,
   `line[250]/sku/ancestor::*` 18.10 µs → 1.89 µs.
-- [ ] **TypeScript 7 on the website.** On 2026-12-15 npm reported stable
-  TypeScript 7.0.2. SvelteKit 3.5.2 and `svelte-check` 4.8.0 both require
-  at least 7.1.0 in the 7.x series. Update `svelte-check` from 4.7.9
-  alongside TypeScript when a compatible stable version is available.
+- [x] **TypeScript 7 on the website.** Completed 2026-12-20 with
+  `typescript` 7.1.2, `svelte-check` 4.8.1, `@sveltejs/kit` 3.5.3, and
+  `@sveltejs/ts-content-mapper` 0.2.1.
 - [x] **Report to Lily Design System.** `CodeBlock` puts its template
   indentation inside the `<pre>`, and the picker tooltips shift their own
   buttons unless the consumer positions them. The site works around both in

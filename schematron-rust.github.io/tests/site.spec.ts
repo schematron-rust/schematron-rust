@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { VERSION } from '../src/lib/site';
 
 // `nav: false` marks a page reachable by cross-link and footer only, so the
 // header stays to one row. Such a page has no aria-current link to check.
@@ -21,6 +22,18 @@ const PAGES = [
 // failure still reports every other check on the same page.
 for (const { path, heading, nav = true } of PAGES) {
   test('page: ' + path, async ({ page }) => {
+    const pageErrors: string[] = [];
+    const cspViolations: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    await page.addInitScript(() => {
+      document.addEventListener('securitypolicyviolation', (event) => {
+        (window as unknown as { __cspViolations?: string[] }).__cspViolations ??= [];
+        (window as unknown as { __cspViolations: string[] }).__cspViolations.push(
+          `${event.violatedDirective}: ${event.blockedURI}`
+        );
+      });
+    });
+
     const res = await page.goto(path);
 
     await test.step('responds with a non-error status', async () => {
@@ -51,6 +64,49 @@ for (const { path, heading, nav = true } of PAGES) {
       await expect.soft(page).toHaveTitle(/schematron/);
       await expect.soft(page.locator('head meta[name="description"]')).toHaveCount(1);
     });
+
+    await test.step('emits valid Schema.org JSON-LD matching site metadata', async () => {
+      const blocks = await page
+        .locator('script[type="application/ld+json"]')
+        .allTextContents();
+      expect.soft(blocks.length, 'JSON-LD script count').toBeGreaterThan(0);
+      const parsed = blocks.map((text) => JSON.parse(text) as Record<string, unknown>);
+      const siteGraph = parsed.find((doc) => Array.isArray(doc['@graph']));
+      expect.soft(siteGraph, 'site entity @graph').toBeDefined();
+      expect.soft(siteGraph?.['@context']).toBe('https://schema.org');
+      const graph = (siteGraph?.['@graph'] as Array<Record<string, unknown>>) ?? [];
+      const software = graph.find((node) => node['@type'] === 'SoftwareApplication');
+      expect.soft(software?.softwareVersion).toBe(VERSION);
+    });
+
+    await test.step('has zero page errors and zero CSP violations', async () => {
+      const recorded = await page.evaluate(
+        () => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []
+      );
+      cspViolations.push(...recorded);
+      expect.soft(pageErrors, 'page errors').toEqual([]);
+      expect.soft(cspViolations, 'CSP violations').toEqual([]);
+    });
+  });
+}
+
+for (const { path, expectedCount } of [
+  { path: '/', expectedCount: 5 },
+  { path: '/help/', expectedCount: 8 }
+]) {
+  test(`FAQPage JSON-LD matches <details> count on ${path}`, async ({ page }) => {
+    await page.goto(path);
+    const detailsCount = await page.locator('details').count();
+    expect(detailsCount).toBe(expectedCount);
+    const blocks = await page
+      .locator('script[type="application/ld+json"]')
+      .allTextContents();
+    const faq = blocks
+      .map((text) => JSON.parse(text) as Record<string, unknown>)
+      .find((doc) => doc['@type'] === 'FAQPage');
+    expect(faq).toBeDefined();
+    expect(faq?.['@context']).toBe('https://schema.org');
+    expect((faq?.mainEntity as unknown[])?.length).toBe(detailsCount);
   });
 }
 

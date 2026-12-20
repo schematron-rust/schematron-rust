@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Version | 1.3.0 |
-| Effective date | 2026-11-19 |
+| Version | 1.3.1 |
+| Effective date | 2026-12-20 |
 | Status | Active |
 | Author and owner | Joel Parker Henderson, maintainer |
 | Canonical location | `AI_STATEMENT.md` at the repository root |
@@ -99,8 +99,8 @@ mistake this section exists to avoid.
 
 ## 5. Where AI is used, and at what level
 
-The tooling is agentic AI coding assistance — Claude Code, by Anthropic —
-in sessions the maintainer directs and reviews. The crate carries
+The tooling is agentic AI coding assistance — Claude Code, by Anthropic, and
+Antigravity, by Google DeepMind — in sessions the maintainer directs and reviews. The crate carries
 [`schematron/AGENTS.md`](schematron/AGENTS.md) with
 [`schematron/CLAUDE.md`](schematron/CLAUDE.md) pointing to it, and the site
 carries its own `AGENTS.md`/`CLAUDE.md` pair; those files are the standing
@@ -173,17 +173,25 @@ cargo +1.98 test --all-features               # the MSRV boundary
 - **A corpus of schema/document/expected-report triples**
   (`schematron/tests/corpus/`) is the primary way new Schematron semantics
   are tested, deliberately more than unit tests of engine internals.
-- **Differential testing against the ISO reference implementation**
+- **Differential testing against the ISO reference implementation and Saxon-HE**
   (`schematron/tests/differential.rs`, needs `xsltproc` and a fetched
-  skeleton) checks every corpus case, plus grammar-generated schema/document
-  pairs, against the reference XSLT processor and records every known
-  divergence in [`schematron/spec/conformance/`](schematron/spec/conformance/index.md).
-- **Fuzz targets** (`schematron/fuzz/`) bound the XML parser, the XPath
-  parser, `include`/`extends` resolution, the validator itself, and
-  streaming validation — including that it agrees with ordinary
-  validation exactly, whenever the fuzzed schema happens to qualify for
-  it — because "malformed input is an error, never a panic" is a
-  non-negotiable (`schematron/agents/invariants.md`).
+  skeleton; `schematron/tests/xpath_reference.rs`, needs Java and Saxon-HE)
+  checks every corpus case, plus grammar-generated schema/document pairs,
+  against the reference XSLT processor and checks selected XPath 2.0/3.0
+  expressions against Saxon-HE, recording every known divergence in
+  [`schematron/spec/conformance/`](schematron/spec/conformance/index.md).
+- **Six fuzz targets** (`schematron/fuzz/`) bound the XML parser, the XPath
+  parser, `include`/`extends` resolution, the validator itself, streaming
+  validation — including that it agrees with ordinary validation exactly,
+  whenever the fuzzed schema happens to qualify for it — and SVRL
+  round-tripping (`fuzz_svrl`), because "malformed input is an error, never a
+  panic" is a non-negotiable (`schematron/agents/invariants.md`).
+- **Dependency policy (`cargo deny`)** checks advisories, yanked versions,
+  licenses, sources, and banned TLS/cryptography providers against both
+  `schematron/deny.toml` and `schematron/fuzz/deny.toml`.
+- **Exact merged source coverage (`cargo llvm-cov`)** enforced via
+  `bin/test-coverage` requires 100% function and merged executable region
+  coverage across the complete all-feature Rust suite.
 - **Criterion benchmarks**, run against a saved baseline before a release,
   so a performance claim is a measurement rather than an impression.
 - **CI runs the crate, MSRV, and site jobs on every push and pull request**
@@ -333,6 +341,7 @@ this repository's actual files rather than copied from theirs.
 | 1.1.0 | 2026-09-02 | The autonomous release-decision row (§5) and §6 now point to [`spec/release-process/`](spec/release-process/index.md), a new, fuller normative document — [`spec/trusted-publishing/`](spec/trusted-publishing/index.md)'s "Governance" note is kept short and points there rather than duplicating the bounds. §5's row wording tightened to say plainly what it authorizes: deciding that a specific release is *ready*, not only executing one already decided, and explicitly bounded to *whether and when* rather than *what a release claims*. `schematron/README.md` and `schematron/AGENTS.md` gained matching pointers. |
 | 1.2.0 | 2026-09-06 | At the maintainer's explicit direction ("revise spec: automate commit, merge into main, push, publish"), the autonomous release-decision row (§5) and §6 widened from *publish alone* to the whole release pipeline: committing, merging into `main`, and pushing `main` and the release tag to `origin`, alongside `cargo publish`. Before this date, the git side of a release was still a step a human had to run separately, and [`spec/release-process/`](spec/release-process/index.md)'s §3 said so in as many words ("bounded to crates.io... if that changes, the bound does not automatically extend with it") — that bound is what changed, deliberately and by name, not by drift. Annex B's `autonomous-use` field updated to match. [`schematron/agents/tasks.md`](schematron/agents/tasks.md#release), `schematron/README.md`, and `schematron/AGENTS.md` updated in the same commit. |
 | 1.3.0 | 2026-11-19 | Closed the disclosed repository-governance gaps: added the four complete license texts and a root license index, formally named the maintainer, and established a private security reporting route. §8, §12, and §14 now describe the resulting state rather than the former absence. |
+| 1.3.1 | 2026-12-20 | Added Antigravity (Google DeepMind) alongside Claude Code in §5 and Annex B, and updated §7 to reflect the sixth fuzz target (`fuzz_svrl`), `cargo deny` dependency policy checks, 100% merged source coverage (`cargo llvm-cov`), and Saxon-HE XPath 2.0/3.0 differential checks. |
 
 ## Annex B. Machine-readable summary
 
@@ -341,13 +350,15 @@ is authoritative where the two could ever disagree.
 
 ```yaml
 ai-statement:
-  version: 1.3.0
-  last-updated: 2026-11-19
+  version: 1.3.1
+  last-updated: 2026-12-20
   vocabulary: w3c-ai-content-disclosure
   disclosure-default: ai-generated
   tools:
     - name: Claude Code
       provider: Anthropic
+    - name: Antigravity
+      provider: Google DeepMind
   processes:
     design: ai-assisted
     implementation: ai-generated

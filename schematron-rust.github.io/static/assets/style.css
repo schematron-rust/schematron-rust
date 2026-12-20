@@ -315,8 +315,9 @@ kbd {
 .details > summary + * { margin-top: 0.75rem; }
 .details p:last-child { margin-bottom: 0; }
 
-/* Lily: CodeBlock — renders the <pre> itself, with its template's own
- * indentation inside it, so only the <code> child preserves whitespace. */
+/* Lily: CodeBlock — renders the <pre> itself. Earlier versions
+ * (@lilydesignsystem/svelte-headless < 0.18.0) put template indentation inside
+ * it; keeping whitespace normalization on the wrapper stays harmless. */
 .code-block { margin: 1.25rem 0; white-space: normal; }
 .code-block > code { display: block; white-space: pre; }
 .code-block-caption {
