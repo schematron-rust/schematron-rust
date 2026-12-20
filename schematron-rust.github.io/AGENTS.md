@@ -59,10 +59,13 @@ MSRV, the version — is *copied* from the crate repo. When the two disagree, th
 crate is right and this site is stale. Never "fix" a discrepancy by editing the
 crate to match the site.
 
-Facts copied from the crate live in exactly two places:
+Facts copied from the crate live in exactly two places (with Schema.org JSON-LD entity metadata derived from `src/lib/site.ts`):
 
 - `src/lib/site.ts` — version, MSRV, licence, repo URLs, the `spec/` table of
   contents.
+- `src/lib/schema-org.ts` — derives Schema.org JSON-LD entity facts (`WebSite`,
+  `SoftwareApplication`, `SoftwareSourceCode`, `WebPage`) from `src/lib/site.ts`,
+  plus `FAQPage` entries matching the `<Details>` items on `/` and `/help/`.
 - Page-local `const` arrays — the CLI option table in `src/routes/cli/`, the
   conformance table in `src/routes/conformance/`.
 
@@ -202,10 +205,13 @@ flash, not just the wrong theme. Keep its `storageKey` value
 so SvelteKit writes the policy into each page as a `<meta http-equiv>` tag and
 hashes the inline script it emits to start the app. Consequences:
 
-- **No inline `<script>` of your own**, in `app.html` or a component: it is
-  not hashed, so the browser refuses it. Put it in a file under
-  `static/assets/` and load it with `src` — which is why the theme bootstrap
-  is `static/assets/theme-init.js`.
+- **No executable inline `<script>` of your own**, in `app.html` or a
+  component: it is not hashed, so the browser refuses it. Put it in a file
+  under `static/assets/` and load it with `src` — which is why the theme
+  bootstrap is `static/assets/theme-init.js`. Non-executable
+  `<script type="application/ld+json">` data blocks (`src/lib/schema-org.ts`)
+  are inert JSON data, not executable scripts, and are permitted under
+  hash-mode `script-src`.
 - **No third-party origin** for scripts, styles, images, fonts or fetches.
   Everything is `'self'`; links to other sites are fine, embeds are not.
 - `style-src` keeps `'unsafe-inline'` for the `style="…"` attributes some

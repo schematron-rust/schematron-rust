@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Details, Alert, WarningCallout, Separator, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
   import { REPO, specUrl } from '#lib/site.js';
+  import { HELP_FAQ_ITEMS, buildFaqJsonLd, serializeJsonLd } from '#lib/schema-org.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -8,6 +9,7 @@
 
 <svelte:head>
   <title>{data.title}</title>
+  {@html serializeJsonLd(buildFaqJsonLd(HELP_FAQ_ITEMS))}
 </svelte:head>
 
 <div class="page-header">

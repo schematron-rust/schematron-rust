@@ -68,7 +68,7 @@ A new direct dependency fails the test until it is listed.
 | `assertables`, `criterion` | Tests and benchmarks |
 | `Saxon-HE`, `xmlresolver` | External XPath comparison only. The test script verifies the two Maven Central jars with SHA-256. |
 | `libfuzzer-sys`, `arbitrary`, `schematron` | Fuzz targets |
-| `@lilydesignsystem/svelte-headless`, `@lilydesignsystem/svelte-share-picker`, `@lilydesignsystem/svelte-text-size-picker`, `@lilydesignsystem/svelte-theme-picker`, `@playwright/test`, `@sveltejs/adapter-static`, `@sveltejs/kit`, `@sveltejs/vite-plugin-svelte`, `@types/node`, `svelte`, `svelte-check`, `typescript`, `vite` | Website build, checks and components |
+| `@lilydesignsystem/svelte-headless`, `@lilydesignsystem/svelte-share-picker`, `@lilydesignsystem/svelte-text-size-picker`, `@lilydesignsystem/svelte-theme-picker`, `@playwright/test`, `@sveltejs/adapter-static`, `@sveltejs/kit`, `@sveltejs/ts-content-mapper`, `@sveltejs/vite-plugin-svelte`, `@types/node`, `svelte`, `svelte-check`, `typescript`, `vite` | Website build, checks and components |
 
 ## What keeps this current
 

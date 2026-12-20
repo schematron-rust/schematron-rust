@@ -5,6 +5,7 @@
   import { TextSizePicker } from '@lilydesignsystem/svelte-text-size-picker';
   import { SharePicker } from '@lilydesignsystem/svelte-share-picker';
   import { REPO, SITE } from '#lib/site.js';
+  import { buildSiteJsonLd, serializeJsonLd } from '#lib/schema-org.js';
 
   let { children } = $props();
 
@@ -84,6 +85,13 @@
   {/if}
   <meta property="og:url" content={`${SITE}${page.url.pathname}`} />
   <link rel="canonical" href={`${SITE}${page.url.pathname}`} />
+  {@html serializeJsonLd(
+    buildSiteJsonLd({
+      pathname: page.url.pathname,
+      title: page.data.title,
+      description: page.data.description
+    })
+  )}
 </svelte:head>
 
 <SkipLink href="#main" label="Skip to main content" />

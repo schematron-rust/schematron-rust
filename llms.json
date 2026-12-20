@@ -81,7 +81,7 @@
         { "title": "Repository spec/", "url": "spec/index.md", "description": "Governance — funding, publishing, agent skills." },
         { "title": "spec/tests/", "url": "spec/tests/index.md", "description": "Repository testing and local CI optimization specifications." },
         { "title": "spec/tests/optimizations/", "url": "spec/tests/optimizations/index.md", "description": "nextest profiles, bin/ci-local, bin/ci-changes, pre-push deduplication, and measured timings." },
-        { "title": "spec/agent-skills/", "url": "spec/agent-skills/index.md", "description": "Claude Code skills for using or maintaining this project." },
+        { "title": "spec/agent-skills/", "url": "spec/agent-skills/index.md", "description": "AI agent skills for using or maintaining this project." },
         { "title": "spec/post-quantum-cryptography/", "url": "spec/post-quantum-cryptography/index.md", "description": "Post-quantum cryptography guidance, and the cryptography inventory of every direct dependency." },
         { "title": "Repository AGENTS.md", "url": "AGENTS.md", "description": "Monorepo instructions, local CI gates, and layout pointers." },
         { "title": "AGENTS.md", "url": "schematron/AGENTS.md", "description": "Instructions for AI coding agents working on the crate." },
