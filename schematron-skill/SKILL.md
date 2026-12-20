@@ -117,7 +117,7 @@ actually XPath 3.0 syntax to begin with. See `schematron/spec/xpath3/index.md`.
 
 ```sh
 cargo install schematron     # the `schematron` CLI (clap is a default feature)
-cargo add schematron         # the library (version 0.21.3; MSRV 1.98)
+cargo add schematron         # the library (version 0.21.4; MSRV 1.98)
 ```
 
 Default features bring `serde`/`serde_json` (JSON reports) and `clap` (CLI); the engine itself
