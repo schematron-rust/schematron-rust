@@ -4,6 +4,10 @@ set -eu
 
 export CI_LOCAL_IN_SELF_TEST=1
 
+# Run from a git hook, GIT_DIR and friends would aim the temp repositories
+# below at the real one.
+unset $(git rev-parse --local-env-vars)
+
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 
@@ -35,7 +39,7 @@ out_site=$(printf 'schematron-rust.github.io/src/lib/site.ts\n' | "$repo_root/bi
 assert_contains "$out_site" "rust=false" "site-only rust"
 assert_contains "$out_site" "site=true" "site-only site"
 
-out_rust=$(printf 'schematron/src/lib.rs\nrust-toolchain.toml\n' | "$repo_root/bin/ci-changes" --stdin --format=env)
+out_rust=$(printf 'schematron-core/src/lib.rs\nrust-toolchain.toml\n' | "$repo_root/bin/ci-changes" --stdin --format=env)
 assert_contains "$out_rust" "rust=true" "rust changes"
 
 out_scripts_ci=$(printf 'bin/ci-local\nMakefile\n.githooks/pre-push\n.github/workflows/ci.yml\n' | "$repo_root/bin/ci-changes" --stdin --format=env)
@@ -50,6 +54,9 @@ assert_contains "$out_human" "docs=true" "human format flags"
 echo "[2/5] Testing bin/ci-local --list and CARGO_NEXTEST=0 fallback..."
 list_smoke=$("$repo_root/bin/ci-local" --smoke --list)
 assert_contains "$list_smoke" "cargo fmt --check" "smoke list fmt"
+assert_contains "$list_smoke" "schematron-cli" "smoke list tool crates"
+out_tools=$(printf 'schematron-cli/src/main.rs\nschematron-fake/src/lib.rs\n' | "$repo_root/bin/ci-changes" --stdin --format=env)
+assert_contains "$out_tools" "rust=true" "tool crate changes"
 assert_contains "$list_smoke" "cargo clippy --all-targets -- -D warnings" "smoke list clippy"
 
 list_no_nextest=$(CARGO_NEXTEST=0 "$repo_root/bin/ci-local" --smoke --list)
@@ -120,12 +127,24 @@ assert_contains "$(cat "$tmpdir/docs-changed.out")" "0 Cargo invocations" "docs-
   base_out=$(./bin/ci-changes --base HEAD~1 --format=env)
   assert_contains "$base_out" "docs=true" "--base docs"
   assert_contains "$base_out" "rust=false" "--base rust"
+
+  # A ref that does not exist is an error, not an empty change set.
+  if ./bin/ci-local --changed no-such-ref >/dev/null 2>&1; then
+    fail "expected --changed with an unknown base to fail"
+  fi
+
+  # A script that does not parse fails the run.
+  printf 'if then (\n' > bin/test-benchmarks
+  if PATH="$docs_fake_bin:$PATH" ./bin/ci-local --changed >/dev/null 2>&1; then
+    fail "expected a script syntax error to fail ci-local"
+  fi
+  rm bin/test-benchmarks
 )
 
 echo "[4/5] Testing kache/wrapper clean-room sanitization..."
 kache_repo="$tmpdir/kache-repo"
 kache_fake_bin="$tmpdir/kache-fake-bin"
-mkdir -p "$kache_repo/bin" "$kache_repo/schematron/src" "$kache_fake_bin"
+mkdir -p "$kache_repo/bin" "$kache_repo/schematron-core/src" "$kache_fake_bin"
 cp "$repo_root/bin/ci-changes" "$kache_repo/bin/ci-changes"
 cp "$repo_root/bin/ci-local" "$kache_repo/bin/ci-local"
 chmod +x "$kache_repo/bin/ci-changes" "$kache_repo/bin/ci-local"
@@ -143,8 +162,8 @@ chmod +x "$kache_fake_bin/cargo"
   git init -q
   git config user.email "test@example.invalid"
   git config user.name "CI Test"
-  printf 'fn main() {}\n' > schematron/src/lib.rs
-  git add bin/ci-changes bin/ci-local schematron/src/lib.rs
+  printf 'fn main() {}\n' > schematron-core/src/lib.rs
+  git add bin/ci-changes bin/ci-local schematron-core/src/lib.rs
   git commit -q -m "init"
 
   RUSTC_WRAPPER=kache \
@@ -228,12 +247,45 @@ chmod +x "$hook_repo/bin/ci-local"
   call_count=$(wc -l < "$hook_calls" | tr -d ' ')
   [ "$call_count" = "2" ] || fail "expected CI_PRE_PUSH_DRY_RUN=1 not to invoke ci-local, got $call_count"
 
-  # Different mode (changed) uses a distinct stamp key and passes --changed.
-  printf '%s\n' "$push_line" | CI_PRE_PUSH_MODE=changed ./.githooks/pre-push origin "git@github.com:schematron-rust/schematron-rust.git" >/dev/null
-  call_count=$(wc -l < "$hook_calls" | tr -d ' ')
-  [ "$call_count" = "3" ] || fail "expected mode=changed to run once, got $call_count"
+  zero=0000000000000000000000000000000000000000
+  push() {
+    printf '%s\n' "$1" | ./.githooks/pre-push origin mirror >/dev/null 2>&1
+  }
+  calls() {
+    wc -l < "$hook_calls" | tr -d ' '
+  }
+
+  # mode=changed compares with what the remote has, not with the clean tree.
+  git commit -q --allow-empty -m "second"
+  next_sha=$(git rev-parse HEAD)
+  CI_PRE_PUSH_MODE=changed push "refs/heads/main $next_sha refs/heads/main $head_sha"
   last_args=$(tail -n 1 "$hook_calls")
-  [ "$last_args" = "--changed" ] || fail "expected --changed arg, got '$last_args'"
+  [ "$last_args" = "--changed $head_sha" ] || fail "expected a --changed base, got '$last_args'"
+  # With nothing to compare against, it falls back to the smoke gate.
+  CI_PRE_PUSH_MODE=changed push "refs/heads/new $next_sha refs/heads/new $zero"
+  last_args=$(tail -n 1 "$hook_calls")
+  [ "$last_args" = "--smoke" ] || fail "expected --smoke without a base, got '$last_args'"
+
+  # Deleting a ref checks nothing.
+  before=$(calls)
+  push "(delete) $zero refs/heads/old $head_sha"
+  [ "$(calls)" = "$before" ] || fail "expected a ref deletion to skip"
+
+  # A pass is not recorded for a commit other than HEAD, or for a dirty tree.
+  rm -f .git/ci-local-pre-push.stamp
+  push "refs/heads/old $head_sha refs/heads/old $zero"
+  echo "uncommitted" >> README.md
+  push "refs/heads/main $next_sha refs/heads/main $zero"
+  [ ! -f .git/ci-local-pre-push.stamp ] || fail "expected no stamp for an untested commit"
+  git checkout -q README.md
+
+  # As git runs a hook in a linked worktree, GIT_DIR points at the repository;
+  # ci-local must not inherit it.
+  printf '#!/bin/sh\necho "${GIT_DIR:-unset}" >> "%s"\n' "$hook_calls" > bin/ci-local
+  git commit -q -am "record GIT_DIR"
+  printf 'refs/heads/main %s refs/heads/main %s\n' "$(git rev-parse HEAD)" "$zero" |
+    GIT_DIR="$hook_repo/.git" ./.githooks/pre-push origin mirror >/dev/null
+  [ "$(tail -n 1 "$hook_calls")" = "unset" ] || fail "expected GIT_DIR to be unset for ci-local"
 )
 
 echo "All ci-local self-tests passed."

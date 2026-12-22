@@ -27,8 +27,8 @@ Mechanics specific to running this crate from *this* machine/session — not
 duplicated from `AGENTS.md` or `agents/testing.md`, which cover what to run
 and why:
 
-- **The crate root is `schematron/`, not the repository root.** The repository
-  holds the crate and the website as peers, so run `cargo` from here. Anything
+- **The code is in `../schematron-core/`.** The repository holds the crates and
+  the website as peers, so run `cargo` inside the crate you are changing. Anything
   that reads the crate root at compile time — `env!("CARGO_MANIFEST_DIR")`, which
   five of the test files use — bakes in the path it was built with, and cargo
   does not rebuild on a directory move. A `target/` from before the move makes

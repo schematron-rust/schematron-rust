@@ -7,7 +7,7 @@ usage() {
 Usage: bin/ci-changes [--stdin | --base REF] [--format=env|human]
 
 Classifies changed files into scopes:
-  rust     schematron/*, rust-toolchain.toml
+  rust     schematron/*, schematron-core/*, schematron-cli/*, schematron-fake/*, rust-toolchain.toml
   docs     root *.md, spec/*, docs/*, llms.txt, llms.json, skill dirs, LICENSES/*
   site     schematron-rust.github.io/*
   scripts  bin/*, Makefile, .githooks/*
@@ -92,20 +92,28 @@ collect_paths() {
     base)
       (
         cd "$repo_root"
-        git diff --name-only "$base_ref" --
+        git diff --no-renames --name-only "$base_ref" --
         git ls-files --others --exclude-standard
       )
       ;;
     working-tree)
       (
         cd "$repo_root"
-        git diff --cached --name-only --
-        git diff --name-only --
+        git diff --no-renames --cached --name-only --
+        git diff --no-renames --name-only --
         git ls-files --others --exclude-standard
       )
       ;;
   esac
 }
+
+# A pipeline reports only its last status, so a bad ref would otherwise read as
+# "nothing changed".
+if [ "$mode" = "base" ] &&
+  ! git -C "$repo_root" rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null; then
+  echo "error: unknown base ref '$base_ref'" >&2
+  exit 2
+fi
 
 # Deduplicate while preserving non-empty lines and stripping leading "./".
 collect_paths | awk '
@@ -127,7 +135,7 @@ while IFS= read -r path; do
   [ -z "$path" ] && continue
   changed_count=$((changed_count + 1))
   case "$path" in
-    schematron|schematron/*|rust-toolchain.toml)
+    schematron|schematron/*|schematron-core|schematron-core/*|schematron-cli|schematron-cli/*|schematron-fake|schematron-fake/*|rust-toolchain.toml)
       rust=true
       ;;
     schematron-rust.github.io|schematron-rust.github.io/*)

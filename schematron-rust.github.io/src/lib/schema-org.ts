@@ -167,7 +167,7 @@ export const HELP_FAQ_ITEMS: FaqItem[] = [
   {
     question: 'A large document runs out of memory, or takes too much of it.',
     answer:
-      'Try --stream (or Schema::validate_streaming): it validates one repeating record at a time — the document element\'s direct children, e.g. <order> under <orders> — instead of materialising the whole tree. Only for a schema whose rules are local to one record\'s own subtree; anything else (key(), id(), document(), following::, a schema- or phase-scoped <let>, among others) is refused by name rather than silently falling back. See spec/streaming/ for exactly what qualifies.'
+      'Try --stream (or Schema::validate_streaming): it validates one repeating record at a time — the document element\'s direct children, e.g. <order> under <orders> — instead of materialising the whole document. Only for a schema whose rules are local to one record\'s own subtree; anything else (key(), id(), document(), following::, a schema- or phase-scoped <let>, among others) is refused by name rather than silently falling back. See spec/streaming/ for exactly what qualifies.'
   },
   {
     question: 'My schema works here but behaves differently under another processor.',

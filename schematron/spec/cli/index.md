@@ -1,10 +1,14 @@
 # Command line interface
 
-The binary is a thin shell over the library. Built with `clap`.
+The binary is a thin shell over the library. It is built with `clap`, in the
+`schematron-cli` crate.
 
 ```
 schematron [OPTIONS] --schema <SCHEMA> [DOCUMENT]...
+schematron fake [OPTIONS] --schema <SCHEMA>
 ```
+
+A document named `fake` must be written `./fake`.
 
 ## Options
 
@@ -32,12 +36,37 @@ There is no network flag. The tool never fetches over the network; vendor the
 included schema next to the one that includes it, or use the library with your
 own `Resolver`.
 
+## Fake data
+
+`schematron fake` writes XML documents that satisfy a schema, through the
+`schematron-fake` crate.
+
+| Option | Description |
+|---|---|
+| `-s, --schema <PATH>` | Schema the documents must satisfy. Required. |
+| `-p, --phase <NAME>` | Phase they must satisfy. `#ALL`, `#DEFAULT`, or a phase id. |
+| `-n, --count <N>` | How many documents. More than one needs `--output-dir`. |
+| `--seed <N>` | Repeat a run: the same seed, schema and version give the same documents. Without it each run differs. |
+| `-o, --output <PATH>` | Write the document here instead of stdout |
+| `--output-dir <DIR>` | Write `fake-1.xml`, `fake-2.xml`, … into this directory, creating it and overwriting files of those names |
+| `--allow-unknown-query-binding` | As for validation |
+
+The guarantee is one-sided. **A document is written only if it has no failed
+assertion** in the chosen phase. Not every satisfiable schema can be satisfied:
+Schematron states constraints, not a grammar, so the generator searches.
+Element and attribute names come from rule contexts and tests; values are
+changed until nothing fails. When the search gives up, nothing is written for
+that document, the failing assertions are listed, and the exit code is 1.
+Documents already written by the same run remain. A rule that matched no node
+is named in a note on stderr. Constraints through `matches()`, `key()`, `id()`,
+`document()` or checksums are usually out of reach.
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Every document valid — no failed assertions; or, with `--lint`, no lints |
-| 1 | At least one failed assertion; or, with `--lint`, at least one lint |
+| 1 | At least one failed assertion; or, with `--lint`, at least one lint; or `fake` found no valid document |
 | 2 | Usage error — bad arguments |
 | 3 | Schema error — the schema could not be compiled |
 | 4 | Document error — an input document could not be parsed |

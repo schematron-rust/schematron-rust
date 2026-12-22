@@ -1,5 +1,9 @@
 # Architecture
 
+The code is in [`schematron-core/`](../../schematron-core/): paths below that begin
+`src/`, `tests/`, `benches/` or `fuzz/` are relative to it (except
+`tests/docs.rs`, which is here). Run those `cargo` commands from there.
+
 Four layers, each usable on its own, each depending only on those above it.
 
 ```

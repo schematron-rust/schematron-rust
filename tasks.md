@@ -9,6 +9,38 @@
 2. [ ] **Publish from CI with OIDC** remains subject to the
    [all-forges requirement](spec/trusted-publishing/index.md).
 
+## Command line and fake data crates (2026-12-21)
+
+- [x] **Four crates**: `schematron` (wrapper with feature flags),
+  `schematron-core`, `schematron-cli` and `schematron-fake`, released as 0.22.0
+  ([recipe](schematron/agents/tasks.md#release)).
+- [x] **Homebrew.** `brew install schematron-rust/tap/schematron`, from the
+  formula `bin/homebrew-formula` writes.
+- [ ] **Debian package (deferred 2026-12-22 at the maintainer's request).** `bin/build-deb` and `bin/apt-repo` work (tested on
+  Debian 12, arm64; not yet amd64). `apt install schematron` needs a hosted
+  repository and a signing key, both the maintainer's to choose; users add the
+  repository once. Add the signing key to the
+  [cryptography inventory](spec/post-quantum-cryptography/inventory.md) when it
+  exists. Getting into Debian itself needs a package sponsor.
+- [ ] **Coverage gate** covers the library only. The moved CLI code and
+  `schematron-fake` are tested but not held to 100%.
+- [ ] **Generator reach.** `matches()`, `key()`, `id()` and `document()`
+  constraints are usually not satisfied, and mixed content is never written.
+
+## Review of 0.21.3, 0.21.4 and local CI (2026-12-21)
+
+- [x] **Wrong document read (0.21.3 regression).** `document()` and
+  `pattern/@documents` could return the instance for another file: `..` after a
+  symlink, or a relative instance path under a `DirectoryResolver`. An existing
+  instance file must now also match on disk
+  (`schematron/src/schema/resolver.rs`, `schematron/tests/documents.rs`).
+  Unreleased.
+- [x] **Local CI gates.** A push from a linked worktree rewrote the real
+  repository from the self-tests; `changed` pre-push mode and a bad base ref
+  checked nothing and passed; script syntax errors were ignored; a pass was
+  stamped for commits that were not tested. All covered in
+  `bin/test-ci-local`.
+
 ## Maintenance and dependency review (2026-12-20)
 
 - [x] **Cargo, npm, and GitHub Actions updates.** Updated `schematron/Cargo.lock`

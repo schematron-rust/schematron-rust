@@ -104,7 +104,7 @@ done
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
-crate_dir="$repo_root/schematron"
+crate_dir="$repo_root/schematron-core"
 site_dir="$repo_root/schematron-rust.github.io"
 
 # Clean-room sanitization: strip caching compiler wrappers and kache test runners
@@ -165,15 +165,15 @@ check_scripts_syntax() {
     "$repo_root/.githooks/pre-push"
   do
     [ -f "$f" ] || continue
-    sh -n "$f"
+    sh -n "$f" || return 1
   done
   if [ -f "$repo_root/bin/make-ci-minimum-supported-rust-version" ] && command -v bash >/dev/null 2>&1; then
-    bash -n "$repo_root/bin/make-ci-minimum-supported-rust-version"
+    bash -n "$repo_root/bin/make-ci-minimum-supported-rust-version" || return 1
   fi
   if command -v python3 >/dev/null 2>&1; then
     for py in "$repo_root/bin/test-coverage" "$repo_root/bin/test-packaged-features"; do
       [ -f "$py" ] || continue
-      python3 - "$py" <<'PY'
+      python3 - "$py" <<'PY' || return 1
 import ast, pathlib, sys
 path = pathlib.Path(sys.argv[1])
 ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -182,8 +182,9 @@ PY
   fi
 }
 
+# `set -e` is off inside `if "$@"` (run_step), so failures are returned by hand.
 check_docs_fast() {
-  check_scripts_syntax
+  check_scripts_syntax || return 1
   if ! command -v python3 >/dev/null 2>&1; then
     echo "warning: python3 not found; skipping fast Markdown/llms checks" >&2
     return 0
@@ -387,6 +388,25 @@ run_rust_no_default_features_tests() {
   fi
 }
 
+# The command line and fake data crates sit beside the library, each with its own
+# lockfile, so they are built from their own directories.
+run_tool_crates() {
+  for tool in schematron-fake schematron-cli schematron; do
+    [ -d "$repo_root/$tool" ] || continue
+    (cd "$repo_root/$tool" &&
+      cargo fmt --check &&
+      cargo clippy --locked --all-targets -- -D warnings &&
+      cargo test --locked) || return 1
+  done
+}
+
+run_tool_crate_docs() {
+  for tool in schematron-fake schematron-cli schematron; do
+    [ -d "$repo_root/$tool" ] || continue
+    (cd "$repo_root/$tool" && RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps) || return 1
+  done
+}
+
 run_fuzz_check() {
   (cd "$crate_dir" && cargo check --locked --bins --manifest-path fuzz/Cargo.toml)
 }
@@ -420,13 +440,14 @@ run_site_build_and_test() {
 }
 
 run_smoke_rust_steps() {
-  run_step "cargo fmt --check (schematron)" run_cargo_fmt
-  run_step "cargo clippy --all-targets -- -D warnings (schematron)" run_cargo_clippy_default
+  run_step "cargo fmt --check (schematron-core)" run_cargo_fmt
+  run_step "cargo clippy --all-targets -- -D warnings (schematron-core)" run_cargo_clippy_default
   if [ "$use_nextest" -eq 1 ]; then
-    run_step "cargo nextest run --profile smoke --lib (schematron)" run_rust_smoke_tests
+    run_step "cargo nextest run --profile smoke --lib (schematron-core)" run_rust_smoke_tests
   else
-    run_step "cargo test --lib (schematron)" run_rust_smoke_tests
+    run_step "cargo test --lib (schematron-core)" run_rust_smoke_tests
   fi
+  run_step "fmt, clippy and tests (schematron-fake, schematron-cli, schematron)" run_tool_crates
 }
 
 case "$mode" in
@@ -469,16 +490,18 @@ case "$mode" in
     if [ "${CI_LOCAL_IN_SELF_TEST:-0}" != "1" ] && [ -x "$repo_root/bin/test-ci-local" ]; then
       run_step "bin/test-ci-local" run_self_tests
     fi
-    run_step "cargo fmt --check (schematron)" run_cargo_fmt
-    run_step "cargo clippy --all-targets --all-features -- -D warnings (schematron)" run_cargo_clippy_all_features
+    run_step "cargo fmt --check (schematron-core)" run_cargo_fmt
+    run_step "cargo clippy --all-targets --all-features -- -D warnings (schematron-core)" run_cargo_clippy_all_features
     if [ "$use_nextest" -eq 1 ]; then
-      run_step "cargo nextest ci + doctests --all-features (schematron)" run_rust_all_features_tests
-      run_step "cargo nextest ci + doctests --no-default-features (schematron)" run_rust_no_default_features_tests
+      run_step "cargo nextest ci + doctests --all-features (schematron-core)" run_rust_all_features_tests
+      run_step "cargo nextest ci + doctests --no-default-features (schematron-core)" run_rust_no_default_features_tests
     else
-      run_step "cargo test --locked --all-features (schematron)" run_rust_all_features_tests
-      run_step "cargo test --locked --no-default-features (schematron)" run_rust_no_default_features_tests
+      run_step "cargo test --locked --all-features (schematron-core)" run_rust_all_features_tests
+      run_step "cargo test --locked --no-default-features (schematron-core)" run_rust_no_default_features_tests
     fi
     run_step "cargo check --locked --bins --manifest-path fuzz/Cargo.toml" run_fuzz_check
+    run_step "fmt, clippy and tests (schematron-fake, schematron-cli, schematron)" run_tool_crates
+    run_step "warning-free docs (schematron-fake, schematron-cli, schematron)" run_tool_crate_docs
     run_step "RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --all-features" run_cargo_doc
     ;;
   full)
@@ -486,18 +509,20 @@ case "$mode" in
     if [ "${CI_LOCAL_IN_SELF_TEST:-0}" != "1" ] && [ -x "$repo_root/bin/test-ci-local" ]; then
       run_step "bin/test-ci-local" run_self_tests
     fi
-    run_step "cargo fmt --check (schematron)" run_cargo_fmt
-    run_step "cargo clippy --all-targets --all-features -- -D warnings (schematron)" run_cargo_clippy_all_features
+    run_step "cargo fmt --check (schematron-core)" run_cargo_fmt
+    run_step "cargo clippy --all-targets --all-features -- -D warnings (schematron-core)" run_cargo_clippy_all_features
     if [ "$use_nextest" -eq 1 ]; then
-      run_step "cargo nextest ci + doctests --all-features (schematron)" run_rust_all_features_tests
-      run_step "cargo nextest ci + doctests --no-default-features (schematron)" run_rust_no_default_features_tests
+      run_step "cargo nextest ci + doctests --all-features (schematron-core)" run_rust_all_features_tests
+      run_step "cargo nextest ci + doctests --no-default-features (schematron-core)" run_rust_no_default_features_tests
     else
-      run_step "cargo test --locked --all-features (schematron)" run_rust_all_features_tests
-      run_step "cargo test --locked --no-default-features (schematron)" run_rust_no_default_features_tests
+      run_step "cargo test --locked --all-features (schematron-core)" run_rust_all_features_tests
+      run_step "cargo test --locked --no-default-features (schematron-core)" run_rust_no_default_features_tests
     fi
     run_step "cargo check --locked --bins --manifest-path fuzz/Cargo.toml" run_fuzz_check
+    run_step "fmt, clippy and tests (schematron-fake, schematron-cli, schematron)" run_tool_crates
+    run_step "warning-free docs (schematron-fake, schematron-cli, schematron)" run_tool_crate_docs
     run_step "RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --all-features" run_cargo_doc
-    run_step "cargo check --release --locked --all-features (schematron)" run_release_check
+    run_step "cargo check --release --locked --all-features (schematron-core)" run_release_check
     run_step "python3 bin/test-packaged-features" run_packaged_features
     run_step "site check, build, and Playwright tests" run_site_build_and_test
     ;;

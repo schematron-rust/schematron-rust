@@ -1,0 +1,71 @@
+#!/bin/sh
+# Build the Debian package of the schematron command, for this machine's
+# architecture. Run on Debian or Ubuntu with cargo and dpkg-dev installed.
+#
+#   bin/build-deb [OUTDIR]     # default: target/deb
+#
+# Build on the oldest release you support: the package requires at least the C
+# library it was built against.
+set -eu
+
+repo_root=$(cd "$(dirname "$0")/.." && pwd)
+crate=$repo_root/schematron-cli
+out=${1:-$repo_root/target/deb}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+
+field() {
+  sed -n "s/^$1 = \[*\"\([^\"]*\)\".*/\1/p" "$crate/Cargo.toml" | head -n 1
+}
+version=$(field version)
+maintainer=$(field authors)
+arch=$(dpkg --print-architecture)
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+pkg=$work/pkg
+doc=$pkg/usr/share/doc/schematron
+
+target=${CARGO_TARGET_DIR:-$crate/target}
+CARGO_TARGET_DIR=$target cargo build --release --locked \
+  --manifest-path "$crate/Cargo.toml"
+
+install -D -m 755 "$target/release/schematron" "$pkg/usr/bin/schematron"
+strip "$pkg/usr/bin/schematron"
+install -D -m 644 "$repo_root/LICENSE.md" "$doc/copyright"
+cat >> "$doc/copyright" <<EOF
+
+Copyright: $maintainer
+On Debian systems, the GPL-2, GPL-3 and Apache-2.0 texts are also in
+/usr/share/common-licenses/GPL-2, /usr/share/common-licenses/GPL-3 and
+/usr/share/common-licenses/Apache-2.0.
+EOF
+cp -R "$crate/LICENSES" "$doc/LICENSES"
+printf 'schematron (%s) unstable; urgency=medium\n\n  * See https://github.com/schematron-rust/schematron-rust/blob/main/schematron/CHANGELOG.md\n\n -- %s  %s\n' \
+  "$version" "$maintainer" "$(date -R)" | gzip -9n > "$doc/changelog.gz"
+find "$pkg" -type d -exec chmod 755 {} +
+find "$doc" -type f -exec chmod 644 {} +
+
+# dpkg-shlibdeps reads the dependencies off the binary; it insists on a
+# debian/control beside it.
+mkdir "$work/debian"
+printf 'Source: schematron\n\nPackage: schematron\nArchitecture: any\n' > "$work/debian/control"
+depends=$(cd "$work" && dpkg-shlibdeps -O pkg/usr/bin/schematron | sed -n 's/^shlibs:Depends=//p')
+
+mkdir "$pkg/DEBIAN"
+cat > "$pkg/DEBIAN/control" <<EOF
+Package: schematron
+Version: $version
+Architecture: $arch
+Maintainer: $maintainer
+Installed-Size: $(du -ks "$pkg/usr" | cut -f 1)
+Depends: $depends
+Section: text
+Priority: optional
+Homepage: https://schematron-rust.github.io
+Description: validate XML against Schematron schemas
+ Validate XML documents against a Schematron schema, report the findings as
+ text, JSON or SVRL, and generate fake documents that satisfy the schema.
+EOF
+
+dpkg-deb --root-owner-group --build "$pkg" "$out/schematron_${version}_$arch.deb"

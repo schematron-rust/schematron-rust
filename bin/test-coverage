@@ -9,7 +9,7 @@ import tempfile
 
 
 repository = Path(__file__).resolve().parents[1]
-crate = repository / "schematron"
+crate = repository / "schematron-core"
 
 with tempfile.TemporaryDirectory(prefix="schematron-coverage-") as temporary:
     report = Path(temporary) / "coverage.json"

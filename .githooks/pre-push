@@ -20,19 +20,81 @@ case "$mode" in
 esac
 
 repo_root=$(git rev-parse --show-toplevel)
-git_dir=$(git rev-parse --git-dir)
-stamp_file="$git_dir/ci-local-pre-push.stamp"
 
-# Consume stdin (<local ref> <local sha> <remote ref> <remote sha>) so all 4
-# mirror pushurl invocations compute the same signature.
-push_shas=$(awk '{ if ($2 != "") print $2 }' | sort -u | tr '\n' ',' | sed 's/,$//')
+# Git hands hooks GIT_DIR and friends (always in a linked worktree). Left set,
+# the self-tests' `git init`/`commit` in temp directories would act on this repo.
+unset $(git rev-parse --local-env-vars)
+git_dir=$(git -C "$repo_root" rev-parse --absolute-git-dir)
+stamp_file="$git_dir/ci-local-pre-push.stamp"
+cd "$repo_root"
+
+head_sha=$(git rev-parse --verify --quiet HEAD || echo "unborn")
+
+# stdin is <local ref> <local sha> <remote ref> <remote sha>, one line per ref.
+# Consume it so all 4 mirror pushurl invocations compute the same signature.
+refs=$(cat)
+push_shas=""
+base=""
+base_missing=0
+deletions=0
+tree_is_pushed=1
+while read -r _ local_sha _ remote_sha; do
+  [ -n "$local_sha" ] || continue
+  # An all-zero local sha deletes a remote ref: there is nothing to test.
+  case "$local_sha" in
+    *[!0]*) ;;
+    *)
+      deletions=$((deletions + 1))
+      continue
+      ;;
+  esac
+  push_shas="$push_shas $local_sha"
+  [ "$(git rev-parse --verify --quiet "$local_sha^{commit}" || true)" = "$head_sha" ] ||
+    tree_is_pushed=0
+
+  # What the remote already has; for a new ref, where it left the main branch.
+  since=$(git rev-parse --verify --quiet "$remote_sha^{commit}" ||
+    git merge-base "$local_sha" "refs/remotes/$remote_name/main" 2>/dev/null || true)
+  if [ -z "$since" ]; then
+    base_missing=1
+  elif [ -z "$base" ]; then
+    base="$since"
+  else
+    base=$(git merge-base "$base" "$since" || true)
+    [ -n "$base" ] || base_missing=1
+  fi
+done <<EOF
+$refs
+EOF
+
 if [ -z "$push_shas" ]; then
-  push_shas=$(git rev-parse HEAD 2>/dev/null || echo "unborn")
+  if [ "$deletions" -gt 0 ]; then
+    echo "[pre-push] only deleting refs; nothing to check."
+    exit 0
+  fi
+  push_shas="$head_sha"
+  base_missing=1
+fi
+push_shas=$(printf '%s\n' $push_shas | sort -u | tr '\n' ',' | sed 's/,$//')
+
+# `changed` needs a range: without one it would compare a clean tree with HEAD
+# and check nothing.
+ci_args="--$mode"
+if [ "$mode" = "changed" ]; then
+  if [ "$base_missing" -eq 0 ]; then
+    ci_args="--changed $base"
+  else
+    ci_args="--smoke"
+  fi
 fi
 
-stamp_key="${mode}:${push_shas}"
+# ci-local tests the working tree. A pass only speaks for the pushed commits
+# when the tree is exactly HEAD and HEAD is what is being pushed.
+[ -z "$(git status --porcelain)" ] || tree_is_pushed=0
 
-if [ "${CI_PRE_PUSH_NO_CACHE:-0}" != "1" ] && [ -f "$stamp_file" ]; then
+stamp_key="${ci_args}:${push_shas}"
+
+if [ "$tree_is_pushed" -eq 1 ] && [ "${CI_PRE_PUSH_NO_CACHE:-0}" != "1" ] && [ -f "$stamp_file" ]; then
   cached_key=$(cat "$stamp_file" 2>/dev/null || true)
   if [ "$cached_key" = "$stamp_key" ]; then
     echo "[pre-push] already verified ($stamp_key) for $remote_name${remote_url:+ ($remote_url)}; skipping duplicate mirror check."
@@ -41,11 +103,18 @@ if [ "${CI_PRE_PUSH_NO_CACHE:-0}" != "1" ] && [ -f "$stamp_file" ]; then
 fi
 
 if [ "${CI_PRE_PUSH_DRY_RUN:-0}" = "1" ]; then
-  echo "[pre-push dry-run] would run: $repo_root/bin/ci-local --$mode (key=$stamp_key, target=${remote_url:-$remote_name})"
+  echo "[pre-push dry-run] would run: $repo_root/bin/ci-local $ci_args (key=$stamp_key, target=${remote_url:-$remote_name})"
   exit 0
 fi
 
-echo "[pre-push] running bin/ci-local --$mode for $remote_name${remote_url:+ ($remote_url)}"
-"$repo_root/bin/ci-local" "--$mode"
+if [ "$tree_is_pushed" -eq 0 ]; then
+  echo "[pre-push] warning: the working tree differs from what is being pushed; checking the tree, not recording a pass." >&2
+fi
 
-printf '%s\n' "$stamp_key" > "$stamp_file"
+echo "[pre-push] running bin/ci-local $ci_args for $remote_name${remote_url:+ ($remote_url)}"
+# Unquoted on purpose: a mode, then possibly a commit id.
+"$repo_root/bin/ci-local" $ci_args
+
+if [ "$tree_is_pushed" -eq 1 ]; then
+  printf '%s\n' "$stamp_key" > "$stamp_file"
+fi

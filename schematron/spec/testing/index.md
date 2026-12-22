@@ -1,5 +1,9 @@
 # Testing, benchmarking, and linting
 
+The code is in [`schematron-core/`](../../../schematron-core/): paths below that begin
+`src/`, `tests/`, `benches/` or `fuzz/` are relative to it (except
+`tests/docs.rs`, which is here). Run those `cargo` commands from there.
+
 ## Layers
 
 | Layer | Location | What it covers |

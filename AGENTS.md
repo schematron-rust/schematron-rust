@@ -7,6 +7,9 @@ Instructions for AI coding agents working at the `schematron-rust` monorepo root
 | Path | Role | Guide |
 |---|---|---|
 | `schematron/` | Pure Rust `schematron` crate | [`schematron/AGENTS.md`](schematron/AGENTS.md) |
+| `schematron-core/` | The implementation: `src/`, `tests/`, `benches/`, `fuzz/` | [`schematron/spec/`](schematron/spec/index.md) |
+| `schematron-cli/` | The `schematron` command (`clap`) | [`schematron/spec/cli/`](schematron/spec/cli/index.md) |
+| `schematron-fake/` | Fake data generation behind `schematron fake` | [`schematron-fake/README.md`](schematron-fake/README.md) |
 | `schematron-rust.github.io/` | Public SvelteKit website | [`schematron-rust.github.io/AGENTS.md`](schematron-rust.github.io/AGENTS.md) |
 | `spec/` | Repository-level governance and process specs | [`spec/index.md`](spec/index.md) |
 | `bin/` | Local CI, coverage, MSRV, and packaging scripts | [`spec/tests/optimizations/index.md`](spec/tests/optimizations/index.md) |

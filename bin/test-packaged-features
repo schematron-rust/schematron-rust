@@ -8,7 +8,9 @@ import subprocess
 import tarfile
 import tempfile
 
-crate = Path(__file__).resolve().parents[1] / "schematron"
+repository = Path(__file__).resolve().parents[1]
+crate = repository / "schematron-core"
+examples = repository / "schematron" / "examples"
 metadata = json.loads(subprocess.check_output(
     ["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=crate,
 ))
@@ -31,15 +33,14 @@ version = "0.0.0"
 edition = "2021"
 
 [dependencies]
-schematron = {{ path = "../{archive_name}", default-features = false }}
+schematron-core = {{ path = "../{archive_name}", default-features = false }}
 
 [features]
-default = ["schematron/default", "serde"]
-serde = ["schematron/serde"]
-cli = ["schematron/cli"]
+default = ["schematron-core/default", "serde"]
+serde = ["schematron-core/serde"]
 """, encoding="utf-8")
     (consumer / "src/main.rs").write_text('''
-use schematron::{Document, Schema};
+use schematron_core::{Document, Schema};
 fn main() {
     let schema = Schema::from_path(std::env::args_os().nth(1).unwrap()).unwrap();
     let document = Document::from_path(std::env::args_os().nth(2).unwrap()).unwrap();
@@ -57,11 +58,10 @@ fn main() {
     ]:
         if not (shipped / "LICENSES" / license_name / "index.md").is_file():
             raise SystemExit(f"Published crate is missing LICENSES/{license_name}/index.md")
-    inputs = [shipped / "examples/invoice.sch", shipped / "examples/invoice-bad.xml"]
+    inputs = [examples / "invoice.sch", examples / "invoice-bad.xml"]
     env = dict(os.environ, CARGO_TARGET_DIR=str(target / "consumer"))
     baseline = None
-    for features in [[], ["--no-default-features"], ["--no-default-features", "--features", "serde"],
-                     ["--no-default-features", "--features", "cli"]]:
+    for features in [[], ["--no-default-features"], ["--no-default-features", "--features", "serde"]]:
         result = subprocess.check_output(["cargo", "run", "--quiet", *features, "--", *inputs],
                                          cwd=consumer, env=env)
         if baseline is None:
@@ -69,12 +69,4 @@ fn main() {
         elif result != baseline:
             raise SystemExit(f"Packaged feature combination {features} changed the SVRL report")
 
-    for features, output_format in [([], "json"), (["--no-default-features", "--features", "cli"], "svrl")]:
-        result = subprocess.run(["cargo", "run", "--locked", "--quiet", "--bin", "schematron",
-                                 *features, "--", "--format", output_format, "--schema", *inputs],
-                                cwd=shipped, env=env, stdout=subprocess.PIPE)
-        if result.returncode != 1 or (output_format == "svrl" and b"svrl:failed-assert" not in result.stdout):
-            raise SystemExit(f"Packaged CLI failed with {output_format} output")
-        if output_format == "json":
-            assert json.loads(result.stdout)["patterns"]
-    print("Packaged library passed in four feature configurations and CLI passed in both.")
+    print("Packaged library passed in three feature configurations.")

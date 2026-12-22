@@ -14,7 +14,22 @@ updates:
       interval: "weekly"
 
   - package-ecosystem: "cargo"
-    directory: "/schematron/fuzz"
+    directory: "/schematron-core/fuzz"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "cargo"
+    directory: "/schematron-cli"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "cargo"
+    directory: "/schematron-core"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "cargo"
+    directory: "/schematron-fake"
     schedule:
       interval: "weekly"
 

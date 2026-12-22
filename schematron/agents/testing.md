@@ -1,5 +1,9 @@
 # Testing
 
+The code is in [`schematron-core/`](../../schematron-core/): paths below that begin
+`src/`, `tests/`, `benches/` or `fuzz/` are relative to it (except
+`tests/docs.rs`, which is here). Run those `cargo` commands from there.
+
 How to prove a change works. The reference for what exists is
 [`spec/testing/`](../spec/testing/index.md); this file is about *how to work*.
 

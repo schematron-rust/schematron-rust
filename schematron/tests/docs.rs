@@ -288,7 +288,8 @@ fn agent_skills_agree_with_cargo_toml() {
 #[test]
 fn crate_wide_allowed_lints_in_conventions_match_cargo_toml() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let manifest = fs::read_to_string(root.join("Cargo.toml")).expect("Cargo.toml");
+    let manifest = fs::read_to_string(root.join("../schematron-core/Cargo.toml"))
+        .expect("schematron-core/Cargo.toml");
     let conventions =
         fs::read_to_string(root.join("agents/conventions.md")).expect("agents/conventions.md");
 
@@ -569,8 +570,10 @@ fn the_lint_table_in_the_spec_matches_the_linter() {
 
     // The kind names as the source spells them, taken from the source rather
     // than from a list here, so the two cannot drift.
-    let source = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lint.rs"))
-        .expect("src/lint.rs should exist");
+    let source = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../schematron-core/src/lint.rs"),
+    )
+    .expect("schematron-core/src/lint.rs should exist");
 
     // Any match arm mapping a variant to its string, however rustfmt has
     // wrapped it: a long variant name puts the string on the next line, and
@@ -916,7 +919,13 @@ fn the_cryptography_inventory_names_every_dependency_it_must() {
     let inventory = read("spec/post-quantum-cryptography/inventory.md");
 
     let mut required = Vec::new();
-    for manifest in ["schematron/Cargo.toml", "schematron/fuzz/Cargo.toml"] {
+    for manifest in [
+        "schematron/Cargo.toml",
+        "schematron-core/Cargo.toml",
+        "schematron-core/fuzz/Cargo.toml",
+        "schematron-cli/Cargo.toml",
+        "schematron-fake/Cargo.toml",
+    ] {
         required.extend(declared_in_manifest(&read(manifest)));
     }
     required.extend(declared_in_package_json(&read(
@@ -928,7 +937,13 @@ fn the_cryptography_inventory_names_every_dependency_it_must() {
         "the manifest readers found too little: {required:?}"
     );
 
-    for lock in ["schematron/Cargo.lock", "schematron/fuzz/Cargo.lock"] {
+    for lock in [
+        "schematron/Cargo.lock",
+        "schematron-core/Cargo.lock",
+        "schematron-core/fuzz/Cargo.lock",
+        "schematron-cli/Cargo.lock",
+        "schematron-fake/Cargo.lock",
+    ] {
         let lock = read(lock).replace('\r', "");
         for name in CRYPTO_CRATES {
             if lock.contains(&format!("\nname = \"{name}\"\n")) {
@@ -1021,6 +1036,29 @@ fn workflow_actions_are_pinned_to_full_commits() {
                     pinned.insert(name.to_string(), (sha.to_string(), path.clone()));
                 }
             }
+        }
+    }
+}
+
+/// The crates are released together, and each names the others by path and
+/// version, so their versions and minimum Rust must not drift apart.
+#[test]
+fn every_crate_has_the_same_version_and_msrv() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    if !root.join("spec/index.md").is_file() {
+        return; // Published crate archives hold one crate.
+    }
+    let version = format!("version = \"{}\"", declared_version());
+    let msrv = format!("rust-version = \"{}\"", declared_msrv());
+    for name in ["schematron-core", "schematron-fake", "schematron-cli"] {
+        let manifest = fs::read_to_string(root.join(name).join("Cargo.toml")).unwrap();
+        for wanted in [&version, &msrv] {
+            assert!(
+                manifest
+                    .lines()
+                    .any(|line| line.starts_with(wanted.as_str())),
+                "{name}/Cargo.toml should declare {wanted}"
+            );
         }
     }
 }

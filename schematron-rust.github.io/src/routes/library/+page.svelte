@@ -28,6 +28,7 @@
     <SummaryListItem term="Version">{VERSION}</SummaryListItem>
     <SummaryListItem term="MSRV">{MSRV} — policy: current stable minus two</SummaryListItem>
     <SummaryListItem term="Default features"><code>serde</code>, <code>cli</code></SummaryListItem>
+    <SummaryListItem term="Optional features"><code>fake</code></SummaryListItem>
     <SummaryListItem term="Unsafe code">None</SummaryListItem>
     <SummaryListItem term="Licence">MIT, Apache-2.0, BSD-3-Clause, GPL-2.0-only, GPL-3.0-only, OGL-UK-3.0, or CC-BY-SA-4.0, at your option</SummaryListItem>
   </SummaryList>
@@ -37,7 +38,13 @@
       Turning off the <code>cli</code> feature drops <code>clap</code>; turning
       off <code>serde</code> drops <code>serde</code>, <code>serde_json</code>,
       and <code>Report::to_json</code>. SVRL and text output are always
-      available.
+      available. The <code>fake</code> feature adds
+      <code>schematron::fake</code>, which writes documents that satisfy a schema.
+    </p>
+    <p>
+      The crate is a thin wrapper: the implementation is in
+      <code>schematron-core</code>, and everything is re-exported under
+      <code>schematron::</code>.
     </p>
   </InsetText>
 </section>

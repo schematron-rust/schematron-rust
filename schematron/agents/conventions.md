@@ -1,5 +1,9 @@
 # Conventions
 
+The code is in [`schematron-core/`](../../schematron-core/): paths below that begin
+`src/`, `tests/`, `benches/` or `fuzz/` are relative to it (except
+`tests/docs.rs`, which is here). Run those `cargo` commands from there.
+
 How code and prose are written here. Match the surrounding file; when in
 doubt, this document decides.
 

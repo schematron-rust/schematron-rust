@@ -1,5 +1,9 @@
 # Task recipes
 
+The code is in [`schematron-core/`](../../schematron-core/): paths below that begin
+`src/`, `tests/`, `benches/` or `fuzz/` are relative to it (except
+`tests/docs.rs`, which is here). Run those `cargo` commands from there.
+
 Step-by-step for the jobs that come up. Each ends with the same gate: the four
 commands in [`AGENTS.md`](../AGENTS.md).
 
@@ -133,15 +137,15 @@ order:
 
 ## Add a CLI flag
 
-1. `src/main.rs` — a field on `Cli` with its `#[arg(...)]` and a doc comment,
+1. `../schematron-cli/src/lib.rs` — a field on `Cli` with its `#[arg(...)]` and a doc comment,
    which becomes the help text.
 2. Wire it through `run()`. Keep the binary thin: real behaviour belongs in
    the library, behind an option type.
 3. Document it in the options table in [`spec/cli/`](../spec/cli/index.md).
-   `tests/cli.rs::every_cli_flag_is_documented_and_every_documented_flag_exists`
+   `../schematron-cli/tests/cli.rs::every_cli_flag_is_documented_and_every_documented_flag_exists`
    fails in **both** directions — an undocumented flag and a documented flag
    that does not exist are each a defect.
-4. Test the flag's observable effect in `tests/cli.rs`, including its effect
+4. Test the flag's observable effect in `../schematron-cli/tests/cli.rs`, including its effect
    on the exit code if it has one.
 
 ## Add a Schematron element or attribute
@@ -218,7 +222,7 @@ the work grew without bound.
    catches nothing at all.
 4. Document it in the table in [`spec/linting/`](../spec/linting/index.md).
 5. Check `cargo run -- --schema examples/invoice.sch --lint` is still clean;
-   `tests/cli.rs` asserts the bundled example models good practice.
+   `../schematron-cli/tests/cli.rs` asserts the bundled example models good practice.
 
 Prefer a conservative check. `UnreachableRule` decides shadowing by pairwise
 subsumption — the earlier rule must carry no predicates, and its steps must
@@ -278,21 +282,28 @@ the pull request, and confirm it does not pull in C.
 
 ## Release
 
-1. Version in `Cargo.toml`. In 0.x, a breaking change is a **minor** bump:
-   `^0.4` does not accept `0.5.0`.
+There are four crates, released together with one version number (a test
+checks it): `schematron-core`, `schematron-fake`, `schematron-cli`,
+`schematron`. Each depends on those before it, so publish in that order.
+
+1. Version in all four `Cargo.toml` files, including the requirements they
+   place on each other. In 0.x, a breaking change is a **minor** bump.
 2. [`CHANGELOG.md`](../CHANGELOG.md). Lead with what changes for someone who
    already depends on the crate — behaviour first, then additions, then fixes.
    A release that alters output says so plainly.
-3. `cargo package --list` — check nothing unwanted is included and that
-   `spec/` and `examples/` still are.
-4. All four gates, plus the differential suite with `SCHEMATRON_SKELETON` set,
-   plus `cargo bench` against a saved baseline.
+3. `cargo package --list` in each — check nothing unwanted is included, and
+   that `schematron` still ships `spec/` and `examples/`.
+4. All four gates in `schematron-core`, `bin/ci-local --full`, the
+   differential suite with `SCHEMATRON_SKELETON` set, and `cargo bench`
+   against a saved baseline.
 5. Commit the change (on its own branch, per this repository's standing
    workflow) and merge it into `main` with `--no-ff`, then push `main` to
    `origin`. An agent working in this repository is authorized to run that
-   push itself, not only prepare the commit for a human to push — see
+   push itself — see
    [`spec/release-process/`](../../spec/release-process/index.md).
-6. `cargo publish --dry-run`, then `cargo publish`. Same authorization,
-   same document. It is still irreversible (crates.io allows yanking, not
-   deletion): do not skip steps 3–4 to get here faster.
+6. For each crate in order: `cargo publish --dry-run`, then `cargo publish`.
+   It is irreversible (crates.io allows yanking, not deletion).
 7. Tag `v<version>` and push the tag to `origin`.
+8. Homebrew: `bin/homebrew-formula v<version>` > `Formula/schematron.rb` in
+   `schematron-rust/homebrew-tap`, then commit and push there.
+9. Website: `make publish`.

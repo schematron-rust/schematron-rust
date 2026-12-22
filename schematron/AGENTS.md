@@ -40,6 +40,7 @@ Read, in this order:
 Every one of these must pass before you claim a change is done:
 
 ```sh
+cd ../schematron-core                         # the code lives here
 cargo test --all-features                     # unit, integration, corpus, CLI, docs
 cargo clippy --all-targets --all-features -- -D warnings
 cargo doc --no-deps --all-features            # must be warning-free
@@ -138,13 +139,19 @@ Match the surrounding code. Specifically:
 
 ## Scope discipline
 
+- The code is in [`schematron-core/`](../schematron-core/): paths below that begin
+  `src/`, `tests/`, `benches/` or `fuzz/` are relative to it (except
+  `tests/docs.rs`, which is here). Run those `cargo` commands from there.
+
 - The specification is the contract. Changing behaviour means changing
   `spec/` in the same edit, not later.
 - Do not add dependencies without a stated reason, and list each new direct
   one in the [cryptography inventory](../spec/post-quantum-cryptography/inventory.md).
   The crate currently depends
   on `quick-xml`, `thiserror`, `regex` (XPath 2.0's `matches()` and
-  `replace()`), and `rust_decimal` (exact `xs:decimal` and `xs:integer`), plus `serde`/`serde_json`/`clap` behind default features.
+  `replace()`), and `rust_decimal` (exact `xs:decimal` and `xs:integer`), plus `serde`/`serde_json` behind the default feature. `clap` belongs to
+  `../schematron-cli/`. The `schematron` crate itself is a thin wrapper:
+  logic goes in `schematron-core`.
 - Do not "fix" XPath 1.0's surprising semantics. Existential node-set
   comparison, NaN-yielding conversions, and the no-exponent number format are
   correct and deliberate.
@@ -153,13 +160,14 @@ Match the surrounding code. Specifically:
 
 ## Where facts live
 
-Single source of truth, enforced by `tests/docs.rs` and `tests/cli.rs`:
+Single source of truth, enforced by `tests/docs.rs` and
+`../schematron-cli/tests/cli.rs`:
 
 | Fact | Lives in | Enforced by |
 |---|---|---|
 | MSRV | `Cargo.toml` | `the_msrv_spec_agrees_with_cargo_toml` |
-| CLI flags | `src/main.rs` | `every_cli_flag_is_documented_and_every_documented_flag_exists` |
-| Exit codes | `src/main.rs` | `every_documented_exit_code_is_described_consistently` |
+| CLI flags | `schematron-cli/src/lib.rs` | `every_cli_flag_is_documented_and_every_documented_flag_exists` |
+| Exit codes | `schematron-cli/src/lib.rs` | `every_documented_exit_code_is_described_consistently` |
 | XPath functions | `src/xpath/functions.rs` | `the_xpath_function_list_in_the_spec_matches_the_engine` |
 | Schema examples | the `.sch` and Markdown files | `every_documented_schema_compiles` |
 | Conformance | `spec/conformance/` | reviewed by hand |
