@@ -78,14 +78,20 @@ fails without the change, the specification matches the code, and the
   themselves, when Homebrew's `cargo` comes first.
 - [ ] **E31 Release workflow**: overwrite drafts only, compare the tag with the
   crate version, and require a green commit.
+- [ ] **E36 Green CI**: a run on `main` passes without waiting for macOS runners
+  that never arrive.
+- [ ] **E37 Codeberg mirror** (maintainer): restore it, or remove its push URL and
+  correct the local CI specification.
+- [ ] **E38 Self-tests and commit signing**: `bin/test-ci-local` passes when the
+  contributor signs commits and the key is locked.
 
 ### When next in the area
 
 - [ ] **E28** XPath 2.0 details, **E29** schema details, **E30** error positions,
   **E32** documents that describe one crate, **E33** website accessibility and
   the 404 page.
-- [ ] **E34** Benchmark `id()`, sibling axes and node-set comparison before
-  changing them.
+- [ ] **E34** `id()`, `following::`, sibling axes and node-set comparison in
+  linear time, each with a benchmark.
 
 ### Decisions for the maintainer
 

@@ -22,7 +22,7 @@ a rule actually fires on the wrapper.
 
 ## Next work: the 2026-12-22 audit
 
-The [audit](docs/audits/2026-12-22.md) found 35 items while the existing gates
+The [audit](docs/audits/2026-12-22.md) found 38 items while the existing gates
 passed. The [task list](tasks.md#audit-2026-12-22) has an acceptance check for
 each. The order is by consequence:
 
@@ -33,7 +33,7 @@ each. The order is by consequence:
 2. **XPath 2.0 results and resource limits (E06–E12, E35).** Add the Saxon-HE
    comparison with each fix. Full coverage did not reveal these; comparison did.
 3. **ISO conformance and the command line (E13–E19, E26, E27).**
-4. **Tests, CI and project (E20–E25, E31).** Extend the coverage, feature and
+4. **Tests, CI and project (E20–E25, E31, E36–E38).** Extend the coverage, feature and
    package gates to all four crates. E22 to E24 are small and can go first.
 5. **The rest (E28–E30, E32–E34)**, when next working in each area.
 
