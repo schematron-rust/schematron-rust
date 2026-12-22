@@ -1,0 +1,66 @@
+#!/bin/sh
+# Print the Homebrew formula for a released tag, for the tap repository
+# schematron-rust/homebrew-tap (Formula/schematron.rb).
+#
+#   bin/homebrew-formula TAG [TARBALL]
+#
+# The checksum is of GitHub's tarball for TAG, downloaded unless TARBALL names a
+# local copy. The formula builds schematron-cli from the source tree, so it
+# needs no crates.io release.
+set -eu
+
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+  echo "usage: bin/homebrew-formula TAG [TARBALL]" >&2
+  exit 2
+fi
+
+tag=$1
+url="https://github.com/schematron-rust/schematron-rust/archive/refs/tags/$tag.tar.gz"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+tarball=${2:-}
+if [ -z "$tarball" ]; then
+  tarball=$work/source.tar.gz
+  curl -fsSL -o "$tarball" "$url"
+fi
+sha256=$(shasum -a 256 "$tarball" | cut -d ' ' -f 1)
+
+cat <<EOF
+class Schematron < Formula
+  desc "Validate XML against Schematron schemas and generate fake documents"
+  homepage "https://schematron-rust.github.io"
+  url "$url"
+  sha256 "$sha256"
+  license any_of: [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "GPL-2.0-only",
+    "GPL-3.0-only",
+    "OGL-UK-3.0",
+    "CC-BY-SA-4.0",
+  ]
+  head "https://github.com/schematron-rust/schematron-rust.git", branch: "main"
+
+  depends_on "rust" => :build
+
+  def install
+    system "cargo", "install", *std_cargo_args(path: "schematron-cli")
+  end
+
+  test do
+    (testpath/"rules.sch").write <<~XML
+      <schema xmlns="http://purl.oclc.org/dsdl/schematron">
+        <pattern>
+          <rule context="order">
+            <assert test="total &gt; 0">The total must be positive.</assert>
+          </rule>
+        </pattern>
+      </schema>
+    XML
+    system bin/"schematron", "fake", "-s", "rules.sch", "-o", "order.xml"
+    system bin/"schematron", "-s", "rules.sch", "order.xml"
+  end
+end
+EOF

@@ -62,7 +62,8 @@ A new direct dependency fails the test until it is listed.
 | `quick-xml` | XML tokenizing |
 | `thiserror` | Error types |
 | `serde`, `serde_json` | Report serialization |
-| `clap` | Command line |
+| `clap` | Command line (`schematron-cli`) |
+| `schematron-core`, `schematron-fake`, `schematron-cli` | Path dependencies between this project's own crates |
 | `regex` | XPath 2.0 regular expressions |
 | `rust_decimal` | Exact decimals |
 | `assertables`, `criterion` | Tests and benchmarks |
@@ -76,7 +77,7 @@ A new direct dependency fails the test until it is listed.
   [`tests/docs.rs`](../../schematron/tests/docs.rs), fails when a direct
   dependency, or a known cryptographic package at any depth in a lockfile, is
   not in a table row here, in backticks. Its list of known packages cannot be complete.
-- [`deny.toml`](../../schematron/deny.toml) refuses `ring`, other TLS and
+- [`deny.toml`](../../schematron-core/deny.toml) refuses `ring`, other TLS and
   cryptography providers, in the crate's dependency graph.
 - If the crate ever needs TLS, follow the Rust section of
   [the guidance](index.md#rust): `rustls` with `aws-lc-rs`, and change the ban

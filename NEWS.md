@@ -6,6 +6,12 @@ crate's behavior. The crate's own release notes are
 everything else that is worth a reader noticing, starting from when this file
 was created.
 
+## 2026-12-22
+
+- **`schematron` 0.22.0**: `schematron fake`, and the project split into
+  `schematron`, `schematron-core`, `schematron-cli` and `schematron-fake`.
+- Install with `brew install schematron-rust/tap/schematron`.
+
 ## 2026-12-20
 
 - **`schematron` 0.21.4**: dependency refresh and synchronized repository and

@@ -31,7 +31,7 @@ Local optimizations speed up developer feedback without relaxing any release, sa
 
 | Scope | Matched paths |
 |---|---|
-| `rust` | `schematron/*`, `rust-toolchain.toml` |
+| `rust` | `schematron/*`, `schematron-cli/*`, `schematron-fake/*`, `rust-toolchain.toml` |
 | `site` | `schematron-rust.github.io/*` |
 | `scripts` | `bin/*`, `Makefile`, `.githooks/*` |
 | `ci` | `.github/*`, `.gitignore` |
@@ -40,12 +40,19 @@ Local optimizations speed up developer feedback without relaxing any release, sa
 
 Changes strictly inside `docs`, `site`, `scripts`, or `ci` yield `rust=false`, causing `bin/ci-local --changed` to execute **0 Cargo invocations**.
 
+A rename counts both its old and new path, and a `--base` that names no commit is
+an error. The scopes are a speed heuristic, not proof: the documentation audit
+(`schematron/tests/docs.rs`) also reads files outside `schematron/`, such as
+`spec/`, the skill directories, workflows and the website's `package.json`, and
+neither `--changed` nor `--smoke` runs it. `--fast` and CI do.
+
 ### 3. `bin/ci-local`
 
 `bin/ci-local` (POSIX `sh`) runs cheap checks first and fails fast by default:
 
 - `--smoke` (default): fast Python/shell checks on `spec/`, `schematron/spec/`, relative Markdown links, `< 40,000`-byte budgets, `llms.txt`/`llms.json` synchronization, and script syntax; `bin/test-ci-local`; `cargo fmt --check`; single-pass `cargo clippy --all-targets -- -D warnings`; and `cargo nextest run --profile smoke --lib` (falling back to `cargo test --lib` when `CARGO_NEXTEST=0` or `cargo-nextest` is absent).
 - `--changed [BASE]`: queries `bin/ci-changes` and runs only the gates required for changed scopes.
+- Every mode that runs Rust checks also runs `fmt`, `clippy` and tests for `schematron-cli` and `schematron-fake`; `--fast` and `--full` add their warning-free docs.
 - `--fast`: `--smoke` checks plus `cargo clippy --all-targets --all-features -- -D warnings`, `cargo nextest run --profile ci` + `cargo test --doc` across both `--all-features` and `--no-default-features`, `cargo check --locked --bins --manifest-path fuzz/Cargo.toml`, and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features`.
 - `--full`: `--fast` plus `cargo check --release --locked --all-features`, `python3 bin/test-packaged-features`, and `schematron-rust.github.io` `pnpm check`, `pnpm build`, and `pnpm test` when `pnpm` dependencies are installed.
 - `--list` prints the execution plan without running checks; `--keep-going` reports all step failures before exiting non-zero.
@@ -55,7 +62,20 @@ Changes strictly inside `docs`, `site`, `scripts`, or `ci` yield `rust=false`, c
 
 `bin/install-hooks` sets `git config core.hooksPath .githooks` and marks hook files executable. `origin` pushes to four mirrors (`github.com`, `gitlab.com`, `codefloe.com`, `codeberg.org`), so `git push` invokes `.githooks/pre-push` four times.
 
-`.githooks/pre-push` hashes the pushed ref SHAs (or `HEAD`) with `CI_PRE_PUSH_MODE` into `$(git rev-parse --git-dir)/ci-local-pre-push.stamp` so mirrors 2–4 reuse the passing result from mirror 1. Supported environment variables:
+`.githooks/pre-push` hashes the pushed ref SHAs (or `HEAD`) with `CI_PRE_PUSH_MODE` into `$(git rev-parse --git-dir)/ci-local-pre-push.stamp` so mirrors 2–4 reuse the passing result from mirror 1.
+
+- `ci-local` tests the working tree, so a pass is recorded or reused only when
+  the tree is clean and every pushed ref resolves to `HEAD`. Otherwise the hook
+  warns and runs without the stamp.
+- `changed` mode compares with the commit the remote already has (for a new
+  ref, the merge base with `<remote>/main`), and runs `--smoke` if there is
+  none.
+- A push that only deletes refs runs nothing.
+- The hook and `bin/test-ci-local` unset git's repository variables, which git
+  sets for hooks in linked worktrees; left set, the self-tests' temporary
+  `git init` and `git commit` act on the real repository.
+
+Supported environment variables:
 
 - `CI_PRE_PUSH_MODE=smoke|changed|fast|full|off` (default `smoke`)
 - `CI_PRE_PUSH_NO_CACHE=1` (bypass stamp reuse)

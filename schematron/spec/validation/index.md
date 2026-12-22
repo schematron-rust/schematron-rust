@@ -43,7 +43,10 @@ Given a schema `S`, an instance document `D`, and a phase `P`:
 
 For both `pattern/@documents` and `document()`, a reference to the instance
 itself reuses its root. File paths may contain redundant `./` segments or
-Windows separators. The memory resolver compares its keys literally.
+Windows separators. Where the instance's name is an existing file, the
+filesystem must also agree: `..` after a symlink, or a relative name placed
+under a `DirectoryResolver` root, can spell two different files alike. The
+memory resolver compares its keys literally.
 Two external loads share a root only when the resolver supplies the same
 rebased URI and the same text for both. A raw href used as a fallback base
 when `rebase` returns `None` cannot establish identity. Each document root

@@ -1,0 +1,30 @@
+# schematron-cli
+
+The `schematron` command: validate XML documents against a
+[Schematron](https://schematron-rust.github.io) schema, and generate fake
+documents that satisfy one.
+
+```sh
+cargo install schematron          # or: cargo install schematron-cli
+brew install schematron-rust/tap/schematron
+```
+
+Either crate installs the same `schematron` command; install one of the two.
+```sh
+schematron --schema rules.sch data.xml
+schematron -s rules.sch -p strict -f svrl -o report.svrl data.xml
+schematron fake -s rules.sch                              # one document
+schematron fake -s rules.sch -n 100 --output-dir fixtures # many
+schematron fake -s rules.sch --seed 7                     # repeatable
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | every document valid |
+| 1 | at least one failed assertion |
+| 2 | usage error |
+| 3 | schema error |
+| 4 | document error |
+
+The full option list is the
+[command line specification](https://github.com/schematron-rust/schematron-rust/blob/main/schematron/spec/cli/index.md).

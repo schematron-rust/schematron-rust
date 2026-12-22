@@ -78,6 +78,10 @@ worked schema used throughout the tutorial and the CLI tests.
 
 ## Source map
 
+The code is in [`schematron-core/`](../schematron-core/): paths below that begin
+`src/`, `tests/`, `benches/` or `fuzz/` are relative to it (except
+`tests/docs.rs`, which is here). Run those `cargo` commands from there.
+
 | Path | Contents |
 |---|---|
 | `src/xml/` | XML parser and XPath 1.0 data model |
@@ -86,7 +90,8 @@ worked schema used throughout the tutorial and the CLI tests.
 | `src/validate/` | The validator and its report types |
 | `src/svrl.rs`, `src/text.rs` | Report renderers |
 | `src/lint.rs` | Schema lints and portability checks |
-| `src/main.rs` | The CLI, a thin shell over the library |
+| `../schematron-cli/` | The `schematron` command, a thin shell over the libraries |
+| `../schematron-fake/` | Fake documents that satisfy a schema (`schematron fake`) |
 | `tests/main.rs` | Every integration test, built as one binary (`cargo test --test main`) |
 | `tests/corpus/` | The conformance suite: one directory per case |
 | `fuzz/fuzz_targets/` | Six `cargo-fuzz` targets |
@@ -95,6 +100,7 @@ worked schema used throughout the tutorial and the CLI tests.
 ## Verifying the build
 
 ```sh
+cd ../schematron-core
 cargo test --all-features
 cargo clippy --all-targets --all-features -- -D warnings
 cargo doc --no-deps --all-features

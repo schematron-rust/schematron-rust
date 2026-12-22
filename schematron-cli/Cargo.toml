@@ -1,0 +1,60 @@
+[package]
+name = "schematron-cli"
+version = "0.22.0"
+edition = "2021"
+rust-version = "1.98"  # Keep equal to schematron's; see spec/rust-msrv-n-minus-2/.
+authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
+description = "The schematron command line tool: validate, lint and explain Schematron schemas, and generate fake XML documents that satisfy them."
+homepage = "https://schematron-rust.github.io"
+repository = "https://github.com/schematron-rust/schematron-rust/tree/main/schematron-cli"
+readme = "README.md"
+license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-SA-4.0"
+keywords = ["schematron", "xml", "validation", "svrl", "cli"]
+categories = ["command-line-utilities", "development-tools", "parser-implementations"]
+autotests = false
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+schematron-core = { version = "0.22.0", path = "../schematron-core", default-features = false }
+schematron-fake = { version = "0.22.0", path = "../schematron-fake" }
+
+[dev-dependencies]
+assertables = "10"
+
+[features]
+default = ["serde"]
+# JSON reports.
+serde = ["schematron-core/serde"]
+
+[[bin]]
+name = "schematron"
+path = "src/main.rs"
+
+# All integration tests are modules of one binary, for link time.
+[[test]]
+name = "main"
+path = "tests/main.rs"
+
+[lints.rust]
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Standards are named as words, not code identifiers.
+doc_markdown = "allow"
+assert_is_empty = "allow"
+float_cmp = "allow"
+format_push_string = "allow"
+
+# As in schematron/: arithmetic that overflows must panic, not wrap.
+[profile.release]
+lto = true
+codegen-units = 1
+overflow-checks = true
+
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+debug = false

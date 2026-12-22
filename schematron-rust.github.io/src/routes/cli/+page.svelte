@@ -51,9 +51,13 @@
 </div>
 
 <section class="section prose">
-  <CodeBlock label="Install"><code>{`cargo install schematron`}</code></CodeBlock>
+  <h2 id="install">Install</h2>
+  <CodeBlock label="Install with Cargo"><code>{`cargo install schematron`}</code></CodeBlock>
+  <CodeBlock label="Install with Homebrew"><code>{`brew install schematron-rust/tap/schematron`}</code></CodeBlock>
 
-  <CodeBlock label="Synopsis"><code>{`schematron [OPTIONS] --schema <SCHEMA> [DOCUMENT]...`}</code></CodeBlock>
+
+  <CodeBlock label="Synopsis"><code>{`schematron [OPTIONS] --schema <SCHEMA> [DOCUMENT]...
+schematron fake [OPTIONS] --schema <SCHEMA>`}</code></CodeBlock>
 </section>
 
 <section class="section">
@@ -122,6 +126,23 @@
 </section>
 
 <Separator label="Section break" />
+
+<section class="section prose">
+  <SectionHeading class="section-heading-start" eyebrow="Test fixtures" heading="Fake documents" level={2} />
+
+  <p>
+    <code>schematron fake</code> writes XML documents that satisfy a schema.
+    Every document it writes has been validated against that schema. It works by
+    trial, so it can fail on a satisfiable schema, especially one that uses
+    <code>matches()</code>, <code>key()</code>, <code>id()</code> or
+    <code>document()</code>; it then says what still fails and writes nothing.
+  </p>
+
+  <CodeBlock label="Generate documents"><code>{`schematron fake -s rules.sch                              # one document
+schematron fake -s rules.sch -p strict -o sample.xml      # one phase
+schematron fake -s rules.sch -n 100 --output-dir fixtures # many
+schematron fake -s rules.sch --seed 7                     # repeatable`}</code></CodeBlock>
+</section>
 
 <section class="section prose">
   <SectionHeading class="section-heading-start" eyebrow="Output" heading="Text output" level={2} />

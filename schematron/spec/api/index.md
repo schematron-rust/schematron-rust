@@ -180,16 +180,20 @@ missing `ns` prefix binding rather than a document that happens to be clean.
 observation, not a failure — that is what the standard means by "report", and
 conflating the two is the most common way to misuse Schematron.
 
-## Features
+## Crates and features
 
-| Feature | Default | Effect |
+`schematron` is a thin wrapper: it re-exports
+[`schematron-core`](../../../schematron-core/), which holds everything above,
+under the same paths.
+
+| Feature of `schematron` | Default | Effect |
 |---|---|---|
 | `serde` | on | `Serialize`/`Deserialize` on the schema model and the report, and `Report::to_json` |
-| `cli` | on | Builds the `schematron` binary; pulls in `clap` |
+| `cli` | on | The `schematron` command, and `schematron::cli` ([`schematron-cli`](../../../schematron-cli/)); brings `clap` |
+| `fake` | off | `schematron::fake` ([`schematron-fake`](../../../schematron-fake/)) |
 
-Turn both off for the smallest possible dependency footprint: the crate then
-depends on `quick-xml`, `regex`, `rust_decimal` and `thiserror`. A CLI-only build offers
-text and SVRL output. Enable `serde` for JSON.
+With `default-features = false` the dependencies are `quick-xml`, `regex`,
+`rust_decimal` and `thiserror`, with text and SVRL output.
 
 ## Lower layers
 

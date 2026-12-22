@@ -1,5 +1,5 @@
 #!/bin/sh
 # Run the criterion benchmarks.
 set -eu
-cd "$(dirname "$0")/../schematron"
+cd "$(dirname "$0")/../schematron-core"
 cargo bench

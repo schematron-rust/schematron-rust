@@ -1,0 +1,609 @@
+//! Builds a random document and hill-climbs until the schema accepts it.
+
+use std::collections::{BTreeSet, HashMap};
+
+use schematron_core::schema::{LetValue, Pattern};
+use schematron_core::xpath::{
+    evaluate, parse, BinaryOp, EvalContext, Expr, PathExpr, PathStart, Variables,
+};
+use schematron_core::xpath::{Axis, NodeTest};
+use schematron_core::{Document, PhaseSelection, Schema, ValidateOptions};
+
+use crate::analyze::{target_path, Model, Slot};
+use crate::rng::Rng;
+use crate::tree::Node;
+use crate::values;
+use crate::{Error, Fake, Options};
+
+/// Candidates without improvement before starting again from a new document.
+const STALL: usize = 400;
+/// Keeps a schema with recursive names from growing without bound.
+const MAX_DEPTH: usize = 6;
+const MAX_NODES: usize = 200;
+
+struct Failure {
+    /// The node the rule fired on, in the validator's location syntax.
+    location: String,
+    test: String,
+    message: String,
+}
+
+struct Judged {
+    failures: Vec<Failure>,
+    unfired: Vec<String>,
+    reports: usize,
+    document: Document,
+}
+
+impl Judged {
+    /// What to keep: validity first, then rule coverage, then quiet reports.
+    fn score(&self) -> (usize, usize, usize) {
+        (self.failures.len(), self.unfired.len(), self.reports)
+    }
+
+    /// Where to climb from: coverage first, or the quickest way to "fix" a
+    /// failure would be to delete the element that the rule checks.
+    fn climb(&self) -> (usize, usize, usize) {
+        (self.unfired.len(), self.failures.len(), self.reports)
+    }
+}
+
+struct Search<'a> {
+    schema: &'a Schema,
+    model: Model,
+    active: Vec<&'a Pattern>,
+    validate: ValidateOptions,
+    rng: Rng,
+}
+
+pub(crate) fn search(schema: &Schema, options: &Options) -> Result<Fake, Error> {
+    let active = active_patterns(schema, &options.phase);
+    let mut model = Model::default();
+    for pattern in &active {
+        model.read_pattern(pattern);
+    }
+    if model.elements.is_empty() {
+        return Err(Error::NoElements);
+    }
+    let mut search = Search {
+        schema,
+        model,
+        active,
+        validate: ValidateOptions::new().with_phase(options.phase.clone()),
+        rng: Rng::new(options.seed),
+    };
+    let root = search.root_name();
+
+    let mut best: Option<(Node, Judged)> = None;
+    let mut current: Option<(Node, Judged)> = None;
+    let mut stalled = 0;
+    let mut error = None;
+    for _ in 0..options.attempts.max(1) {
+        let candidate = match &current {
+            Some((tree, judged)) if stalled < STALL => search.mutate(tree, judged),
+            _ => {
+                stalled = 0;
+                current = None;
+                search.build(&root)
+            }
+        };
+        let judged = match search.judge(&candidate) {
+            Ok(judged) => judged,
+            Err(e) => {
+                // A bad value can make an expression raise, so try another.
+                error = Some(e);
+                stalled += 1;
+                continue;
+            }
+        };
+        let score = judged.score();
+        if score == (0, 0, 0) {
+            best = Some((candidate, judged));
+            break;
+        }
+        if best.as_ref().is_none_or(|(_, b)| score < b.score()) {
+            best = Some((candidate.clone(), search.judge(&candidate)?));
+        }
+        match &current {
+            Some((_, c)) if judged.climb() > c.climb() => stalled += 1,
+            Some((_, c)) => {
+                stalled = if judged.climb() < c.climb() {
+                    0
+                } else {
+                    stalled + 1
+                };
+                current = Some((candidate, judged));
+            }
+            None => current = Some((candidate, judged)),
+        }
+        // Valid already: stop looking for better coverage once it stops coming.
+        if stalled >= STALL && best.as_ref().is_some_and(|(_, b)| b.failures.is_empty()) {
+            break;
+        }
+    }
+
+    match best {
+        Some((tree, judged)) if judged.failures.is_empty() => Ok(Fake {
+            xml: tree.to_xml(&schema.model().namespaces),
+            unfired: judged.unfired,
+        }),
+        Some((_, judged)) => Err(Error::Unsatisfied {
+            attempts: options.attempts,
+            failures: judged
+                .failures
+                .iter()
+                .map(|f| format!("  {}: {} [test: {}]", f.location, f.message, f.test))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+        }),
+        None => Err(error.map_or(Error::NoElements, Error::Schematron)),
+    }
+}
+
+fn active_patterns<'a>(schema: &'a Schema, phase: &PhaseSelection) -> Vec<&'a Pattern> {
+    let named = match phase {
+        PhaseSelection::All => None,
+        PhaseSelection::Named(name) if name == "#ALL" => None,
+        PhaseSelection::Named(name) if name != "#DEFAULT" => Some(name.as_str()),
+        _ => schema.default_phase(),
+    };
+    let phase = named.and_then(|name| schema.model().phase(name));
+    schema
+        .patterns()
+        .iter()
+        .filter(|pattern| !pattern.is_abstract)
+        .filter(|pattern| {
+            phase.is_none_or(|phase| {
+                pattern
+                    .id
+                    .as_ref()
+                    .is_some_and(|id| phase.actives.contains(id))
+            })
+        })
+        .collect()
+}
+
+impl Search<'_> {
+    /// Picks the document element, and hangs everything else under it so that
+    /// each rule has somewhere to match.
+    fn root_name(&mut self) -> String {
+        let elements = &self.model.elements;
+        let contained: BTreeSet<&String> = elements
+            .iter()
+            .flat_map(|(name, e)| e.children.iter().filter(move |c| *c != name))
+            .collect();
+        let reach = |name: &String| {
+            let mut seen = BTreeSet::from([name]);
+            let mut queue = vec![name];
+            while let Some(next) = queue.pop() {
+                for child in &elements[next].children {
+                    if seen.insert(child) {
+                        queue.push(child);
+                    }
+                }
+            }
+            seen.len()
+        };
+        let best = |names: &mut dyn Iterator<Item = &String>| {
+            names
+                .max_by_key(|name| (reach(name), self.model.tops.contains(name)))
+                .cloned()
+        };
+        let absolute = best(&mut self.model.absolute.iter());
+        let is_absolute = absolute.is_some();
+        let mut root = absolute
+            .or_else(|| best(&mut elements.keys().filter(|n| !contained.contains(n))))
+            .or_else(|| self.model.tops.first().cloned())
+            .or_else(|| elements.keys().next().cloned())
+            .unwrap_or_default();
+        let mut orphans: Vec<String> = elements
+            .keys()
+            .filter(|name| !contained.contains(name) && **name != root)
+            .cloned()
+            .collect();
+        // `line[@type='x']` and `line` need two lines, so something must hold them.
+        if !is_absolute && self.model.variants.iter().any(|(name, _)| *name == root) {
+            let mut wrapper = "root".to_string();
+            while self.model.elements.contains_key(&wrapper) {
+                wrapper.push('_');
+            }
+            orphans.push(std::mem::replace(&mut root, wrapper));
+        }
+        self.model
+            .elements
+            .entry(root.clone())
+            .or_default()
+            .children
+            .extend(orphans);
+        root
+    }
+
+    fn value(&mut self, slot: &Slot) -> String {
+        let hints: Vec<&String> = self.model.hints.get(slot).into_iter().flatten().collect();
+        if !hints.is_empty() && self.rng.below(10) < 7 {
+            return self.rng.pick(&hints).copied().cloned().unwrap_or_default();
+        }
+        values::by_name(slot.1.as_ref().unwrap_or(&slot.0), &mut self.rng)
+    }
+
+    /// Whether siblings of this name are expected: a bare value such as
+    /// `total` normally appears once, a structured `line` many times.
+    fn repeats(&self, name: &str) -> bool {
+        self.model.repeated.contains(name)
+            || self
+                .model
+                .elements
+                .get(name)
+                .is_some_and(|e| !e.attributes.is_empty() || !e.children.is_empty())
+    }
+
+    fn element(&mut self, name: &str, path: &mut Vec<String>, budget: &mut usize) -> Node {
+        let mut node = Node::new(name);
+        let Some(shape) = self.model.elements.get(name) else {
+            return node;
+        };
+        let attributes: Vec<String> = shape.attributes.iter().cloned().collect();
+        let children: Vec<String> = shape.children.iter().cloned().collect();
+        for attribute in attributes {
+            let value = self.value(&(name.to_string(), Some(attribute.clone())));
+            node.attributes.push((attribute, value));
+        }
+        if children.is_empty() {
+            let slot = (name.to_string(), None);
+            // An element known only by its attributes stays empty.
+            if node.attributes.is_empty() || self.model.hints.contains_key(&slot) {
+                node.text = self.value(&slot);
+            }
+        }
+        path.push(name.to_string());
+        for child in children {
+            if path.len() >= MAX_DEPTH || path.iter().filter(|p| **p == child).count() > 1 {
+                continue;
+            }
+            let copies = if self.repeats(&child) {
+                1 + self.rng.below(3)
+            } else {
+                1
+            };
+            for _ in 0..copies {
+                if *budget == 0 {
+                    break;
+                }
+                *budget -= 1;
+                node.children.push(self.element(&child, path, budget));
+            }
+            let variants: Vec<_> = self
+                .model
+                .variants
+                .iter()
+                .filter(|(element, _)| *element == child)
+                .cloned()
+                .collect();
+            for (_, fixed) in variants {
+                if *budget > 0 {
+                    *budget -= 1;
+                    let mut variant = self.element(&child, path, budget);
+                    for (attribute, value) in fixed {
+                        variant.set_attribute(&attribute, value);
+                    }
+                    node.children.push(variant);
+                }
+            }
+        }
+        path.pop();
+        node
+    }
+
+    fn build(&mut self, root: &str) -> Node {
+        let mut budget = MAX_NODES;
+        let mut node = self.element(root, &mut Vec::new(), &mut budget);
+        for (element, fixed) in self.model.variants.clone() {
+            if element == root {
+                for (attribute, value) in fixed {
+                    node.set_attribute(&attribute, value);
+                }
+            }
+        }
+        node
+    }
+
+    fn judge(&self, tree: &Node) -> schematron_core::Result<Judged> {
+        let document = Document::from_str(&tree.to_xml(&self.schema.model().namespaces))?;
+        let report = self.schema.validate_with(&document, &self.validate)?;
+        let mut fired = BTreeSet::new();
+        let mut failures = Vec::new();
+        for rule in report.patterns.iter().flat_map(|p| &p.rules) {
+            fired.insert(rule.context.as_str());
+            for assertion in &rule.assertions {
+                if assertion.kind == schematron_core::validate::ResultKind::FailedAssert {
+                    failures.push(Failure {
+                        location: rule.location.clone(),
+                        test: assertion.test.clone(),
+                        message: assertion.text.trim().to_string(),
+                    });
+                }
+            }
+        }
+        let unfired = self
+            .active
+            .iter()
+            .flat_map(|p| &p.rules)
+            .filter_map(|r| r.context.as_deref())
+            .filter(|context| !fired.contains(context))
+            .map(str::to_string)
+            .collect();
+        Ok(Judged {
+            failures,
+            unfired,
+            reports: report.reports().count(),
+            document,
+        })
+    }
+
+    fn mutate(&mut self, tree: &Node, judged: &Judged) -> Node {
+        let mut next = tree.clone();
+        let failure = self.rng.pick(&judged.failures);
+        let repaired = match failure {
+            Some(failure) if self.rng.below(10) < 7 => self.repair(&mut next, judged, failure),
+            _ => false,
+        };
+        if !repaired {
+            self.disturb(&mut next);
+        }
+        next
+    }
+
+    /// Changes something the failing test reads.
+    fn repair(&mut self, tree: &mut Node, judged: &Judged, failure: &Failure) -> bool {
+        let Ok(test) = parse(&failure.test) else {
+            return false;
+        };
+        let addresses = locations(tree, &judged.document);
+        let Some(context) = addresses.get(&failure.location) else {
+            return false;
+        };
+        let mut comparisons = Vec::new();
+        let mut paths = Vec::new();
+        collect(&test, &mut comparisons, &mut paths);
+
+        // `total = sum(line/@amount)`: compute one side and write it to the other.
+        if !comparisons.is_empty() && self.rng.below(2) == 0 {
+            let &(left, right) = &comparisons[self.rng.below(comparisons.len())];
+            for (target, source) in [(left, right), (right, left)] {
+                let Some(path) = target_path(target) else {
+                    continue;
+                };
+                let Some(value) = self.compute(source, &failure.location, judged) else {
+                    continue;
+                };
+                let value = match (value.trim().parse::<f64>(), self.rng.below(5)) {
+                    (Ok(n), 1) => schematron_core::xpath::format_number(n + 1.0),
+                    (Ok(n), 2) => schematron_core::xpath::format_number(n - 1.0),
+                    (Ok(n), 3) => schematron_core::xpath::format_number(n + 0.01),
+                    _ => value,
+                };
+                return self.write_path(tree, context, path, Some(value));
+            }
+        }
+        let count = paths.len();
+        let Some(path) = paths.get(self.rng.below(count)) else {
+            return false;
+        };
+        self.write_path(tree, context, path, None)
+    }
+
+    /// Evaluates `expression` where a failing rule fired, with its variables.
+    fn compute(&self, expression: &Expr, location: &str, judged: &Judged) -> Option<String> {
+        let document = &judged.document;
+        let node = document
+            .all_nodes_in_document_order()
+            .into_iter()
+            .find(|&n| document.location(n) == location)?;
+        let namespaces = self.schema.namespaces();
+        let version = self.schema.query_binding().version();
+        let model = self.schema.model();
+        let mut variables = Variables::new();
+        let lets = model.lets.iter().chain(self.active.iter().flat_map(|p| {
+            p.lets
+                .iter()
+                .chain(p.rules.iter().flat_map(|r| r.lets.iter()))
+        }));
+        for binding in lets {
+            if let LetValue::Expression(source) = &binding.value {
+                let context =
+                    EvalContext::new(document, node, &variables, namespaces).with_version(version);
+                if let Some(value) = parse(source).ok().and_then(|e| evaluate(&e, &context).ok()) {
+                    variables.bind(binding.name.clone(), value);
+                }
+            }
+        }
+        let context =
+            EvalContext::new(document, node, &variables, namespaces).with_version(version);
+        let value = evaluate(expression, &context).ok()?;
+        Some(value.to_xpath_string(document))
+    }
+
+    /// Follows `path` from `context`, then writes `value` there. With no value,
+    /// picks one, or adds or removes what the path names.
+    fn write_path(
+        &mut self,
+        tree: &mut Node,
+        context: &[usize],
+        path: &PathExpr,
+        value: Option<String>,
+    ) -> bool {
+        let mut address = context.to_vec();
+        if matches!(path.start, PathStart::Root) {
+            address.clear();
+        }
+        let mut attribute = None;
+        for (index, step) in path.steps.iter().enumerate() {
+            let NodeTest::Name(name) = &step.node_test else {
+                continue;
+            };
+            let name = name.to_string();
+            match step.axis {
+                Axis::Attribute => attribute = Some(name),
+                Axis::Child | Axis::Descendant => {
+                    // An absolute path's first step names the root itself.
+                    if matches!(path.start, PathStart::Root) && index == 0 {
+                        continue;
+                    }
+                    let Some(node) = tree.at_mut(&address) else {
+                        return false;
+                    };
+                    let matching: Vec<usize> = (0..node.children.len())
+                        .filter(|&i| node.children[i].name == name)
+                        .collect();
+                    let last = index + 1 == path.steps.len();
+                    let another = last && value.is_none() && self.repeats(&name);
+                    if matching.is_empty() || (another && self.rng.below(4) == 0) {
+                        let mut budget = 8;
+                        let child = self.element(&name, &mut Vec::new(), &mut budget);
+                        node.children.push(child);
+                        return true;
+                    }
+                    let chosen = matching[self.rng.below(matching.len())];
+                    if last && value.is_none() && self.rng.below(5) == 0 {
+                        node.children.remove(chosen);
+                        return true;
+                    }
+                    address.push(chosen);
+                }
+                _ => return false,
+            }
+        }
+        let Some(node) = tree.at_mut(&address) else {
+            return false;
+        };
+        let slot = (node.name.clone(), attribute.clone());
+        if let Some(attribute) = attribute {
+            if value.is_none() && self.rng.below(8) == 0 {
+                node.attributes.retain(|(n, _)| *n != attribute);
+                return true;
+            }
+            let value = value.unwrap_or_else(|| self.fresh(&slot));
+            node.set_attribute(&attribute, value);
+        } else if node.children.is_empty() {
+            node.text = value.unwrap_or_else(|| self.fresh(&slot));
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn fresh(&mut self, slot: &Slot) -> String {
+        if self.rng.below(4) == 0 {
+            values::generic(&mut self.rng)
+        } else {
+            self.value(slot)
+        }
+    }
+
+    /// An undirected change: rewrite a value, or drop or copy an element.
+    fn disturb(&mut self, tree: &mut Node) {
+        let addresses = tree.addresses();
+        let address = &addresses[self.rng.below(addresses.len())];
+        let choice = self.rng.below(4);
+        if choice < 2 {
+            let Some(node) = tree.at_mut(address) else {
+                return;
+            };
+            let name = node.name.clone();
+            if !node.attributes.is_empty() {
+                let index = self.rng.below(node.attributes.len());
+                let slot = (name, Some(node.attributes[index].0.clone()));
+                node.attributes[index].1 = self.fresh(&slot);
+            } else if node.children.is_empty() {
+                node.text = self.fresh(&(name, None));
+            }
+        } else if let Some((&index, parent)) = address.split_last() {
+            let room = addresses.len() < MAX_NODES;
+            if let Some(node) = tree.at_mut(parent) {
+                if choice == 2 {
+                    node.children.remove(index);
+                } else if room && self.repeats(&node.children[index].name) {
+                    let copy = node.children[index].clone();
+                    node.children.push(copy);
+                }
+            }
+        }
+    }
+}
+
+/// Maps the validator's location strings back to addresses in the tree.
+fn locations(tree: &Node, document: &Document) -> HashMap<String, Vec<usize>> {
+    let mut map = HashMap::new();
+    let Some(root) = document.document_element() else {
+        return map;
+    };
+    let mut queue = vec![(tree, root, Vec::new())];
+    while let Some((node, id, address)) = queue.pop() {
+        let elements = document
+            .children(id)
+            .iter()
+            .filter(|&&c| document.kind(c) == schematron_core::xml::NodeKind::Element);
+        for (index, (child, &child_id)) in node.children.iter().zip(elements).enumerate() {
+            let mut next = address.clone();
+            next.push(index);
+            queue.push((child, child_id, next));
+        }
+        map.insert(document.location(id), address);
+    }
+    map
+}
+
+/// The comparisons in a test, and every path it reads.
+fn collect<'a>(
+    expression: &'a Expr,
+    comparisons: &mut Vec<(&'a Expr, &'a Expr)>,
+    paths: &mut Vec<&'a PathExpr>,
+) {
+    match expression {
+        Expr::Path(path) => paths.push(path),
+        Expr::Binary(op, left, right) => {
+            if matches!(
+                op,
+                BinaryOp::Equal
+                    | BinaryOp::Less
+                    | BinaryOp::LessEqual
+                    | BinaryOp::Greater
+                    | BinaryOp::GreaterEqual
+                    | BinaryOp::ValueEqual
+                    | BinaryOp::ValueLess
+                    | BinaryOp::ValueLessEqual
+                    | BinaryOp::ValueGreater
+                    | BinaryOp::ValueGreaterEqual
+            ) {
+                comparisons.push((left, right));
+            }
+            collect(left, comparisons, paths);
+            collect(right, comparisons, paths);
+        }
+        Expr::Chain(first, rest) => {
+            collect(first, comparisons, paths);
+            for (_, operand) in rest {
+                collect(operand, comparisons, paths);
+            }
+        }
+        Expr::Function { args, .. } | Expr::Sequence(args) => {
+            for argument in args {
+                collect(argument, comparisons, paths);
+            }
+        }
+        Expr::Negate(inner) | Expr::Arrow(inner) | Expr::TypeOp { value: inner, .. } => {
+            collect(inner, comparisons, paths);
+        }
+        Expr::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            collect(condition, comparisons, paths);
+            collect(then_branch, comparisons, paths);
+            collect(else_branch, comparisons, paths);
+        }
+        _ => {}
+    }
+}

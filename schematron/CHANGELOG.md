@@ -3,6 +3,23 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## 0.22.0 - 2026-12-22
+
+- **The implementation moved to the new `schematron-core` crate.**
+  `schematron` is now a thin wrapper that re-exports it under the same paths,
+  so `use schematron::…` code needs no change. Features: `serde` and `cli`
+  (both default, as before) and `fake`.
+- **New: `schematron fake`** writes XML documents that satisfy a schema,
+  through the new `schematron-fake` crate (`schematron::fake` with the
+  `fake` feature).
+- The command line lives in the new `schematron-cli` crate.
+  `cargo install schematron` still installs the `schematron` command.
+- Now also installable with Homebrew.
+- **Fixes a wrong-document read introduced in 0.21.3.** `document()` and
+  `pattern/@documents` could return the instance in place of another file of
+  the same spelling: a path with `..` after a symlink, or a relative instance
+  path under a `DirectoryResolver` whose root holds a file of that name.
+
 ## 0.21.4 - 2026-12-20
 
 - Updated locked dependencies (`serde` 1.0.230, `indexmap` 2.15.0) and

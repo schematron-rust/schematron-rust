@@ -1,5 +1,9 @@
 # Invariants
 
+The code is in [`schematron-core/`](../../schematron-core/): paths below that begin
+`src/`, `tests/`, `benches/` or `fuzz/` are relative to it (except
+`tests/docs.rs`, which is here). Run those `cargo` commands from there.
+
 Things that must never break. Each has a reason and, where possible, a test
 that fails when it does.
 
@@ -7,7 +11,8 @@ that fails when it does.
 
 ### No `unsafe`
 
-`src/lib.rs` and `src/main.rs` both carry `#![forbid(unsafe_code)]`. A
+`src/lib.rs`, `../schematron-cli/src/lib.rs` and
+`../schematron-fake/src/lib.rs` all carry `#![forbid(unsafe_code)]`. A
 validator is routinely pointed at input from outside the trust boundary; a
 memory-safety bug here is a remote one. If a change appears to need `unsafe`,
 the design is wrong.

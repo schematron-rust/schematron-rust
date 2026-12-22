@@ -29,8 +29,7 @@ disagree).
 
 ## Repo-level tooling
 
-There is no root Cargo workspace; `cargo` runs inside `schematron/` (currently `0.21.4`, MSRV 1.98, with `fuzz/`, `benches/`,
-`examples/`, `deny.toml`, `CHANGELOG.md`). Root `Makefile` targets: `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, `install-hooks`, `test-coverage`, `ci-minimum-supported-rust-version`,
+There is no root Cargo workspace; `cargo` runs inside a crate directory (currently `0.22.0`, MSRV 1.98, all four alike). The code, `fuzz/` and `benches/` are in `schematron-core/`; `schematron/` is the feature-flag wrapper holding `spec/`, `examples/` and `CHANGELOG.md`; `schematron-cli/` and `schematron-fake/` sit on the core. Root `Makefile` targets: `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, `install-hooks`, `test-coverage`, `ci-minimum-supported-rust-version`,
 `test-benchmarks`, `github-pages` / `publish` (push the site subtree). Scripts in `bin/`: `ci-local`, `ci-changes`, `install-hooks`, `test-ci-local`, `make-ci-minimum-supported-rust-version`,
 `make-github-pages`, `test-benchmarks`, `test-coverage`, `test-packaged-features`, plus `.githooks/pre-push` (4-mirror stamp deduplication). Repo-level `spec/` holds governance and policy
 (`release-process`, `trusted-publishing`, `rust-msrv-n-minus-2`, `rust-checked-arithmetic`, `dependabot`, `agent-skills`, `tests`, ...); CI is in
@@ -153,9 +152,9 @@ are:
 | Fact | Lives in | Enforced by |
 |---|---|---|
 | MSRV | `Cargo.toml` | `the_msrv_spec_agrees_with_cargo_toml` |
-| CLI flags | `src/main.rs` | `every_cli_flag_is_documented_and_every_documented_flag_exists` |
-| Exit codes | `src/main.rs` | `every_documented_exit_code_is_described_consistently` |
-| XPath functions (1.0/2.0/3.0) | `src/xpath/functions.rs` | `the_xpath_function_list_in_the_spec_matches_the_engine` and its `_two_`/`_three_` counterparts |
+| CLI flags | `schematron-cli/src/lib.rs` | `every_cli_flag_is_documented_and_every_documented_flag_exists` |
+| Exit codes | `schematron-cli/src/lib.rs` | `every_documented_exit_code_is_described_consistently` |
+| XPath functions (1.0/2.0/3.0) | `schematron-core/src/xpath/functions.rs` | `the_xpath_function_list_in_the_spec_matches_the_engine` and its `_two_`/`_three_` counterparts |
 | Schema examples | the `.sch`/Markdown files | `every_documented_schema_compiles` |
 | Conformance | `schematron/spec/conformance/` | reviewed by hand |
 
@@ -164,8 +163,8 @@ are:
 - Changing behavior means changing the relevant `schematron/spec/` document
   in the **same commit** as the code — not a follow-up.
 - Don't add a dependency without a stated reason (today: `quick-xml`,
-  `thiserror`, `regex`, `rust_decimal`, plus `serde`/`serde_json`/`clap` behind
-  default features).
+  `thiserror`, `regex`, `rust_decimal`, plus `serde`/`serde_json` behind the
+  default feature; `clap` belongs to `schematron-cli`).
 - Don't raise the MSRV outside its policy —
   `schematron/spec/rust-msrv-n-minus-2/index.md`.
 - Comments explain **why**, never what; a comment restating the code gets

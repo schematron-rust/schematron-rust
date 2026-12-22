@@ -88,7 +88,7 @@ produces" — that turned out to already exist: `Temporal` has carried
 `offset_minutes: Option<i32>` since phase 2b, tracking whether a value's
 timezone was written at all. What was missing was the arithmetic, not the
 representation: one function,
-[`temporal::adjust_to_timezone`](../../src/xpath/temporal.rs), serves all
+[`temporal::adjust_to_timezone`](../../../schematron-core/src/xpath/temporal.rs), serves all
 three, because a `Date`'s time-of-day is already fixed at midnight and a
 `Time`'s date is already fixed at the reference day `1972-12-31` — exactly
 the "combine with 00:00:00" / "combine with 1972-12-31" recipe the F&O

@@ -63,8 +63,13 @@ cargo add schematron
 Or the command line tool:
 
 ```sh
-cargo install schematron
+cargo install schematron                            # Rust, any platform
+brew install schematron-rust/tap/schematron         # Homebrew
 ```
+
+After `brew tap schematron-rust/tap` and
+`brew trust --formula schematron-rust/tap/schematron`, plain
+`brew install schematron` works too.
 
 ---
 
@@ -140,11 +145,21 @@ for path in paths {
 
 ## Command line
 
+`schematron fake` writes documents that satisfy a schema, for test fixtures.
+From Rust, enable the `fake` feature; see
+[`examples/fake_data.rs`](examples/fake_data.rs).
+
+This crate is a thin wrapper over
+[`schematron-core`](../schematron-core/) (the implementation),
+[`schematron-cli`](../schematron-cli/) (feature `cli`, default) and
+[`schematron-fake`](../schematron-fake/) (feature `fake`).
+
 ```sh
 schematron --schema rules.sch data.xml
 schematron -s rules.sch -p strict -f svrl -o report.svrl data.xml
 schematron -s rules.sch --flag error docs/*.xml
 cat data.xml | schematron -s rules.sch -
+schematron fake -s rules.sch          # an XML document that satisfies it
 ```
 
 | Exit code | Meaning |
@@ -162,7 +177,7 @@ schematron -s rules.sch --explain          # what the compiled schema will do
 schematron -s rules.sch --verbose data.xml # which rules actually fired
 ```
 
-Full option list: [spec/cli/](spec/cli/index.md).
+Full option list, including `schematron fake`: [spec/cli/](spec/cli/index.md).
 
 ---
 

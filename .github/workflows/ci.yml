@@ -32,7 +32,7 @@ jobs:
       RUSTUP_TOOLCHAIN: stable
     defaults:
       run:
-        working-directory: schematron
+        working-directory: schematron-core
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -50,14 +50,14 @@ jobs:
       - name: Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: schematron
+          workspaces: schematron-core
 
       # Optimization level 1 for the crate under test only: it keeps debug
       # assertions, overflow checks and doctests, and roughly halves the
       # integration binary's run time (see the 2026-12-07 audit record in tasks.md). The
       # coverage job keeps the plain test profile, whose regions it measures.
       - name: Test
-        run: cargo --config 'profile.test.package.schematron.opt-level=1' test --locked --all-features
+        run: cargo --config 'profile.test.package.schematron-core.opt-level=1' test --locked --all-features
 
       # The fuzz crate is outside the workspace and needs nightly to run, but
       # type-checks on stable: enough to catch a target that no longer compiles.
@@ -80,16 +80,52 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
-  # Advisories, yanked versions, licenses and sources, per schematron/deny.toml.
+  # The command line and fake data crates sit beside the library, each with its
+  # own lockfile.
+  tools:
+    name: Tool crates (${{ matrix.crate }}, ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [schematron, schematron-cli, schematron-fake]
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    defaults:
+      run:
+        working-directory: ${{ matrix.crate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ${{ matrix.crate }}
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo doc --locked --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  # Advisories, yanked versions, licenses and sources, per each crate's deny.toml.
   # Dependabot proposes updates; this decides whether a dependency may land.
-  # The fuzz crate has its own lockfile, checked against schematron/fuzz/deny.toml
+  # The fuzz crate has its own lockfile, checked against schematron-core/fuzz/deny.toml
   # (the same policy, plus what a libFuzzer harness needs).
   dependencies:
     name: Dependency policy (cargo deny, ${{ matrix.manifest }})
     strategy:
       fail-fast: false
       matrix:
-        manifest: [schematron/Cargo.toml, schematron/fuzz/Cargo.toml]
+        manifest:
+          - schematron/Cargo.toml
+          - schematron-core/Cargo.toml
+          - schematron-core/fuzz/Cargo.toml
+          - schematron-cli/Cargo.toml
+          - schematron-fake/Cargo.toml
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -109,7 +145,7 @@ jobs:
       RUSTUP_TOOLCHAIN: stable
     defaults:
       run:
-        working-directory: schematron
+        working-directory: schematron-core
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -117,8 +153,8 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: schematron
-      - run: cargo --config 'profile.test.package.schematron.opt-level=1' test --locked --all-features
+          workspaces: schematron-core
+      - run: cargo --config 'profile.test.package.schematron-core.opt-level=1' test --locked --all-features
 
   # Agreement with the ISO reference implementation: the corpus and the
   # generated cases, run through xsltproc and the reference stylesheets.
@@ -130,7 +166,7 @@ jobs:
       RUSTUP_TOOLCHAIN: stable
     defaults:
       run:
-        working-directory: schematron
+        working-directory: schematron-core
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -138,20 +174,20 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: schematron
+          workspaces: schematron-core
       - name: Install xsltproc
         run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends xsltproc
       - name: Fetch the reference stylesheets
         run: sh tests/differential/fetch-skeleton.sh "$RUNNER_TEMP/skeleton"
       - name: Test
-        run: cargo --config 'profile.test.package.schematron.opt-level=1' test --locked --all-features --test main differential -- --ignored
+        run: cargo --config 'profile.test.package.schematron-core.opt-level=1' test --locked --all-features --test main differential -- --ignored
         env:
           SCHEMATRON_SKELETON: ${{ runner.temp }}/skeleton
 
       - name: Fetch Saxon-HE and verify checksums
         run: sh tests/differential/fetch-saxon.sh "$RUNNER_TEMP/saxon"
       - name: Compare XPath 2.0 and 3.0 with Saxon-HE
-        run: cargo --config 'profile.test.package.schematron.opt-level=1' test --locked --all-features --test main xpath_reference -- --ignored
+        run: cargo --config 'profile.test.package.schematron-core.opt-level=1' test --locked --all-features --test main xpath_reference -- --ignored
         env:
           SCHEMATRON_SAXON: ${{ runner.temp }}/saxon
 
@@ -171,7 +207,7 @@ jobs:
           tool: cargo-llvm-cov
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: schematron
+          workspaces: schematron-core
       - run: bin/test-coverage
 
   msrv:
@@ -179,7 +215,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: schematron
+        working-directory: schematron-core
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -200,10 +236,18 @@ jobs:
       - name: Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: schematron
+          workspaces: schematron-core
 
       - name: Test
-        run: cargo --config 'profile.test.package.schematron.opt-level=1' test --locked --all-targets --all-features
+        run: cargo --config 'profile.test.package.schematron-core.opt-level=1' test --locked --all-targets --all-features
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
+
+      - name: Test the tool crates
+        run: |
+          cargo test --locked --manifest-path ../schematron/Cargo.toml
+          cargo test --locked --manifest-path ../schematron-fake/Cargo.toml
+          cargo test --locked --manifest-path ../schematron-cli/Cargo.toml
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
 

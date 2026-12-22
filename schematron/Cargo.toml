@@ -1,6 +1,6 @@
 [package]
 name = "schematron"
-version = "0.21.4"
+version = "0.22.0"
 edition = "2021"
 autotests = false
 rust-version = "1.98"  # Policy: current stable minus two. See spec/rust-msrv-n-minus-2/index.md.
@@ -12,31 +12,27 @@ repository = "https://github.com/schematron-rust/schematron-rust/tree/main/schem
 readme = "README.md"
 license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-SA-4.0"
 keywords = ["schematron", "xml", "xpath", "validation", "svrl"]
-categories = ["parser-implementations", "command-line-utilities", "data-structures", "text-processing"]
-exclude = ["target/*", "fuzz/*", ".vibe/*", ".config/*", ".cargo/*", "AGENTS.md", "clippy.toml", "deny.toml"]
+categories = ["parser-implementations", "data-structures", "text-processing"]
+exclude = ["target/*", "tests/*", ".vibe/*", ".config/*", ".cargo/*", "AGENTS.md", "deny.toml"]
 
 [dependencies]
-quick-xml = "0.42"
-thiserror = "2"
-serde = { version = "1", features = ["derive"], optional = true }
-serde_json = { version = "1", optional = true }
-clap = { version = "4", features = ["derive"], optional = true }
-# XPath 2.0's matches() and replace() need a regular expression engine, and
-# writing one is out of scope. Pure Rust; default features trimmed to what
-# XML Schema regular expressions actually use.
-regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case", "unicode-gencat"] }
-# XPath 2.0's xs:integer and xs:decimal are exact. Pure Rust; 28 digits of
-# precision, above the 18 XML Schema requires. See spec/xpath2/.
-rust_decimal = { version = "1", default-features = false, features = ["std"] }
-
-[dev-dependencies]
-assertables = "10"
-criterion = "0.8"
+schematron-core = { version = "0.22.0", path = "../schematron-core", default-features = false }
+schematron-cli = { version = "0.22.0", path = "../schematron-cli", default-features = false, optional = true }
+schematron-fake = { version = "0.22.0", path = "../schematron-fake", optional = true }
 
 [features]
+# The same defaults as 0.21, so `cargo install schematron` still installs the command.
 default = ["serde", "cli"]
-serde = ["dep:serde", "dep:serde_json"]
-cli = ["dep:clap"]
+# Serialize reports, and JSON output.
+serde = ["schematron-core/serde", "schematron-cli?/serde"]
+# The `schematron` command, including `schematron fake`.
+cli = ["dep:schematron-cli"]
+# Fake document generation, as `schematron::fake`.
+fake = ["dep:schematron-fake"]
+
+[[example]]
+name = "fake_data"
+required-features = ["fake"]
 
 [[bin]]
 name = "schematron"
@@ -47,22 +43,6 @@ required-features = ["cli"]
 [[test]]
 name = "main"
 path = "tests/main.rs"
-
-[[bench]]
-name = "bench_xml_parse"
-harness = false
-
-[[bench]]
-name = "bench_xpath"
-harness = false
-
-[[bench]]
-name = "bench_validate"
-harness = false
-
-[[bench]]
-name = "bench_streaming"
-harness = false
 
 [lints.rust]
 missing_docs = "warn"
@@ -105,9 +85,3 @@ split-debuginfo = "unpacked"
 [profile.dev.package."*"]
 debug = false
 
-# cargo-mutants builds every mutant once in a throwaway copy of the tree: no debug information and no
-# incremental state make each build quicker and smaller. `.cargo/mutants.toml` selects it.
-[profile.mutants]
-inherits = "test"
-debug = "none"
-incremental = false
