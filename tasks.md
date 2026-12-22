@@ -15,7 +15,8 @@
   `schematron-core`, `schematron-cli` and `schematron-fake`, released as 0.22.0
   ([recipe](schematron/agents/tasks.md#release)).
 - [x] **Homebrew.** `brew install schematron-rust/tap/schematron`, from the
-  formula `bin/homebrew-formula` writes.
+  formula `bin/homebrew-formula` writes. It installs the binaries that the
+  release workflow attaches to each GitHub release.
 - [ ] **Debian package (deferred 2026-12-22 at the maintainer's request).** `bin/build-deb` and `bin/apt-repo` work (tested on
   Debian 12, arm64; not yet amd64). `apt install schematron` needs a hosted
   repository and a signing key, both the maintainer's to choose; users add the

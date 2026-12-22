@@ -10,7 +10,8 @@ was created.
 
 - **`schematron` 0.22.0**: `schematron fake`, and the project split into
   `schematron`, `schematron-core`, `schematron-cli` and `schematron-fake`.
-- Install with `brew install schematron-rust/tap/schematron`.
+- Install with `brew install schematron-rust/tap/schematron`, which downloads
+  a prebuilt binary. The binaries are also attached to each GitHub release.
 
 ## 2026-12-20
 

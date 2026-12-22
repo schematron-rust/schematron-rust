@@ -303,7 +303,10 @@ checks it): `schematron-core`, `schematron-fake`, `schematron-cli`,
    [`spec/release-process/`](../../spec/release-process/index.md).
 6. For each crate in order: `cargo publish --dry-run`, then `cargo publish`.
    It is irreversible (crates.io allows yanking, not deletion).
-7. Tag `v<version>` and push the tag to `origin`.
-8. Homebrew: `bin/homebrew-formula v<version>` > `Formula/schematron.rb` in
-   `schematron-rust/homebrew-tap`, then commit and push there.
+7. Tag `v<version>` and push the tag to `origin`. That runs
+   [`release.yml`](../../.github/workflows/release.yml), which attaches macOS
+   and Linux binaries to the GitHub release.
+8. Homebrew, once that run has succeeded: `bin/homebrew-formula v<version>` >
+   `Formula/schematron.rb` in `schematron-rust/homebrew-tap`, then commit and
+   push there.
 9. Website: `make publish`.
