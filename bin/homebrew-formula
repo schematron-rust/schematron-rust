@@ -1,37 +1,48 @@
 #!/bin/sh
-# Print the Homebrew formula for a released tag, for the tap repository
+# Print the Homebrew formula for a release, for the tap repository
 # schematron-rust/homebrew-tap (Formula/schematron.rb).
 #
-#   bin/homebrew-formula TAG [TARBALL]
+#   bin/homebrew-formula TAG [DIR]
 #
-# The checksum is of GitHub's tarball for TAG, downloaded unless TARBALL names a
-# local copy. The formula builds schematron-cli from the source tree, so it
-# needs no crates.io release.
+# The formula installs the binaries that .github/workflows/release.yml attached
+# to TAG's GitHub release. They are downloaded to compute their checksums,
+# unless DIR already holds them.
 set -eu
 
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
-  echo "usage: bin/homebrew-formula TAG [TARBALL]" >&2
+  echo "usage: bin/homebrew-formula TAG [DIR]" >&2
   exit 2
 fi
 
 tag=$1
-url="https://github.com/schematron-rust/schematron-rust/archive/refs/tags/$tag.tar.gz"
+version=${tag#v}
+base="https://github.com/schematron-rust/schematron-rust/releases/download/$tag"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-tarball=${2:-}
-if [ -z "$tarball" ]; then
-  tarball=$work/source.tar.gz
-  curl -fsSL -o "$tarball" "$url"
-fi
-sha256=$(shasum -a 256 "$tarball" | cut -d ' ' -f 1)
+dir=${2:-$work}
+
+# One `url` and `sha256` pair for the given target.
+source_for() {
+  archive="schematron-$version-$1.tar.gz"
+  if [ ! -f "$dir/$archive" ]; then
+    curl -fsSL -o "$dir/$archive" "$base/$archive"
+  fi
+  sum=$(shasum -a 256 "$dir/$archive" | cut -d ' ' -f 1)
+  printf '      url "%s/%s"\n      sha256 "%s"' "$base" "$archive" "$sum"
+}
+
+# Assigned first, so that a missing archive stops the script.
+mac_arm=$(source_for aarch64-apple-darwin)
+mac_intel=$(source_for x86_64-apple-darwin)
+linux_arm=$(source_for aarch64-unknown-linux-musl)
+linux_intel=$(source_for x86_64-unknown-linux-musl)
 
 cat <<EOF
 class Schematron < Formula
   desc "Validate XML against Schematron schemas and generate fake documents"
   homepage "https://schematron-rust.github.io"
-  url "$url"
-  sha256 "$sha256"
+  version "$version"
   license any_of: [
     "MIT",
     "Apache-2.0",
@@ -41,12 +52,27 @@ class Schematron < Formula
     "OGL-UK-3.0",
     "CC-BY-SA-4.0",
   ]
-  head "https://github.com/schematron-rust/schematron-rust.git", branch: "main"
 
-  depends_on "rust" => :build
+  on_macos do
+    on_arm do
+$mac_arm
+    end
+    on_intel do
+$mac_intel
+    end
+  end
+
+  on_linux do
+    on_arm do
+$linux_arm
+    end
+    on_intel do
+$linux_intel
+    end
+  end
 
   def install
-    system "cargo", "install", *std_cargo_args(path: "schematron-cli")
+    bin.install "schematron"
   end
 
   test do
