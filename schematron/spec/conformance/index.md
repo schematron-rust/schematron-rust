@@ -215,6 +215,25 @@ from this crate selects exactly one node.
 The [Saxon comparison](../testing/index.md#xpath-20-and-30) checks selected
 expression results. It does not measure agreement over entire schemas.
 
+## Known defects
+
+Found by the 2026-12-22 audit and not yet fixed. These are defects, not
+decisions: each entry goes when its fix lands. The
+[task list](../../../tasks.md#audit-2026-12-22) has the acceptance checks.
+
+| ID | Until it is fixed |
+|---|---|
+| E01 | Under XPath 2.0 and 3.0, `@a = true()` asks whether `@a` exists and ignores its value. Write `xs:boolean(@a)`, or compare with a string. |
+| E02, E03 | A schema with very deeply nested closures or chained includes can abort the process instead of returning an error. Compile untrusted schemas in a separate process. |
+| E04 | Attributes with no whitespace between them are accepted. |
+| E05 | `xs:byte`, `xs:short` and the other types derived from `xs:integer` are accepted, but their ranges are not checked. |
+| E06–E08 | Under XPath 2.0 and 3.0, `data(@a) = 1` compares as strings, and some conversions, empty operands and aggregates give `NaN`. |
+| E09 | `\w` matches `_`, and some regular expression syntax outside XML Schema is accepted. |
+| E10–E12 | The cap on expanded rule items applies to each rule, not the schema. Many `pattern/@documents` targets, or deep namespace redeclaration, take quadratic time. |
+| E13 | `extends rule` finds an abstract rule only in the same pattern. |
+| E14 | `<p>` inside `<rule>`, and rich text inside `<active>`, are refused. |
+| E15 | A schema whose patterns are all abstract passes every document. |
+
 ## Known divergences
 
 1. **Rule context patterns** are matched by the rooted `//` reduction

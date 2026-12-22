@@ -650,6 +650,7 @@ every case. They do not agree here:
 | `string(a)` where `a` selects several nodes | The first node's string value | Type error |
 | `a = b` on node-sets | Existential over string values | Existential over atomized values |
 | Untyped comparison | Always via string or number | Depends on the static type |
+| `@a = true()` | Whether `@a` exists | The value of `@a` cast to `xs:boolean`. A [known defect](../conformance/index.md#known-defects), not a decision |
 
 The pattern is consistent: **where XPath 2.0 raises a type error, this crate
 produces `NaN` or picks the first node.** A schema that depends on a type

@@ -46,6 +46,11 @@ member (there is no workspace), and not referenced as a path dependency from
 nightly) and is therefore outside this policy entirely: nothing here asks the
 fuzz crate to build under the MSRV toolchain.
 
+Open work ([E32](../../tasks.md#audit-2026-12-22)): this section predates the
+split into four crates. Each now has its own `rust-version`, the CI job reads the
+one in `schematron-core/Cargo.toml`, and the fuzz crate is
+`schematron-core/fuzz/`.
+
 ## Maintenance
 
 When a new stable Rust release `1.N` appears, the MSRV becomes `1.(N-2)`
