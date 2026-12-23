@@ -8,7 +8,7 @@ use schematron_core::schema::{MemoryResolver, Resolver, SchemaOptions};
 use schematron_core::validate::ValidateOptions;
 use schematron_core::xml::NodeId;
 use schematron_core::xpath::check_regex;
-use schematron_core::{Document, Schema};
+use schematron_core::{Document, LintKind, Schema};
 
 const NAMESPACE: &str = "http://purl.oclc.org/dsdl/schematron";
 
@@ -138,6 +138,144 @@ fn e09_every_escape_of_xml_schema_still_works() {
     }
     assert!(holds("matches('abab', '^(?:ab){1,2}$')"));
     assert!(holds("matches('ab', '^(a)(b){0,}$')"));
+}
+
+/// The messages that `body` reports for `document`, in order.
+fn messages(body: &str, document: &str) -> Vec<String> {
+    let report = schema(body)
+        .unwrap()
+        .validate(&Document::from_str(document).unwrap())
+        .unwrap();
+    let found = report.assertions().map(|a| a.text.clone()).collect();
+    found
+}
+
+#[test]
+fn e13_extends_reaches_an_abstract_rule_in_another_pattern() {
+    let library = "<pattern id='lib'><rule abstract='true' id='dated'>\
+        <assert test='@date'>date</assert></rule></pattern>";
+    let user = "<pattern><rule context='a'><extends rule='dated'/>\
+        <assert test='@own'>own</assert></rule></pattern>";
+    // Before or after the pattern that uses it.
+    for body in [format!("{library}{user}"), format!("{user}{library}")] {
+        assert_eq!(messages(&body, "<a/>"), ["date", "own"]);
+        // A pattern that only holds rules for others is not a mistake.
+        let lints = schema(&body).unwrap().lint();
+        assert!(lints.is_empty(), "{lints:?}");
+    }
+    // One whose rules nothing uses is.
+    let lints = schema(&format!(
+        "{library}<pattern><rule context='a'><assert test='b'>m</assert></rule></pattern>"
+    ))
+    .unwrap()
+    .lint();
+    assert_eq!(lints.len(), 1);
+    assert_eq!(lints[0].kind, LintKind::PatternWithNoRules);
+}
+
+#[test]
+fn e13_a_rule_of_the_same_pattern_comes_first() {
+    let rule = |id: &str, body: &str| format!("<rule abstract='true' id='{id}'>{body}</rule>");
+    let says = |text: &str| format!("<assert test='false()'>{text}</assert>");
+    let first = format!("<pattern>{}</pattern>", rule("r", &says("one")));
+    let second = format!(
+        "<pattern>{}<rule context='a'><extends rule='r'/></rule></pattern>",
+        rule("r", &says("two"))
+    );
+    assert_eq!(messages(&format!("{first}{second}"), "<a/>"), ["two"]);
+
+    // With no rule of its own, a pattern cannot choose between two others.
+    let third = "<pattern><rule context='a'><extends rule='r'/></rule></pattern>";
+    let error = schema(&format!("{first}{second}{third}")).unwrap_err();
+    assert!(error.contains("several patterns declare"), "{error}");
+    let error = schema(third).unwrap_err();
+    assert!(error.contains("no abstract rule"), "{error}");
+
+    // A name means what it means where it is written: `outer` extends the
+    // `inner` beside it, not the one in the pattern that uses `outer`. Two
+    // rules with one id in different patterns are also not a cycle.
+    let library = format!(
+        "<pattern>{}{}</pattern>",
+        rule("outer", "<extends rule='inner'/>"),
+        rule("inner", &says("library"))
+    );
+    let user = format!(
+        "<pattern>{}<rule context='a'><extends rule='inner'/></rule></pattern>",
+        rule("inner", &format!("<extends rule='outer'/>{}", says("user")))
+    );
+    assert_eq!(
+        messages(&format!("{library}{user}"), "<a/>"),
+        ["library", "user"]
+    );
+
+    // A cycle across patterns is still one.
+    let error = schema(&format!(
+        "<pattern>{}</pattern><pattern>{}<rule context='a'><extends rule='x'/></rule></pattern>",
+        rule("x", "<extends rule='y'/>"),
+        rule("y", "<extends rule='x'/>")
+    ))
+    .unwrap_err();
+    assert!(error.contains("cycle: x -> y -> x"), "{error}");
+}
+
+#[test]
+fn e14_a_rule_takes_paragraphs_and_active_takes_rich_text() {
+    let compiled = schema(
+        "<phase id='f'><active pattern='p'>Only <emph>the</emph> <span class='c'>first \
+         <dir value='rtl'>one</dir></span></active></phase>\
+         <pattern id='p'><rule abstract='true' id='r'><p>Template.</p><assert test='b'>b</assert></rule>\
+         <rule context='a'><p class='why'>Because.</p><extends rule='r'/><p>And.</p></rule></pattern>",
+    )
+    .unwrap();
+    let model = compiled.model();
+    assert_eq!(model.phases[0].actives, ["p"]);
+    let rule = &model.patterns[0].rules[0];
+    assert_eq!(rule.paragraphs.len(), 2);
+    assert_eq!(rule.paragraphs[0].class.as_deref(), Some("why"));
+    assert_eq!(rule.assertions().count(), 1);
+
+    let error = schema(
+        "<pattern><rule context='a'><p><valueof/></p><assert test='b'>b</assert></rule></pattern>",
+    )
+    .unwrap_err();
+    assert!(error.contains("not a Schematron element"), "{error}");
+    for wrong in ["<value-of select='1'/>", "<emph><p>x</p></emph>"] {
+        let error = schema(&format!(
+            "<phase id='f'><active pattern='p'>{wrong}</active></phase>\
+             <pattern id='p'><rule context='a'><assert test='b'>b</assert></rule></pattern>"
+        ))
+        .unwrap_err();
+        assert!(error.contains("not allowed inside <active>"), "{error}");
+    }
+}
+
+#[test]
+fn e15_a_schema_of_only_abstract_patterns_is_refused() {
+    let template = "<pattern abstract='true' id='t'><rule context='$x'>\
+        <assert test='b'>b</assert></rule></pattern>";
+    let error = schema(template).unwrap_err();
+    assert!(
+        error.contains("every <pattern> in this schema is abstract"),
+        "{error}"
+    );
+
+    let used = format!("{template}<pattern is-a='t'><param name='x' value='a'/></pattern>");
+    assert_eq!(messages(&used, "<a/>"), ["b"]);
+    assert!(schema(&used).unwrap().lint().is_empty());
+
+    let other = "<pattern><rule context='a'><assert test='c'>c</assert></rule></pattern>";
+    let lints = schema(&format!("{template}{other}")).unwrap().lint();
+    assert_eq!(lints.len(), 1);
+    assert_eq!(lints[0].kind, LintKind::UnusedAbstractPattern);
+    assert_eq!(lints[0].kind.as_str(), "unused-abstract-pattern");
+    assert_eq!(lints[0].location, "pattern[@id='t']");
+
+    // Used for one of its rules is used.
+    let holder = "<pattern abstract='true' id='t'><rule abstract='true' id='r'>\
+        <assert test='b'>b</assert></rule></pattern>\
+        <pattern><rule context='a'><extends rule='r'/></rule></pattern>";
+    assert_eq!(messages(holder, "<a/>"), ["b"]);
+    assert!(schema(holder).unwrap().lint().is_empty());
 }
 
 /// What `select` gives with `document`'s root as the context, or its error.

@@ -1180,6 +1180,20 @@ fn push_abstract_pattern(rng: &mut Rng, instance: &str, global: &[String], out: 
     out.push_str("  </pattern>\n");
 }
 
+/// Writes a diagnostic for each id that an assertion references.
+fn push_diagnostics(ids: &[String], out: &mut String) {
+    if ids.is_empty() {
+        return;
+    }
+    out.push_str("  <diagnostics>\n");
+    for id in ids {
+        out.push_str(&format!(
+            "    <diagnostic id=\"{id}\">help for {id}</diagnostic>\n"
+        ));
+    }
+    out.push_str("  </diagnostics>\n");
+}
+
 /// Builds a schema, and names the phase to run it under, if any.
 fn generate_schema(rng: &mut Rng) -> (String, Option<String>) {
     let mut diagnostics: Vec<String> = Vec::new();
@@ -1245,6 +1259,8 @@ fn generate_schema(rng: &mut Rng) -> (String, Option<String>) {
         out.push_str("  <include href=\"lib.sch#libp\"/>\n");
     }
 
+    // The last abstract rule written, for a later pattern to extend.
+    let mut elsewhere: Option<usize> = None;
     for (index, id) in concrete.iter().enumerate() {
         out.push_str(&format!("  <pattern id=\"{id}\">\n"));
 
@@ -1271,6 +1287,9 @@ fn generate_schema(rng: &mut Rng) -> (String, Option<String>) {
             if abstract_rule && rng.chance(1, 2) {
                 out.push_str(&format!("      <extends rule=\"ar{index}\"/>\n"));
             }
+            if let Some(other) = elsewhere.filter(|_| rng.chance(1, 3)) {
+                out.push_str(&format!("      <extends rule=\"ar{other}\"/>\n"));
+            }
             if extends_href && rng.chance(1, 2) {
                 out.push_str("      <extends href=\"lib.sch#libr\"/>\n");
             }
@@ -1284,18 +1303,13 @@ fn generate_schema(rng: &mut Rng) -> (String, Option<String>) {
             );
             out.push_str("    </rule>\n");
         }
+        if abstract_rule {
+            elsewhere = Some(index);
+        }
         out.push_str("  </pattern>\n");
     }
 
-    if !diagnostics.is_empty() {
-        out.push_str("  <diagnostics>\n");
-        for id in &diagnostics {
-            out.push_str(&format!(
-                "    <diagnostic id=\"{id}\">help for {id}</diagnostic>\n"
-            ));
-        }
-        out.push_str("  </diagnostics>\n");
-    }
+    push_diagnostics(&diagnostics, &mut out);
     out.push_str("</schema>\n");
     (out, phase)
 }

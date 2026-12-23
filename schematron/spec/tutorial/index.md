@@ -213,7 +213,7 @@ parsed.
 ## 10. Abstract rules
 
 Where abstract *patterns* parameterise a whole pattern, abstract *rules* share
-assertions between rules in the same pattern:
+assertions between rules, in the same pattern or in others:
 
 ```xml
 <pattern>

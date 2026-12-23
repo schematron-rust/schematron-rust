@@ -276,7 +276,9 @@ impl Parser<'_> {
         for child in self.elements(node) {
             match self.local_name(child).as_str() {
                 "active" => {
-                    self.reject_schematron_children(child, "active", &location)?;
+                    // The standard allows a note here. It is checked, and not
+                    // kept: a phase holds the ids of its patterns.
+                    self.check_inline(child, "active", &["dir", "emph", "span"], &location)?;
                     phase
                         .actives
                         .push(self.required_attribute(child, "pattern", &location)?);
@@ -442,6 +444,7 @@ impl Parser<'_> {
                     })?;
                     rule.body.push(RuleChild::Extends(target));
                 }
+                "p" => rule.paragraphs.push(self.paragraph(child)?),
                 other => {
                     return Err(Error::schema(
                         other,
@@ -595,26 +598,32 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// Ensures a `<title>` contains only text, `<dir>`, and foreign elements.
-    fn check_title_children(&self, node: NodeId, location: &str) -> Result<()> {
+    /// Ensures an `element` contains, at any depth, only text, foreign
+    /// elements and the Schematron elements `allowed`.
+    fn check_inline(
+        &self,
+        node: NodeId,
+        element: &str,
+        allowed: &[&str],
+        location: &str,
+    ) -> Result<()> {
         for child in self.elements(node) {
-            match self.local_name(child).as_str() {
-                "dir" => self.check_title_children(child, location)?,
-                other => {
-                    return Err(Error::schema(
-                        other,
-                        Some(location.to_string()),
-                        format!("<{other}> is not allowed inside <title>"),
-                    ))
-                }
+            let name = self.local_name(child);
+            if !allowed.contains(&name.as_str()) {
+                return Err(Error::schema(
+                    name.clone(),
+                    Some(location.to_string()),
+                    format!("<{name}> is not allowed inside <{element}>"),
+                ));
             }
+            self.check_inline(child, element, allowed, location)?;
         }
         Ok(())
     }
 
     /// The plain text of a `<title>` element.
     fn plain_text(&self, node: NodeId, location: &str) -> Result<String> {
-        self.check_title_children(node, location)?;
+        self.check_inline(node, "title", &["dir"], location)?;
         Ok(self.document.string_value(node).trim().to_string())
     }
 }

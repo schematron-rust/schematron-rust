@@ -1,0 +1,5 @@
+# extends reaches the abstract rules of any pattern, earlier or later.
+assert | /invoice[1] | needs a total
+assert | /invoice[1] | needs a date
+assert | /invoice[1] | needs an id
+assert | /invoice[1] | needs a line

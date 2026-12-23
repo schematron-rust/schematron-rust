@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::expand::expand;
+use super::expand::{expand, Expansion};
 use super::include::resolve_includes;
 use super::model::{Assertion, Content, Let, LetValue, Pattern, QueryBinding, Rule, SchemaModel};
 use super::parse::parse_schema;
@@ -164,6 +164,8 @@ pub struct Schema {
     /// fail immediately, naming the reason, rather than partway through a
     /// large document. See `spec/streaming/`.
     pub(crate) streaming_ineligible_reason: Option<String>,
+    /// What the linter needs to know about the abstractions that are gone.
+    pub(crate) expansion: Expansion,
 }
 
 impl Schema {
@@ -232,7 +234,7 @@ impl Schema {
         }
 
         let version = model.query_binding.version();
-        expand(&mut model)?;
+        let expansion = expand(&mut model)?;
 
         let mut namespaces = Namespaces::new();
         for ns in &model.namespaces {
@@ -247,6 +249,7 @@ impl Schema {
             version,
             uses_document_function: false,
             streaming_ineligible_reason: None,
+            expansion,
         };
         schema.streaming_ineligible_reason = streaming_ineligibility_reason(&schema);
         schema.compile_expressions()?;

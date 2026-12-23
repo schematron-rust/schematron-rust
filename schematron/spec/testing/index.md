@@ -73,6 +73,7 @@ what each pins down follow.
 | `let-shadowing` | Innermost binding wins across all scopes |
 | `abstract-patterns` | `is-a` and `param`, including `$x` inside a string literal |
 | `abstract-rules` | `extends`, transitive, spliced at its own position |
+| `abstract-rules-elsewhere` | `extends` of an abstract rule in an earlier or a later pattern, and `p` in a rule |
 | `include-fragment` | `include href="…#id"` splices the element; `extends href` splices its children |
 | `node-set-boolean-comparison` | A node-set against a boolean converts rather than iterating, per XPath 1.0 section 3.4 |
 | `following-axis-from-attribute` | `following` taken from an attribute node — a documented divergence from the reference |

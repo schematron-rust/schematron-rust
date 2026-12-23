@@ -5,9 +5,9 @@ git history; this file starts where the first output-affecting change did.
 
 ## Unreleased
 
-More fixes from the 2026-12-22 audit. **The first five can change the result of
-an existing schema, or stop one from compiling.** Those five affect only `xslt2`
-and `xslt3` schemas.
+More fixes from the 2026-12-22 audit. **The first six can change the result of
+an existing schema, or stop one from compiling.** The first five of those affect
+only `xslt2` and `xslt3` schemas.
 
 - **`sum()`, `avg()`, `min()` and `max()` refuse a value that is not a number**,
   such as an empty attribute, with an error that names it. They gave `NaN`. To
@@ -27,6 +27,11 @@ and `xslt3` schemas.
   groups, `\b`, `\x41`, `{,3}`, script names such as `\p{Greek}`, and escapes
   XML Schema does not list, such as `\/`. `\p{IsGreek}` is refused too: it names
   a block, and matched the script.
+- **A schema whose patterns are all abstract is refused.** It checked nothing and
+  passed every document. `--lint` reports an abstract pattern that nothing uses.
+- `<extends rule="…"/>` finds an abstract rule in another pattern. `<p>` is
+  allowed in a rule, and text in `<active>`. `schema::Rule` has a new
+  `paragraphs` field.
 - The limit of 100,000 items copied from abstract rules now covers the whole
   schema, and counts copies of abstract patterns. It restarted for each rule,
   so a schema of a few kilobytes could use close to a gigabyte.

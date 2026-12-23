@@ -42,7 +42,8 @@ Each carries a `LintKind`, a location inside the schema, a message, and a
 | `UnreferencedKey` | A `key` that no expression looks up; its index is built regardless |
 | `UnreferencedVariable` | A `let` whose name no expression mentions; its value is computed regardless |
 | `RuleWithNoAssertions` | A rule that matches nodes and reports nothing |
-| `PatternWithNoRules` | A pattern that cannot do anything |
+| `PatternWithNoRules` | A pattern that cannot do anything. A pattern of abstract rules that other patterns extend is not reported |
+| `UnusedAbstractPattern` | An abstract pattern that no `is-a` names and none of whose abstract rules is extended |
 | `DuplicateAssertionTest` | Two assertions in one rule with the same test |
 | `PhaseWithNoPatterns` | A phase that activates nothing, so selecting it validates nothing |
 

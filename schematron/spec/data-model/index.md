@@ -56,6 +56,9 @@ values of `@phase` are reserved:
   `defaultPhase` and the caller names no phase.
 - `#DEFAULT` — use the schema's `defaultPhase`, falling back to `#ALL`.
 
+An `active` may hold a note of text, `dir`, `emph` and `span`. It is checked, and
+is not kept in the model.
+
 Rust: `Phase { id, actives: Vec<String>, lets, paragraphs }` — each `actives`
 entry is the referenced pattern's `id`, not a wrapper type.
 
@@ -115,7 +118,7 @@ Rust: `Param { name, value }`
 
 ```text
 <rule context? id? abstract? flag? role? subject?>
-  let*, (assert | report | extends)*
+  let*, (assert | report | extends | p)*
 </rule>
 ```
 
@@ -127,7 +130,9 @@ Rust: `Param { name, value }`
 | `role` | Free-form label describing the rule's role |
 | `subject` | XPath naming the node the rule is *about*, when that differs from the context node |
 
-Rust: `Rule { context, id, is_abstract, flag, role, subject, lets, assertions, extends }`
+Rust: `Rule { context, id, is_abstract, flag, role, subject, lets, body, paragraphs }`,
+where `body` holds the `RuleChild::{Assertion, Extends}` in document order. The
+paragraphs of an abstract rule are not copied into a rule that extends it.
 
 ## `assert` and `report` — the assertions
 

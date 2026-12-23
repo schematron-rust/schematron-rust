@@ -41,15 +41,18 @@ fails without the change, the specification matches the code, and the
 - [x] **E09 Regular expressions**: `\w` as XML Schema defines it, and an error for
   Rust-only syntax.
 - [x] **E10 Expansion cap** counted once for the whole schema, `is-a` included.
+- [ ] **E39 Expansion text** (found while fixing E10): cap the text that `is-a` and
+  `extends` copy, not only the items. Substituting one long `param` many times in
+  a 50 KB schema used 800 MB.
 - [x] **E11 `pattern/@documents`** in linear time, with a benchmark.
 - [x] **E12 Namespace scoping** in linear time, with a benchmark.
 - [x] **E35 Saxon-HE comparisons** for each of E01 and E06 to E09.
 
 ### Third: ISO conformance and the command line
 
-- [ ] **E13 `extends rule`** finds an abstract rule in another pattern.
-- [ ] **E14 `<p>` in `<rule>`** and rich text in `<active>` are accepted and kept.
-- [ ] **E15 Schemas with only abstract patterns** are refused, and an abstract
+- [x] **E13 `extends rule`** finds an abstract rule in another pattern.
+- [x] **E14 `<p>` in `<rule>`** and rich text in `<active>` are accepted and kept.
+- [x] **E15 Schemas with only abstract patterns** are refused, and an abstract
   pattern nothing uses is linted.
 - [ ] **E16 Several documents**: findings are still reported when another file
   cannot be read; exit 4.

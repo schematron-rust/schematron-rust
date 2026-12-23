@@ -88,7 +88,9 @@ This pass validates the schema against Schematron's own content model:
 
 Two independent expansions, in this order. First, two abstract patterns with
 one `@id`, or two abstract rules with one `@id` in a pattern, are an error: a
-reference could not tell them apart.
+reference could not tell them apart. A schema whose patterns are all abstract is
+an error too, as one with no pattern is: it would check nothing, and pass every
+document.
 
 ### Abstract rules
 
@@ -96,6 +98,12 @@ For each `<extends rule="R"/>` in a concrete rule, the assertions and `let`
 bindings of abstract rule `R` are spliced into the extending rule **at the
 position of the `extends` element**, so ordering — which determines report
 order — is preserved. Extension is transitive; a cycle is an error.
+
+`R` is an abstract rule of the pattern in which the `extends` is written. If that
+pattern has none with that `@id`, it is the one in any other pattern of the
+schema, before or after. If several other patterns have one, the reference is an
+error. The abstract rule's expressions see the variables of the rule and pattern
+that extend it, not those of the pattern it is written in.
 
 ### Abstract patterns
 

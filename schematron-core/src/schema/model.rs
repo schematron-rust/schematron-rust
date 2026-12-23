@@ -230,6 +230,9 @@ pub struct Rule {
     /// Order is preserved because it determines report order, and because an
     /// `extends` splices its assertions in at its own position.
     pub body: Vec<RuleChild>,
+    /// Human-readable annotations.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub paragraphs: Vec<Paragraph>,
 }
 
 impl Rule {

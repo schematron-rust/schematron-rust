@@ -68,7 +68,7 @@ reporting an unknown function.
 | abstract rules (`rule/@abstract` + `extends`) | Full |
 | `title`, `p`, `emph`, `span`, `dir` | Full |
 | `value-of`, `name` | Full |
-| `extends rule="ID"` | Full, including transitive extension |
+| `extends rule="ID"` | Full, including transitive extension and an abstract rule in another pattern |
 | `extends href="URI"` | Full, including fragment identifiers |
 | `include`/`extends` `href="U#id"` | Full — `@id` or `@xml:id`, no DTD needed |
 | XPath `document(uri)` | Full, including cross-document node-sets — see [xpath/](../xpath/index.md) |
@@ -229,9 +229,7 @@ decisions: each entry goes when its fix lands. The
 
 | ID | Until it is fixed |
 |---|---|
-| E13 | `extends rule` finds an abstract rule only in the same pattern. |
-| E14 | `<p>` inside `<rule>`, and rich text inside `<active>`, are refused. |
-| E15 | A schema whose patterns are all abstract passes every document. |
+| E39 | The limit on what `is-a` and `extends` copy counts items, not the length of their text, so a small schema can still use much memory. |
 
 ## Known divergences
 
