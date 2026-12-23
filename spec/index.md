@@ -29,7 +29,7 @@ track cross-platform checks and remaining operational work. The latest audit is
 | [llms.json and llms.txt](llms-json-and-llms-txt/index.md) | Implemented — at the repository root and the website root |
 | [Node current version](node-current-version/index.md) | Implemented — 26, in `schematron-rust.github.io/` |
 | [Monorepo GitHub Pages](monorepo-github-pages/index.md) | Implemented — `make publish` (root `Makefile`), sibling repo `schematron-rust/schematron-rust.github.io` |
-| [Repository testing and local CI](tests/index.md) | Implemented — `bin/ci-local`, `bin/ci-changes`, `.githooks/pre-push`, [optimizations](tests/optimizations/index.md); [open work](tests/index.md#open-work) for the crates split out in 0.22.0 |
+| [Repository testing and local CI](tests/index.md) | Implemented — `bin/ci-local`, `bin/ci-changes`, `.githooks/pre-push`, [optimizations](tests/optimizations/index.md) |
 
 Each document lives in its own directory as `index.md`, and every directory
 under `spec/` must be linked from this file — the same convention

@@ -179,9 +179,10 @@ Binds an XPath variable visible to all expressions in the enclosing scope and
 below. Scopes, outermost first: `schema` → `phase` → `pattern` → `rule`. An
 inner binding shadows an outer one of the same name.
 
-Schema-level and phase-level `let` values are evaluated against the document
-root. Pattern-level and rule-level `let` values are evaluated against the
-context node of the firing rule.
+Schema-level, phase-level and pattern-level `let` values are evaluated once,
+against the document root; for a pattern with `@documents`, that is the root of
+each target document. Rule-level `let` values are evaluated against the context
+node of the firing rule. See [validation/](../validation/index.md#variable-scoping).
 
 Rust: `Let { name, value: LetValue::{Expression(String), Nodes(Vec<Content>)} }`
 

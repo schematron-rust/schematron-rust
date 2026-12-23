@@ -6,7 +6,7 @@ Instructions for AI coding agents working at the `schematron-rust` monorepo root
 
 | Path | Role | Guide |
 |---|---|---|
-| `schematron/` | Pure Rust `schematron` crate | [`schematron/AGENTS.md`](schematron/AGENTS.md) |
+| `schematron/` | The published `schematron` crate: a thin wrapper over the others, with `spec/`, `examples/` and the changelog | [`schematron/AGENTS.md`](schematron/AGENTS.md) |
 | `schematron-core/` | The implementation: `src/`, `tests/`, `benches/`, `fuzz/` | [`schematron/spec/`](schematron/spec/index.md) |
 | `schematron-cli/` | The `schematron` command (`clap`) | [`schematron/spec/cli/`](schematron/spec/cli/index.md) |
 | `schematron-fake/` | Fake data generation behind `schematron fake` | [`schematron-fake/README.md`](schematron-fake/README.md) |
@@ -18,7 +18,7 @@ Instructions for AI coding agents working at the `schematron-rust` monorepo root
 
 1. **Specification first.** `schematron/spec/` is normative for crate behaviour; root `spec/` is normative for repository process. Every directory directly under `spec/` must contain `index.md` and be linked from [`spec/index.md`](spec/index.md) (enforced by `schematron/tests/docs.rs`).
 2. **Keep `llms.txt` and `llms.json` synced.** Updating root [`llms.txt`](llms.txt) or [`llms.json`](llms.json) requires updating [`schematron-rust.github.io/static/llms.txt`](schematron-rust.github.io/static/llms.txt) and [`schematron-rust.github.io/static/llms.json`](schematron-rust.github.io/static/llms.json) with absolute GitHub `blob/main/` links.
-3. **Never weaken safety or CI invariants.** Keep `-D warnings` on `clippy` and `cargo doc`, `overflow-checks = true` in `[profile.release]`, `retries = 0` in `schematron/.config/nextest.toml`, and `bin/test-packaged-features`.
+3. **Never weaken safety or CI invariants.** Keep `-D warnings` on `clippy` and `cargo doc`, `overflow-checks = true` in `[profile.release]`, `retries = 0` in `schematron-core/.config/nextest.toml`, and `bin/test-packaged-features`.
 4. **Stage named files.** Never run `git add -A` or `git add .`, and never force-push.
 5. **AI disclosure.** Follow [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AI_STATEMENT.md`](AI_STATEMENT.md).
 

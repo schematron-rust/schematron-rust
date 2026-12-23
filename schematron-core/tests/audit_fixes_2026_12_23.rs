@@ -1234,3 +1234,28 @@ fn e30_an_xml_error_is_reported_where_it_is() {
         })
     ));
 }
+
+#[test]
+fn e32_a_pattern_level_let_is_evaluated_at_the_document_root() {
+    let schema = schema(
+        r#"<pattern><let name="n" value="count(a/b)"/>
+             <rule context="b"><assert test="$n = 2">no</assert></rule></pattern>"#,
+    )
+    .unwrap();
+    let document = Document::from_str("<a><b/><b/></a>").unwrap();
+    assert!(schema.validate(&document).unwrap().is_valid());
+}
+
+#[test]
+fn e32_a_phase_that_names_an_abstract_pattern_is_refused() {
+    let error = schema(
+        r#"<phase id="p"><active pattern="t"/></phase>
+           <pattern id="t" abstract="true"><rule context="$e"><assert test="1">m</assert></rule></pattern>
+           <pattern is-a="t"><param name="e" value="a"/></pattern>"#,
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("an abstract pattern cannot be activated"),
+        "{error}"
+    );
+}

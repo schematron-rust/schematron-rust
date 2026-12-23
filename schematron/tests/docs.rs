@@ -12,6 +12,7 @@
 //! - the XPath function list in the spec matches the engine's
 //! - every runnable example is referenced from the documentation
 //! - no documentation file exceeds its size budget
+//! - every repository path a document names exists
 //!
 //! The principle throughout is **single source of truth**: a fact lives in
 //! one place, and anywhere it is repeated, a test ties the copies together.
@@ -1038,6 +1039,60 @@ fn workflow_actions_are_pinned_to_full_commits() {
             }
         }
     }
+}
+
+/// Splitting the crate left documents naming files at their old paths, which no
+/// link check sees. `tasks.md`, `NEWS.md` and the audits describe the past.
+#[test]
+fn every_repository_path_a_document_names_exists() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    if !root.join("spec/index.md").is_file() {
+        return; // Published crate archives hold one crate.
+    }
+    let mut files = documentation_files();
+    for name in [
+        "AGENTS.md",
+        "AI_STATEMENT.md",
+        "CONTRIBUTING.md",
+        "README.md",
+    ] {
+        files.push(root.join(name));
+    }
+    for name in [
+        "spec",
+        "schematron-skill",
+        "schematron-rust-maintainer-skill",
+    ] {
+        collect_markdown(&root.join(name), &mut files);
+    }
+    let mut missing = Vec::new();
+    for file in files {
+        let source = fs::read_to_string(&file).expect("documentation should be readable");
+        for (index, line) in source.lines().enumerate() {
+            for path in line.split('`').skip(1).step_by(2) {
+                let in_repository = [
+                    "schematron/",
+                    "schematron-core/",
+                    "schematron-cli/",
+                    "schematron-fake/",
+                    "bin/",
+                ]
+                .iter()
+                .any(|top| path.starts_with(top));
+                // The first word is the path, as in `bin/ci-local --fast`.
+                let path = path.split([' ', '#']).next().unwrap_or(path);
+                let path = path.split("::").next().unwrap_or(path);
+                if in_repository && !path.contains(['*', '{', '<']) && !root.join(path).exists() {
+                    missing.push(format!("{}:{}: {path}", file.display(), index + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "document(s) naming a path that does not exist:\n  {}",
+        missing.join("\n  ")
+    );
 }
 
 /// The crates are released together, and each names the others by path and

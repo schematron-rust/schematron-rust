@@ -149,7 +149,8 @@ validation, not an empty node-set. See [parsing/](../parsing/index.md).
 | an id | That phase's `active/@pattern` set, in schema pattern order |
 
 Naming a phase that the schema does not define is an error. Abstract patterns
-are never active, even if a phase lists one.
+are never active, and a schema whose phase lists one, or lists a pattern that
+does not exist, is refused when it loads.
 
 ## Message instantiation
 

@@ -41,13 +41,16 @@ Every one of these must pass before you claim a change is done:
 
 ```sh
 cd ../schematron-core                         # the code lives here
-cargo test --all-features                     # unit, integration, corpus, CLI, docs
+cargo test --all-features                     # unit, integration, corpus, doc tests
 cargo clippy --all-targets --all-features -- -D warnings
 cargo doc --no-deps --all-features            # must be warning-free
 cargo +1.98 test --all-features               # the MSRV boundary
 ```
 
-Faster local runs with cargo-nextest (optional; `.config/nextest.toml`):
+The documentation audit, the command and the fake data are tested in the other
+three crates. `bin/ci-local --fast`, from the repository root, covers all four.
+
+Faster local runs with cargo-nextest (optional; `schematron-core/.config/nextest.toml`):
 
 ```sh
 cargo nextest run --all-features    # one process per test
@@ -165,7 +168,7 @@ Single source of truth, enforced by `tests/docs.rs` and
 
 | Fact | Lives in | Enforced by |
 |---|---|---|
-| MSRV | `Cargo.toml` | `the_msrv_spec_agrees_with_cargo_toml` |
+| MSRV | the four `Cargo.toml` files | `every_crate_has_the_same_version_and_msrv`, `the_msrv_spec_agrees_with_cargo_toml` |
 | CLI flags | `schematron-cli/src/lib.rs` | `every_cli_flag_is_documented_and_every_documented_flag_exists` |
 | Exit codes | `schematron-cli/src/lib.rs` | `every_documented_exit_code_is_described_consistently` |
 | XPath functions | `src/xpath/functions.rs` | `the_xpath_function_list_in_the_spec_matches_the_engine` |

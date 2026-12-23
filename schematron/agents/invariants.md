@@ -371,7 +371,7 @@ Every schema in the docs compiles; every CLI flag is documented and every
 documented flag exists; the MSRV in the spec matches `Cargo.toml`; every
 relative link resolves.
 
-- Tests: `tests/docs.rs`, and the two documentation tests in `tests/cli.rs`
+- Tests: `tests/docs.rs`, and the two documentation tests in `../schematron-cli/tests/cli.rs`
 
 ### Absolute paths are per-document
 

@@ -263,7 +263,7 @@ first.
 ## Bump the MSRV
 
 Follow [`spec/rust-msrv-n-minus-2/`](../spec/rust-msrv-n-minus-2/index.md)
-exactly. The step that matters is actually running the boundary toolchain;
+exactly, in all four crates. The step that matters is actually running the boundary toolchain;
 updating the numbers without it produces a value that looks maintained and is
 not.
 
@@ -274,8 +274,8 @@ is the policy working, not a problem. Apply them.
 ## Add a dependency
 
 Usually: don't. The crate depends on `quick-xml`, `thiserror`, `regex`, and
-`rust_decimal`, plus `serde`/`serde_json`/`clap` behind default features, and that is a
-feature of it.
+`rust_decimal`, plus `serde`/`serde_json` behind a default feature and `clap` in
+`schematron-cli`, and that is a feature of it.
 
 If you must: check the dependency's own MSRV fits ours, state the reason in
 the pull request, and confirm it does not pull in C.

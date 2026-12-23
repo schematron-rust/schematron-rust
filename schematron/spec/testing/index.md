@@ -13,7 +13,7 @@ The code is in [`schematron-core/`](../../../schematron-core/): paths below that
 | Document tests | `tests/documents.rs` | `document()`, cross-document node-sets, and the loading passes |
 | Corpus tests | `tests/corpus/` | `.sch` + `.xml` + expected `.svrl` triples |
 | Doc tests | rustdoc examples | Every public item's example actually runs |
-| CLI tests | `tests/cli.rs` | Arguments, exit codes, output formats |
+| CLI tests | `../schematron-cli/tests/cli.rs` | Arguments, exit codes, output formats |
 | Fuzz targets | `fuzz/` | Crash and panic freedom on hostile input |
 | Differential | `tests/differential.rs` | Agreement with the ISO reference implementation |
 | XPath reference | `tests/xpath_reference.rs` | Selected XPath 2.0 and 3.0 expression results against Saxon-HE |
@@ -490,6 +490,10 @@ where there is neither a clock nor threads.
 
 ## Commands
 
+Run these in `schematron-core/`, which holds the code. The documentation audit is
+in `schematron/tests/` and the command's tests in `schematron-cli/tests/`;
+`bin/ci-local --fast`, from the repository root, covers all four crates.
+
 ```sh
 cargo test                        # unit + integration + corpus + doc tests
 cargo check --release --all-features # optimized configuration must compile
@@ -497,7 +501,7 @@ cargo clippy --all-targets -- -D warnings
 cargo doc --no-deps               # must be warning-free
 cargo bench
 cargo +nightly fuzz run fuzz_validate
-cargo +1.98 test --all-features   # the MSRV boundary; see rust-msrv-n-minus-2.md
+cargo +1.98 test --all-features   # the MSRV boundary; see ../rust-msrv-n-minus-2/
 ```
 
 The last one has to run on the boundary toolchain itself. Testing on a newer

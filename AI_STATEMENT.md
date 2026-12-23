@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Version | 1.3.1 |
-| Effective date | 2026-12-20 |
+| Version | 1.3.2 |
+| Effective date | 2026-12-23 |
 | Status | Active |
 | Author and owner | Joel Parker Henderson, maintainer |
 | Canonical location | `AI_STATEMENT.md` at the repository root |
@@ -26,8 +26,9 @@ Directives Part 2 defines them: requirement, recommendation, permission.
 ## 1. Scope
 
 This document covers the use of AI tools in developing everything in this
-repository: the `schematron` crate's source, tests, fuzz targets and
-benchmarks; its `spec/` (normative for the crate's behavior); the
+repository: the source, tests, fuzz targets and benchmarks of its four
+crates (`schematron`, `schematron-core`, `schematron-cli` and
+`schematron-fake`); `schematron/spec/` (normative for their behavior); the
 `schematron-rust.github.io` website; the repository-level `spec/`
 (governance, funding, publishing policy); the agent skills
 (`schematron-skill`, `schematron-rust-maintainer-skill`); and this document
@@ -35,9 +36,9 @@ itself.
 
 It does not cover an AI system in the product, because there is none:
 **schematron-rust ships no AI.** No model is trained, embedded, or called
-at run time; no inference happens anywhere in the published crate or the
-site. The crate is `#![forbid(unsafe_code)]`, has no FFI and no C
-dependency, and its default resolver refuses `http(s)` — including through
+at run time; no inference happens anywhere in the published crates or the
+site. Each crate is `#![forbid(unsafe_code)]`, with no FFI and no C
+dependency, and the default resolver refuses `http(s)` — including through
 `document()` — so validation itself makes no network call
 (`schematron/agents/invariants.md`). AI is used to *build* the software, in
 the same sense a compiler and a linter are used to build it.
@@ -155,48 +156,48 @@ bound, is still not a decision this project made.
 ## 7. Quality controls, and what each one proves
 
 AI-produced work is not a shortcut around engineering process. Every
-change to the crate, whoever or whatever wrote it, passes the same gate,
-run from `schematron/`:
+change to the crates, whoever or whatever wrote it, passes the same gate,
+run from the repository root:
 
 ```sh
-cargo test --all-features                     # unit, integration, corpus, CLI, docs
-cargo clippy --all-targets --all-features -- -D warnings
-cargo doc --no-deps --all-features            # must be warning-free
-cargo +1.98 test --all-features               # the MSRV boundary
+bin/ci-local --fast                      # all four crates: format, lints, tests, docs
+make test-coverage                       # every crate has a coverage threshold
+make ci-minimum-supported-rust-version   # the MSRV boundary, Rust 1.98
 ```
 
 - **Spec authority.** [`schematron/spec/`](schematron/spec/index.md) is
-  normative for the crate's behavior; code and spec disagreeing is a defect
-  in one of them, not a judgment call. `tests/docs.rs` and `tests/cli.rs`
+  normative for the crates' behavior; code and spec disagreeing is a defect
+  in one of them, not a judgment call. `schematron/tests/docs.rs` and
+  `schematron-cli/tests/cli.rs`
   mechanically enforce that several facts — the XPath function lists, CLI
   flags, exit codes, the lint table — cannot drift between the two.
 - **A corpus of schema/document/expected-report triples**
-  (`schematron/tests/corpus/`) is the primary way new Schematron semantics
+  (`schematron-core/tests/corpus/`) is the primary way new Schematron semantics
   are tested, deliberately more than unit tests of engine internals.
 - **Differential testing against the ISO reference implementation and Saxon-HE**
-  (`schematron/tests/differential.rs`, needs `xsltproc` and a fetched
-  skeleton; `schematron/tests/xpath_reference.rs`, needs Java and Saxon-HE)
+  (`schematron-core/tests/differential.rs`, needs `xsltproc` and a fetched
+  skeleton; `schematron-core/tests/xpath_reference.rs`, needs Java and Saxon-HE)
   checks every corpus case, plus grammar-generated schema/document pairs,
   against the reference XSLT processor and checks selected XPath 2.0/3.0
   expressions against Saxon-HE, recording every known divergence in
   [`schematron/spec/conformance/`](schematron/spec/conformance/index.md).
-- **Six fuzz targets** (`schematron/fuzz/`) bound the XML parser, the XPath
+- **Six fuzz targets** (`schematron-core/fuzz/`) bound the XML parser, the XPath
   parser, `include`/`extends` resolution, the validator itself, streaming
   validation — including that it agrees with ordinary validation exactly,
   whenever the fuzzed schema happens to qualify for it — and SVRL
   round-tripping (`fuzz_svrl`), because "malformed input is an error, never a
   panic" is a non-negotiable (`schematron/agents/invariants.md`).
 - **Dependency policy (`cargo deny`)** checks advisories, yanked versions,
-  licenses, sources, and banned TLS/cryptography providers against both
-  `schematron/deny.toml` and `schematron/fuzz/deny.toml`.
+  licenses, sources, and banned TLS/cryptography providers against the
+  `deny.toml` of each crate and of `schematron-core/fuzz/`.
 - **Exact merged source coverage (`cargo llvm-cov`)** enforced via
   `bin/test-coverage` requires 100% function and merged executable region
   coverage of `schematron-core` across its complete all-feature suite, and 99%
   of the lines of the other three crates.
 - **Criterion benchmarks**, run against a saved baseline before a release,
   so a performance claim is a measurement rather than an impression.
-- **CI runs the crate, MSRV, and site jobs on every push and pull request**
-  (`.github/workflows/ci.yml`); it does not itself publish anything.
+- **CI runs the crate, coverage, MSRV, dependency, differential and site jobs
+  on every push and pull request** (`.github/workflows/ci.yml`); it does not itself publish anything.
 - **Tests and expectations shall not be weakened to make a build pass.**
   That is a standing hard rule, for humans and tools alike.
 
@@ -227,7 +228,7 @@ collect, store, or transmit anything about who calls it or what they
 validate, and its default resolver refuses `http(s)`
 (`schematron/agents/invariants.md`), so a validation run makes no network
 call to begin with. Every fixture in the repository — the corpus cases
-under `schematron/tests/corpus/`, the `examples/invoice*.xml` and `.sch`
+under `schematron-core/tests/corpus/`, the `examples/invoice*.xml` and `.sch`
 files, the fuzz corpus — is synthetic test data written for this project,
 not a record about a real person or organization, and therefore not in any
 prompt. This is a structural property a reader can check against the tree,
@@ -343,6 +344,7 @@ this repository's actual files rather than copied from theirs.
 | 1.2.0 | 2026-09-06 | At the maintainer's explicit direction ("revise spec: automate commit, merge into main, push, publish"), the autonomous release-decision row (§5) and §6 widened from *publish alone* to the whole release pipeline: committing, merging into `main`, and pushing `main` and the release tag to `origin`, alongside `cargo publish`. Before this date, the git side of a release was still a step a human had to run separately, and [`spec/release-process/`](spec/release-process/index.md)'s §3 said so in as many words ("bounded to crates.io... if that changes, the bound does not automatically extend with it") — that bound is what changed, deliberately and by name, not by drift. Annex B's `autonomous-use` field updated to match. [`schematron/agents/tasks.md`](schematron/agents/tasks.md#release), `schematron/README.md`, and `schematron/AGENTS.md` updated in the same commit. |
 | 1.3.0 | 2026-11-19 | Closed the disclosed repository-governance gaps: added the four complete license texts and a root license index, formally named the maintainer, and established a private security reporting route. §8, §12, and §14 now describe the resulting state rather than the former absence. |
 | 1.3.1 | 2026-12-20 | Added Antigravity (Google DeepMind) alongside Claude Code in §5 and Annex B, and updated §7 to reflect the sixth fuzz target (`fuzz_svrl`), `cargo deny` dependency policy checks, 100% merged source coverage (`cargo llvm-cov`), and Saxon-HE XPath 2.0/3.0 differential checks. |
+| 1.3.2 | 2026-12-23 | Corrected §1, §2, §7 and §9 for the split into four crates: the paths of the tests, corpus and fuzz targets, the gate, and the list of CI jobs. The practice did not change. |
 
 ## Annex B. Machine-readable summary
 
@@ -351,8 +353,8 @@ is authoritative where the two could ever disagree.
 
 ```yaml
 ai-statement:
-  version: 1.3.1
-  last-updated: 2026-12-20
+  version: 1.3.2
+  last-updated: 2026-12-23
   vocabulary: w3c-ai-content-disclosure
   disclosure-default: ai-generated
   tools:
