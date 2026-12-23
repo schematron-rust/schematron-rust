@@ -132,41 +132,10 @@ jobs:
           REPO: ${{ github.repository }}
         run: gh release edit "$TAG" --repo "$REPO" --draft=false
 
-  # Installs the published files the way a Windows user would. The manifest names
-  # their public addresses, so this can only run once the release is public.
+  # The manifest names public addresses, so this needs the published release.
   winget:
-    name: Test the winget package
+    name: winget
     needs: publish
-    runs-on: windows-latest
-    steps:
-      # Otherwise the checkout gives the shell script Windows line endings.
-      - run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Write the manifest
-        shell: bash
-        run: |
-          bin/winget-manifest "$TAG" manifest
-          tail -n +1 manifest/*.yaml
-      - name: Install winget if the runner has none
-        shell: pwsh
-        run: |
-          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-            Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser
-            Repair-WinGetPackageManager -AllUsers
-          }
-          winget --version
-      - name: Validate, install and run
-        shell: pwsh
-        run: |
-          winget validate --manifest manifest --disable-interactivity
-          if ($LASTEXITCODE -ne 0) { throw "winget validate: $LASTEXITCODE" }
-          winget settings --enable LocalManifestFiles
-          winget install --manifest manifest --accept-package-agreements --accept-source-agreements --disable-interactivity
-          if ($LASTEXITCODE -ne 0) { throw "winget install: $LASTEXITCODE" }
-          # A new shell would read the PATH that the install changed.
-          $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'User') + ';' + [Environment]::GetEnvironmentVariable('PATH', 'Machine')
-          Get-Command schematron
-          $version = schematron --version
-          if ($version -ne "schematron $($env:TAG.TrimStart('v'))") { throw "installed: $version" }
+    uses: ./.github/workflows/winget.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}

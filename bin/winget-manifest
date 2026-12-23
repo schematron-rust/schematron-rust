@@ -26,6 +26,11 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 dir=${3:-$work}
 
+# Git's shell on Windows has sha256sum; macOS has shasum.
+sha256() {
+  if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi < "$1"
+}
+
 # One installer entry for the given winget architecture and Rust target.
 installer_for() {
   archive="schematron-$version-$2.zip"
@@ -33,7 +38,12 @@ installer_for() {
   if [ ! -f "$dir/$archive" ]; then
     curl -fsSL -o "$dir/$archive" "$url"
   fi
-  sum=$(shasum -a 256 "$dir/$archive" | cut -d ' ' -f 1 | tr '[:lower:]' '[:upper:]')
+  sum=$(sha256 "$dir/$archive" | cut -d ' ' -f 1 | tr '[:lower:]' '[:upper:]')
+  # The pipeline hides a failed checksum command.
+  if [ "${#sum}" -ne 64 ]; then
+    echo "no checksum for $archive" >&2
+    exit 1
+  fi
   printf -- '- Architecture: %s\n  InstallerUrl: %s\n  InstallerSha256: %s' "$1" "$url" "$sum"
 }
 
