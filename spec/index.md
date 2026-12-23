@@ -18,7 +18,7 @@ track cross-platform checks and remaining operational work. The latest audit is
 | Document | Status |
 |---|---|
 | [Free and open source funding](free-open-source-funding/index.md) | In progress — GitHub Sponsors live, Open Collective pending |
-| [Trusted publishing](trusted-publishing/index.md) | Planned — blocked on Codeberg/Forgejo support |
+| [Trusted publishing](trusted-publishing/index.md) | Planned — blocked on Codefloe/Forgejo support |
 | [Release process](release-process/index.md) | Implemented — who decides a release is ready and executes it, and the bounds on that |
 | [Dependabot](dependabot/index.md) | Implemented, except that alerts are off — [open work](dependabot/index.md#open-work) |
 | [Licenses](licenses/index.md) | Implemented — any one of seven licenses, at the recipient's option |

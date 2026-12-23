@@ -24,7 +24,7 @@ Instructions for AI coding agents working at the `schematron-rust` monorepo root
 
 ## Local CI and git hooks
 
-Run `bin/install-hooks` (or `make install-hooks`) once per clone so `git push` runs [`.githooks/pre-push`](.githooks/pre-push) with 4-mirror stamp deduplication across `origin`'s push URLs (`CI_PRE_PUSH_MODE=smoke|changed|fast|full|off`, `CI_PRE_PUSH_NO_CACHE=1`, `CI_PRE_PUSH_DRY_RUN=1`).
+Run `bin/install-hooks` (or `make install-hooks`) once per clone so `git push` runs [`.githooks/pre-push`](.githooks/pre-push) with 3-mirror stamp deduplication across `origin`'s push URLs (`CI_PRE_PUSH_MODE=smoke|changed|fast|full|off`, `CI_PRE_PUSH_NO_CACHE=1`, `CI_PRE_PUSH_DRY_RUN=1`).
 
 | Command | Purpose |
 |---|---|
@@ -32,6 +32,6 @@ Run `bin/install-hooks` (or `make install-hooks`) once per clone so `git push` r
 | `bin/ci-local --changed [BASE]` / `make test-changed` | Scope-aware gate via `bin/ci-changes` (docs/site-only runs 0 Cargo invocations) |
 | `bin/ci-local --fast` / `make ci-fast` | Full Rust local matrix (`--all-features` + `--no-default-features` nextest + doctests, `fuzz/` check, `cargo doc`) |
 | `bin/ci-local --full` | Adds `--release` check, `bin/test-packaged-features`, `bin/test-wasm`, and site `pnpm` checks |
-| `bin/test-ci-local` / `make test-ci-local` | Self-tests for `bin/ci-changes`, `bin/ci-local`, and 4-mirror `pre-push` deduplication |
+| `bin/test-ci-local` / `make test-ci-local` | Self-tests for `bin/ci-changes`, `bin/ci-local`, and 3-mirror `pre-push` deduplication |
 | `make test-coverage` | Coverage via `bin/test-coverage [CRATE ...]`: exactly 100% of merged source for `schematron-core`, at least 99% of lines for the other three |
 | `make ci-minimum-supported-rust-version` | MSRV (`1.98`) and `N-1` verification |

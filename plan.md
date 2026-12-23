@@ -35,8 +35,7 @@ each. The order is by consequence:
    comparison did.
 3. **ISO conformance and the command line (E13–E19, E26, E27).** Fixed in 0.24.0.
 4. **Tests, CI and project (E20–E25, E31, E36–E38).** Open: the GitHub
-   settings (E24), the Codeberg mirror (E37), and whether CI on `main` is now
-   green without reruns (E36).
+   settings (E24), and whether CI on `main` is now green without reruns (E36).
 5. **The rest (E28–E30, E32–E34).** Fixed in 0.24.0.
 
 ## Next evidence to collect
@@ -55,7 +54,7 @@ work. These items need evidence or decisions outside the checkout.
 |---|---|
 | Broader streaming eligibility | A real refused-but-record-local schema and document whose semantics can define the extension |
 | Open Collective | The maintainer creates and verifies the external collective account before repository links may advertise it |
-| Trusted publishing | Codeberg/Forgejo gains a trustworthy crates.io OIDC path, or the repository policy deliberately changes its all-forges requirement |
+| Trusted publishing | Codefloe/Forgejo gains a trustworthy crates.io OIDC path, or the repository policy deliberately changes its all-forges requirement |
 | `no_std` core | Evidence justifies replacing the heavily fuzzed `quick-xml` parser, which requires `std` |
 
 The streaming measurement isolates report retention in a million-order run.

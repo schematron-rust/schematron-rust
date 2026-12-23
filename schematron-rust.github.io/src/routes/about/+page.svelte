@@ -35,8 +35,10 @@
   </SummaryList>
 
   <p>
-    The repository is mirrored to Codeberg and GitLab; GitHub is the primary
-    remote.
+    The repository is mirrored to
+    <a href="https://codefloe.com/schematron-rust/schematron-rust">Codefloe</a> and
+    <a href="https://gitlab.com/schematron-rust/schematron-rust">GitLab</a>; GitHub is
+    the primary remote.
   </p>
 </section>
 

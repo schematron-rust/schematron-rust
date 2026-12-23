@@ -1,6 +1,6 @@
 # Testing and local CI optimizations
 
-This specification defines the fast local CI loop, change-aware scope skipping, `cargo-nextest` profiles, clean-room compiler/runner sanitization, and 4-mirror `pre-push` hook deduplication for the `schematron-rust` monorepo.
+This specification defines the fast local CI loop, change-aware scope skipping, `cargo-nextest` profiles, clean-room compiler/runner sanitization, and 3-mirror `pre-push` hook deduplication for the `schematron-rust` monorepo.
 
 ## Scope and invariants
 
@@ -60,9 +60,9 @@ neither `--changed` nor `--smoke` runs it. `--fast` and CI do.
 
 ### 4. `.githooks/pre-push` and `bin/install-hooks`
 
-`bin/install-hooks` sets `git config core.hooksPath .githooks` and marks hook files executable. `origin` pushes to four mirrors (`github.com`, `gitlab.com`, `codefloe.com`, `codeberg.org`), so `git push` invokes `.githooks/pre-push` four times.
+`bin/install-hooks` sets `git config core.hooksPath .githooks` and marks hook files executable. `origin` pushes to three mirrors (`github.com`, `gitlab.com`, `codefloe.com`), so `git push` invokes `.githooks/pre-push` three times.
 
-`.githooks/pre-push` hashes the pushed ref SHAs (or `HEAD`) with `CI_PRE_PUSH_MODE` into `$(git rev-parse --git-dir)/ci-local-pre-push.stamp` so mirrors 2–4 reuse the passing result from mirror 1.
+`.githooks/pre-push` hashes the pushed ref SHAs (or `HEAD`) with `CI_PRE_PUSH_MODE` into `$(git rev-parse --git-dir)/ci-local-pre-push.stamp` so mirrors 2 and 3 reuse the passing result from mirror 1.
 
 - `ci-local` tests the working tree, so a pass is recorded or reused only when
   the tree is clean and every pushed ref resolves to `HEAD`. Otherwise the hook
