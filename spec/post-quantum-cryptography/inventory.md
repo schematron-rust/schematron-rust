@@ -16,7 +16,7 @@ repository, mostly run by other organisations.
 
 | Use | Where | Algorithm seen | At risk | Owner of the other end |
 |---|---|---|---|---|
-| Push and fetch over SSH | the four `origin` hosts and the Pages remote | key exchange: see below; host keys `ssh-ed25519` | Host keys: later | GitHub, GitLab, Codeberg, Codefloe |
+| Push and fetch over SSH | the three `origin` hosts and the Pages remote | key exchange: see below; host keys `ssh-ed25519` | Host keys: later | GitHub, GitLab, Codefloe |
 | Registry, documentation and site over HTTPS | crates.io, docs.rs, npm, GitHub, Pages | TLS: see below | Key exchange, now, where classical | Each service |
 | Commit signing | maintainer's git configuration | SSH signature, Ed25519 | Later | Maintainer |
 | Release tags | `v0.19.0` is annotated and unsigned | none | No signature to forge or replace | Maintainer |
@@ -36,7 +36,6 @@ does not show what `cargo`, `pnpm`, a browser or a CI runner negotiates.
 |---|---|---|
 | github.com | `mlkem768x25519-sha256` | **Classical only** (X25519); also api.github.com |
 | gitlab.com | `mlkem768x25519-sha256` | `X25519MLKEM768` |
-| codeberg.org | `mlkem768x25519-sha256` | `X25519MLKEM768` |
 | codefloe.com | `sntrup761x25519-sha512@openssh.com` (a hybrid, not ML-KEM) | `X25519MLKEM768` |
 | crates.io, index.crates.io, static.crates.io, docs.rs | | `X25519MLKEM768` |
 | schematron-rust.github.io | | `X25519MLKEM768` |

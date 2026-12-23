@@ -1,5 +1,5 @@
 #!/bin/sh
-# Pre-push hook with 4-mirror deduplication via ci-local-pre-push.stamp.
+# Pre-push hook with 3-mirror deduplication via ci-local-pre-push.stamp.
 set -eu
 
 remote_name="${1:-origin}"

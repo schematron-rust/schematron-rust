@@ -83,8 +83,8 @@ fails without the change, the specification matches the code, and the
   crate versions and requires a green commit. Published files are never replaced.
 - [ ] **E36 Green CI**: a run needs one macOS runner, not four. Tick this when
   runs on `main` pass without a rerun.
-- [ ] **E37 Codeberg mirror** (maintainer): restore it, or remove its push URL and
-  correct the local CI specification.
+- [x] **E37 Codeberg mirror**: replaced by Codefloe. Its push URL is removed, and
+  the documents and the website name the three mirrors in use.
 - [x] **E38 Self-tests and commit signing**: `bin/test-ci-local` passes when the
   contributor signs commits and the key is locked.
 

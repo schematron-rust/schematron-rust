@@ -193,7 +193,7 @@ if [ "$last_env" != "RUSTC_WRAPPER=kache|RUNNER=kache test-runner" ]; then
   fail "expected CI_KEEP_CACHE=1 to preserve wrappers, got: $last_env"
 fi
 
-echo "[5/6] Testing 4-mirror .githooks/pre-push stamp deduplication..."
+echo "[5/6] Testing 3-mirror .githooks/pre-push stamp deduplication..."
 hook_repo="$tmpdir/hook-repo"
 mkdir -p "$hook_repo/bin" "$hook_repo/.githooks"
 cp "$repo_root/.githooks/pre-push" "$hook_repo/.githooks/pre-push"
@@ -227,14 +227,13 @@ chmod +x "$hook_repo/bin/ci-local"
   for mirror in \
     "git@github.com:schematron-rust/schematron-rust.git" \
     "git@gitlab.com:schematron-rust/schematron-rust.git" \
-    "git@codefloe.com:schematron-rust/schematron-rust.git" \
-    "git@codeberg.org:schematron-rust/schematron-rust.git"
+    "git@codefloe.com:schematron-rust/schematron-rust.git"
   do
     printf '%s\n' "$push_line" | ./.githooks/pre-push origin "$mirror" >/dev/null
   done
 
   call_count=$(wc -l < "$hook_calls" | tr -d ' ')
-  [ "$call_count" = "1" ] || fail "expected 1 pre-push execution across 4 mirrors, got $call_count"
+  [ "$call_count" = "1" ] || fail "expected 1 pre-push execution across 3 mirrors, got $call_count"
   [ -f .git/ci-local-pre-push.stamp ] || fail "expected .git/ci-local-pre-push.stamp to exist"
 
   # CI_PRE_PUSH_NO_CACHE=1 forces execution despite matching stamp.
