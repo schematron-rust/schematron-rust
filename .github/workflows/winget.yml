@@ -65,5 +65,5 @@ jobs:
           (Get-Command schematron).Source
           $version = schematron --version
           if ($version -ne "schematron $($env:TAG.TrimStart('v'))") { throw "installed: $version" }
-          winget uninstall --manifest manifest --disable-interactivity
+          winget uninstall --manifest manifest --accept-source-agreements --disable-interactivity
           if ($LASTEXITCODE -ne 0) { throw "winget uninstall: $LASTEXITCODE" }
