@@ -125,10 +125,12 @@ Number-to-string conversion follows XPath 1.0's format, not Rust's `Display`.
 |---|---|---|
 | Include depth | 64, configurable | Cycles and expansion blow-up |
 | Expanded schema XML nodes (`include` / `extends href`) | 100,000 | DAG expansion blow-up across branching includes |
+| Expanded schema element nesting | 1024 | Stack exhaustion; the limit on one file multiplies across includes |
 | `extends` chain depth | 64 | Cycles and expansion blow-up |
 | Expanded rule items (`extends rule`) | 100,000 | DAG expansion blow-up across branching abstract rules |
 | XPath sub-expression nesting | 32 | Stack exhaustion on hostile input. The length of a chain of one operator (`a + b + c …`, `a or b or …`) is not nested depth and is not limited; a chain counts a constant number of levels plus the nesting inside its operands |
 | XPath 3.0 inline function call depth | 64 | Stack exhaustion from recursive closures |
+| XPath 3.0 closures capturing one another | 512 levels | Stack exhaustion when the last of a chain is dropped |
 | A single `to` range or materialised sequence | 1,000,000 items | Sequences and ranges are materialised in memory |
 | Nested ranges, `for`/`some`/`every`, and closures together | 10,000,000 items | Each may be within the limit while the product is not: three ranges of 999 ask for close to a billion |
 | XPath string-building result (`concat`, `\|\|`, `string-join`, `replace`) | 16 MiB | Prevents geometric string-doubling memory exhaustion |
@@ -223,10 +225,6 @@ decisions: each entry goes when its fix lands. The
 
 | ID | Until it is fixed |
 |---|---|
-| E01 | Under XPath 2.0 and 3.0, `@a = true()` asks whether `@a` exists and ignores its value. Write `xs:boolean(@a)`, or compare with a string. |
-| E02, E03 | A schema with very deeply nested closures or chained includes can abort the process instead of returning an error. Compile untrusted schemas in a separate process. |
-| E04 | Attributes with no whitespace between them are accepted. |
-| E05 | `xs:byte`, `xs:short` and the other types derived from `xs:integer` are accepted, but their ranges are not checked. |
 | E06–E08 | Under XPath 2.0 and 3.0, `data(@a) = 1` compares as strings, and some conversions, empty operands and aggregates give `NaN`. |
 | E09 | `\w` matches `_`, and some regular expression syntax outside XML Schema is accepted. |
 | E10–E12 | The cap on expanded rule items applies to each rule, not the schema. Many `pattern/@documents` targets, or deep namespace redeclaration, take quadratic time. |

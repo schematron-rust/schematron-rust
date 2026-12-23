@@ -26,10 +26,10 @@ The [audit](docs/audits/2026-12-22.md) found 38 items while the existing gates
 passed. The [task list](tasks.md#audit-2026-12-22) has an acceptance check for
 each. The order is by consequence:
 
-1. **Wrong clean results and crashes (E01–E05).** Until these are fixed, do not
-   rely on `@attribute = true()` or on types such as `xs:byte` in an `xslt2`
-   schema, and do not compile untrusted schemas in a process that must not
-   abort. Release these together. E01 changes results for existing schemas.
+1. **Wrong clean results and crashes (E01–E05).** Fixed, not yet released. In
+   0.22.0 and earlier, do not rely on `@attribute = true()` or on types such as
+   `xs:byte` in an `xslt2` schema, and do not compile untrusted schemas in a
+   process that must not abort. E01 changes results for existing schemas.
 2. **XPath 2.0 results and resource limits (E06–E12, E35).** Add the Saxon-HE
    comparison with each fix. Full coverage did not reveal these; comparison did.
 3. **ISO conformance and the command line (E13–E19, E26, E27).**

@@ -20,16 +20,16 @@ fails without the change, the specification matches the code, and the
 
 ### First: wrong clean results and crashes
 
-- [ ] **E01 Untyped against boolean under XPath 2.0.** `@approved = true()` must
+- [x] **E01 Untyped against boolean under XPath 2.0.** `@approved = true()` must
   fail for `approved="false"` under `xslt2` and `xslt3`. XPath 1.0 results must
   not change. Compare with Saxon-HE and lead the changelog with it.
-- [ ] **E02 Nested closures.** A long chain of captured closures returns an error
+- [x] **E02 Nested closures.** A long chain of captured closures returns an error
   or a value, and never aborts, in debug and release builds.
-- [ ] **E03 Include nesting.** An expanded schema deeper than 1024 elements is a
+- [x] **E03 Include nesting.** An expanded schema deeper than 1024 elements is a
   schema error, for same-document and multi-file chains.
-- [ ] **E04 Attribute separators.** Both XML readers refuse attributes with no
+- [x] **E04 Attribute separators.** Both XML readers refuse attributes with no
   whitespace between them.
-- [ ] **E05 Derived integer types.** Check ranges, or refuse the types when the
+- [x] **E05 Derived integer types.** Check ranges, or refuse the types when the
   schema compiles. Refuse unknown type names and undeclared prefixes there too.
 
 ### Second: XPath 2.0 results and resource limits
@@ -82,7 +82,7 @@ fails without the change, the specification matches the code, and the
   that never arrive.
 - [ ] **E37 Codeberg mirror** (maintainer): restore it, or remove its push URL and
   correct the local CI specification.
-- [ ] **E38 Self-tests and commit signing**: `bin/test-ci-local` passes when the
+- [x] **E38 Self-tests and commit signing**: `bin/test-ci-local` passes when the
   contributor signs commits and the key is locked.
 
 ### When next in the area

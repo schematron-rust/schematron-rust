@@ -1777,7 +1777,7 @@ fn xml_parser_and_xpath_eval_and_functions_lib_edge_paths() {
         "not(deep-equal(a[1], a[3]))",
         "not(deep-equal(a[1], a[1]/@x))",
         "not(deep-equal(a[1], b[1]))",
-        "a = true()",
+        "a[1]/@x = true()",
         "count(filter((true(), false()), function($x) { $x })) = 1",
     ] {
         assert!(

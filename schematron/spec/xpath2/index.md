@@ -172,6 +172,12 @@ cannot accidentally acquire 2.0 behaviour.
 | `E is E` | Whether two expressions select the *same node* |
 | `E << E`, `E >> E` | Whether one node precedes or follows another in document order |
 
+A general comparison with a boolean casts a node's value to `xs:boolean`, so
+`@a = true()` is true for `a="true"` and `a="1"`, false for `a="false"` and
+`a="0"`, and false when there is no `@a`. Any other value is an evaluation error.
+Under XPath 1.0 the same test asks only whether `@a` exists; to ask that under
+2.0, write `exists(@a)`.
+
 General comparisons treat a pair of durations as `eq`, `lt` and the others do:
 equality holds across the two duration subtypes, and ordering is defined only
 within one subtype; ordering across the two subtypes (or comparing a duration
@@ -359,6 +365,17 @@ looking at:
 
 An empty operand is `false` for `castable as`, and the empty sequence for
 `cast as`.
+
+The types derived from `xs:integer` are cast targets with their ranges checked:
+`xs:long`, `xs:int`, `xs:short`, `xs:byte`, their `unsigned` counterparts,
+`xs:nonNegativeInteger`, `xs:positiveInteger`, `xs:nonPositiveInteger` and
+`xs:negativeInteger`. So `'300' castable as xs:byte` is false. The result is an
+`xs:integer`: the crate does not record which restriction a value was cast to,
+so `instance of` and `treat as` refuse these types.
+
+A type this crate cannot answer for, such as `xs:NCName`, is an error when the
+schema compiles. So is a type whose prefix is not bound to the XML Schema
+namespace. `xs` needs no declaration.
 
 ### Numbers, and what `instance of` reports
 
@@ -650,7 +667,7 @@ every case. They do not agree here:
 | `string(a)` where `a` selects several nodes | The first node's string value | Type error |
 | `a = b` on node-sets | Existential over string values | Existential over atomized values |
 | Untyped comparison | Always via string or number | Depends on the static type |
-| `@a = true()` | Whether `@a` exists | The value of `@a` cast to `xs:boolean`. A [known defect](../conformance/index.md#known-defects), not a decision |
+| `string(@a) = true()` | Casts the string to `xs:boolean`; one that is not a boolean is an error | Type error |
 
 The pattern is consistent: **where XPath 2.0 raises a type error, this crate
 produces `NaN` or picks the first node.** A schema that depends on a type

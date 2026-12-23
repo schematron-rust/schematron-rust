@@ -479,40 +479,48 @@ impl Document {
     /// spanning more than what is currently attached to its parent (as
     /// streaming does, since only one record is ever attached at a time)
     /// must set it separately; see [`Document::set_sibling_position`].
+    ///
+    /// A loop, not a recursion: an included file is finalized while the copy
+    /// of the files around it is still on the stack.
     pub(crate) fn finalize_subtree(&mut self, id: NodeId) -> usize {
-        // Attributes and namespace nodes are numbered before children, so the
-        // subtree's highest order starts from whichever exists.
-        let mut end = self.data(id).order;
-        for &node in self
-            .data(id)
-            .namespaces
-            .iter()
-            .chain(self.data(id).attributes.iter())
-        {
-            end = end.max(self.data(node).order);
+        // Every node after its parent, so that the reverse is children first.
+        let mut nodes = vec![id];
+        let mut next = 0;
+        while let Some(&node) = nodes.get(next) {
+            self.number_children(node);
+            nodes.extend_from_slice(&self.data(node).children);
+            next += 1;
         }
+        for &node in nodes.iter().rev() {
+            let data = self.data(node);
+            // Attributes and namespace nodes are numbered before children, so
+            // the highest order may be one of theirs.
+            let own = data.namespaces.iter().chain(&data.attributes);
+            let end = own
+                .map(|&n| self.data(n).order)
+                .chain(data.children.iter().map(|&n| self.data(n).subtree_end))
+                .fold(data.order, usize::max);
+            self.nodes[node.0].subtree_end = end;
+        }
+        self.data(id).subtree_end
+    }
 
-        // One counter per (kind, expanded name) among this node's children.
+    /// Sets `sibling_position` on each child of `id`, with one counter per
+    /// kind and expanded name.
+    fn number_children(&mut self, id: NodeId) {
         let mut counts: std::collections::HashMap<(NodeKind, Option<String>, String), usize> =
             std::collections::HashMap::new();
-        let children = self.data(id).children.clone();
-        for child in children {
-            let key = {
-                let data = self.data(child);
-                let (uri, local) = data
-                    .name
-                    .as_ref()
-                    .map_or((None, String::new()), |n| (n.uri.clone(), n.local.clone()));
-                (data.kind, uri, local)
-            };
-            let counter = counts.entry(key).or_insert(0);
+        for child in self.data(id).children.clone() {
+            let data = self.data(child);
+            let (uri, local) = data
+                .name
+                .as_ref()
+                .map_or((None, String::new()), |n| (n.uri.clone(), n.local.clone()));
+            let counter = counts.entry((data.kind, uri, local)).or_insert(0);
             *counter += 1;
-            self.nodes[child.0].sibling_position = *counter;
-            end = end.max(self.finalize_subtree(child));
+            let position = *counter;
+            self.nodes[child.0].sibling_position = position;
         }
-
-        self.nodes[id.0].subtree_end = end;
-        end
     }
 
     /// An absolute XPath expression that unambiguously identifies `id`.

@@ -220,6 +220,12 @@ impl<'a> Builder<'a> {
     /// Pushes the namespace declarations of a start tag, returning nothing;
     /// the caller has already recorded the stack mark.
     fn declare_namespaces(&mut self, start: &BytesStart<'_>, position: usize) -> Result<()> {
+        if !attributes_are_separated(start) {
+            return Err(self.error(
+                position,
+                "malformed attribute: white space is required between attributes",
+            ));
+        }
         // XML 1.0 WFC "Unique Att Spec": no attribute name, namespace
         // declarations included, may appear twice in one tag. quick-xml's own
         // check is off (`with_checks(false)`), so it is made here with a set
@@ -376,6 +382,33 @@ impl<'a> Builder<'a> {
         let id = self.push_node(NodeKind::Text, parent);
         self.doc.nodes[id.0].value = text.to_string();
     }
+}
+
+/// Whether white space follows every attribute value but the last, as XML 1.0
+/// productions [40] and [44] require. quick-xml accepts `a='1'b='2'`.
+///
+/// A quote can only delimit a value here: anything else holding one is
+/// refused when the attributes are read.
+fn attributes_are_separated(tag: &str) -> bool {
+    let mut open_quote = None;
+    let mut after_value = false;
+    for c in tag.chars() {
+        if let Some(quote) = open_quote {
+            if c == quote {
+                open_quote = None;
+                after_value = true;
+            }
+            continue;
+        }
+        if after_value && !crate::xml::is_xml_space(c) {
+            return false;
+        }
+        after_value = false;
+        if matches!(c, '"' | '\'') {
+            open_quote = Some(c);
+        }
+    }
+    true
 }
 
 /// Decodes an attribute value: line ends, then attribute-value

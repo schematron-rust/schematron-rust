@@ -8,6 +8,8 @@ use std::process::{Command, Stdio};
 use schematron_core::{xml::escape_attribute, Document, Schema};
 
 const INPUT: &str = "tests/corpus/predicate-context/input.xml";
+// Attributes, whose untyped values are cast to the other operand's type.
+const UNTYPED_INPUT: &str = "tests/differential/untyped.xml";
 
 // Each expression produces one scalar without a line break. Include both
 // boolean outcomes and ordered values so a constant or reordered result fails.
@@ -48,9 +50,31 @@ const XPATH3: &[&str] = &[
     "count(Q{}order/Q{}line)",
 ];
 
+const UNTYPED: &[&str] = &[
+    "@yes = true()",
+    "@no = true()",
+    "@no = false()",
+    "@one = xs:boolean('true')",
+    "@zero = true()",
+    "@no != true()",
+    "@no < true()",
+    "@* [. = ('true', 'false')] = false()",
+    "data(@no) = true()",
+    "missing = false()",
+    "missing != true()",
+    "missing >= false()",
+    "@big castable as xs:byte",
+    "@one castable as xs:byte",
+    "'-1' castable as xs:nonNegativeInteger",
+    "'0' castable as xs:positiveInteger",
+    "'18446744073709551615' castable as xs:unsignedLong",
+    "'18446744073709551616' castable as xs:unsignedLong",
+    "xs:yearMonthDuration('P1M') instance of xs:duration",
+];
+
 /// Send one stylesheet per binding over stdin, so parallel tests share no
 /// scratch files. The same select attributes go into the Schematron messages.
-fn compare(binding: &str, version: &str, expressions: &[&str]) {
+fn compare(binding: &str, version: &str, input: &str, expressions: &[&str]) {
     let mut stylesheet = format!(
         r#"<xsl:stylesheet version="{version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
             xmlns:xs="http://www.w3.org/2001/XMLSchema">
@@ -79,7 +103,7 @@ fn compare(binding: &str, version: &str, expressions: &[&str]) {
     let mut saxon = Command::new("java")
         .arg("-cp")
         .arg(jars.join("*"))
-        .args(["net.sf.saxon.Transform", "-xsl:-", &format!("-s:{INPUT}")])
+        .args(["net.sf.saxon.Transform", "-xsl:-", &format!("-s:{input}")])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -100,7 +124,7 @@ fn compare(binding: &str, version: &str, expressions: &[&str]) {
         "Saxon output: {expected:?}"
     );
 
-    let document = Document::from_path(INPUT).unwrap();
+    let document = Document::from_path(input).unwrap();
     let report = Schema::from_str(&schema)
         .unwrap()
         .validate(&document)
@@ -115,11 +139,13 @@ fn compare(binding: &str, version: &str, expressions: &[&str]) {
 #[test]
 #[ignore = "needs Java and Saxon-HE, see spec/testing"]
 fn xpath_two_agrees_with_saxon() {
-    compare("xslt2", "2.0", XPATH2);
+    compare("xslt2", "2.0", INPUT, XPATH2);
+    compare("xslt2", "2.0", UNTYPED_INPUT, UNTYPED);
 }
 
 #[test]
 #[ignore = "needs Java and Saxon-HE, see spec/testing"]
 fn xpath_three_agrees_with_saxon() {
-    compare("xslt3", "3.0", XPATH3);
+    compare("xslt3", "3.0", INPUT, XPATH3);
+    compare("xslt3", "3.0", UNTYPED_INPUT, UNTYPED);
 }
