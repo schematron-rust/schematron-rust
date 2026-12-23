@@ -30,13 +30,14 @@ each. The order is by consequence:
    0.22.0 and earlier, do not rely on `@attribute = true()` or on types such as
    `xs:byte` in an `xslt2` schema, and do not compile untrusted schemas in a
    process that must not abort. E01 changes results for existing schemas.
-2. **XPath 2.0 results and resource limits (E06–E12, E35).** Add the Saxon-HE
-   comparison with each fix. Full coverage did not reveal these; comparison did.
-3. **ISO conformance and the command line (E13–E19, E26, E27).**
+2. **XPath 2.0 results and resource limits (E06–E12, E35).** Fixed in 0.24.0,
+   each with a Saxon-HE comparison. Full coverage did not reveal these;
+   comparison did.
+3. **ISO conformance and the command line (E13–E19, E26, E27).** Fixed in 0.24.0.
 4. **Tests, CI and project (E20–E25, E31, E36–E38).** Open: the GitHub
    settings (E24), the Codeberg mirror (E37), and whether CI on `main` is now
    green without reruns (E36).
-5. **The rest (E28–E30, E32–E34).** Done.
+5. **The rest (E28–E30, E32–E34).** Fixed in 0.24.0.
 
 ## Next evidence to collect
 

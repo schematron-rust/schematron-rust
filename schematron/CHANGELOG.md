@@ -3,7 +3,7 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
-## Unreleased
+## 0.24.0 - 2026-12-23
 
 More fixes from the 2026-12-22 audit. **The first ten can change the result of
 an existing schema, or stop one from compiling.** The first seven of those affect

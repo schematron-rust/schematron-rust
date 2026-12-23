@@ -446,7 +446,7 @@ dependencies = [
 
 [[package]]
 name = "schematron-cli"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "assertables",
  "clap",
@@ -456,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "schematron-core"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "quick-xml",
  "regex",
@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "schematron-fake"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "schematron-core",
  "thiserror",

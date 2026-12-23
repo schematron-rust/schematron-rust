@@ -8,6 +8,10 @@ was created.
 
 ## 2026-12-23
 
+- **`schematron` 0.24.0** fixes the rest of the 2026-12-22 audit. Read the
+  [changelog](schematron/CHANGELOG.md) before you upgrade: ten changes can alter
+  the result of an existing schema, or stop one from compiling. Most affect
+  `xslt2` and `xslt3`, where `sum()` of an empty value is now an error.
 - **`schematron` 0.23.0** fixes checks that could pass bad data. Under `xslt2`
   and `xslt3`, `@approved = true()` ignored the attribute's value. Upgrade, and
   read the [changelog](schematron/CHANGELOG.md): some schemas will report
