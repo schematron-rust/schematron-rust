@@ -14,10 +14,13 @@ use crate::error::{Error, Result};
 /// The maximum depth of `extends` chains, as a runaway guard.
 const MAX_EXTENDS_DEPTH: usize = 64;
 
-/// The maximum total assertions and variables a single rule expansion may produce.
+/// How many rules, assertions, variables and `extends` elements a whole schema
+/// may copy out of its abstract rules and patterns.
 ///
 /// Bounding depth alone does not stop a DAG of abstract rules whose repeated
-/// `<extends rule="..."/>` references multiply exponentially.
+/// `<extends rule="..."/>` references multiply exponentially, and a bound on
+/// each rule alone does not stop many rules from each reaching it. What the
+/// author wrote out in full is not counted.
 const MAX_EXPANDED_ITEMS: usize = 100_000;
 
 /// Expands abstract rules and abstract patterns, leaving only runnable ones.
@@ -42,8 +45,9 @@ pub(crate) fn expand(model: &mut SchemaModel) -> Result<()> {
                 .filter_map(|rule| rule.id.as_deref()),
         )?;
     }
-    expand_rules(model)?;
-    expand_patterns(model)?;
+    let mut count = 0;
+    expand_rules(model, &mut count)?;
+    expand_patterns(model, &mut count)?;
     Ok(())
 }
 
@@ -66,7 +70,7 @@ fn unique_abstract_ids<'a>(element: &str, ids: impl Iterator<Item = &'a str>) ->
 ///
 /// The splice happens at the position of the `extends` element, so report
 /// order matches document order in the schema.
-fn expand_rules(model: &mut SchemaModel) -> Result<()> {
+fn expand_rules(model: &mut SchemaModel, count: &mut usize) -> Result<()> {
     for pattern in &mut model.patterns {
         let abstracts: HashMap<String, Rule> = pattern
             .rules
@@ -80,9 +84,8 @@ fn expand_rules(model: &mut SchemaModel) -> Result<()> {
                 continue;
             }
             let mut chain = Vec::new();
-            let mut count = 0_usize;
             let rule = pattern.rules[index].clone();
-            pattern.rules[index] = splice(rule, &abstracts, &mut chain, &mut count)?;
+            pattern.rules[index] = splice(rule, &abstracts, &mut chain, count)?;
         }
 
         // Abstract rules exist only to be spliced; they never fire.
@@ -91,14 +94,29 @@ fn expand_rules(model: &mut SchemaModel) -> Result<()> {
     Ok(())
 }
 
-/// Accounts for `added` expanded items, refusing exponential DAG blow-up.
-fn charge_expanded(count: &mut usize, added: usize, id: Option<&str>) -> Result<()> {
-    *count = count.saturating_add(added);
+/// Accounts for a copy of `rules` and `lets`, before it is made.
+fn charge_copy(
+    count: &mut usize,
+    rules: &[Rule],
+    lets: &[Let],
+    element: &str,
+    id: Option<&String>,
+) -> Result<()> {
+    let items = rules.iter().fold(lets.len(), |total, rule| {
+        total
+            .saturating_add(1)
+            .saturating_add(rule.body.len())
+            .saturating_add(rule.lets.len())
+    });
+    *count = count.saturating_add(items);
     if *count > MAX_EXPANDED_ITEMS {
         return Err(Error::schema(
-            "extends",
-            id.map(ToString::to_string),
-            format!("expanded rule exceeds the limit of {MAX_EXPANDED_ITEMS} items"),
+            element,
+            id.cloned(),
+            format!(
+                "expanding the schema's abstract rules and patterns exceeds the limit of \
+                 {MAX_EXPANDED_ITEMS} items"
+            ),
         ));
     }
     Ok(())
@@ -138,7 +156,6 @@ fn splice_parts(
     for child in std::mem::take(&mut rule.body) {
         match child {
             RuleChild::Assertion(assertion) => {
-                charge_expanded(count, 1, rule.id.as_deref())?;
                 assertions.push(assertion);
             }
             RuleChild::Extends(target) => {
@@ -151,7 +168,7 @@ fn splice_parts(
                         format!("extends cycle: {}", chain.join(" -> ")),
                     ));
                 }
-                let mut base = abstracts.get(&target).cloned().ok_or_else(|| {
+                let base = abstracts.get(&target).ok_or_else(|| {
                     Error::schema(
                         "extends",
                         rule.id.clone(),
@@ -162,6 +179,14 @@ fn splice_parts(
                         ),
                     )
                 })?;
+                charge_copy(
+                    count,
+                    std::slice::from_ref(base),
+                    &[],
+                    "extends",
+                    rule.id.as_ref(),
+                )?;
+                let mut base = base.clone();
 
                 chain.push(target);
                 let (base_lets, base_assertions) =
@@ -189,14 +214,13 @@ fn splice_parts(
         }
     }
 
-    charge_expanded(count, rule.lets.len(), rule.id.as_deref())?;
     lets.extend(std::mem::take(&mut rule.lets));
     Ok((lets, assertions))
 }
 
 /// Replaces each `is-a` pattern with a copy of its abstract pattern's rules,
 /// with `$param` placeholders substituted.
-fn expand_patterns(model: &mut SchemaModel) -> Result<()> {
+fn expand_patterns(model: &mut SchemaModel, count: &mut usize) -> Result<()> {
     let abstracts: HashMap<String, Pattern> = model
         .patterns
         .iter()
@@ -215,6 +239,14 @@ fn expand_patterns(model: &mut SchemaModel) -> Result<()> {
                 format!("no abstract pattern with @id={target:?} to instantiate"),
             )
         })?;
+
+        charge_copy(
+            count,
+            &base.rules,
+            &base.lets,
+            "pattern",
+            model.patterns[index].id.as_ref(),
+        )?;
 
         let parameters: HashMap<String, String> = model.patterns[index]
             .params

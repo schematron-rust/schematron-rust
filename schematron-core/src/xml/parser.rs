@@ -8,7 +8,7 @@
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -72,12 +72,73 @@ pub const MAX_DEPTH: usize = 1024;
 /// the length, holds at most this many at once.
 pub const MAX_NAMESPACE_NODES: usize = 1_000_000;
 
-/// One entry of the namespace scope stack.
+/// One namespace declaration.
 struct NsFrame {
     /// Prefix, or the empty string for the default namespace.
     prefix: String,
     /// URI, or the empty string for an undeclaration such as `xmlns=""`.
     uri: String,
+}
+
+/// The declarations visible at one point of the document.
+///
+/// A declaration that a nearer one hides is set aside until that one goes out
+/// of scope. Finding a prefix, or listing what is in scope, therefore never
+/// reads hidden declarations: with those in the way, a document that redeclares
+/// the same prefixes at every level takes quadratic time.
+#[derive(Default)]
+struct Scope {
+    /// Keyed by order of declaration, which is the order of namespace nodes.
+    visible: BTreeMap<usize, NsFrame>,
+    /// The key in `visible` of each visible prefix.
+    by_prefix: BTreeMap<String, usize>,
+    /// Every declaration still open, oldest first, with the one it hides.
+    open: Vec<(usize, Option<(usize, NsFrame)>)>,
+    /// How many declarations have been made, to key the next one.
+    declared: usize,
+}
+
+impl Scope {
+    fn declare(&mut self, frame: NsFrame) {
+        self.declared += 1;
+        let hidden = self
+            .by_prefix
+            .insert(frame.prefix.clone(), self.declared)
+            .and_then(|key| self.visible.remove(&key).map(|frame| (key, frame)));
+        self.open.push((self.declared, hidden));
+        self.visible.insert(self.declared, frame);
+    }
+
+    /// Ends every declaration after the first `mark`, newest first.
+    fn close_to(&mut self, mark: usize) {
+        for (key, hidden) in self.open.drain(mark..).rev() {
+            let ended = self.visible.remove(&key);
+            let ended = ended.expect("a declaration is visible once every later one has ended");
+            self.by_prefix.remove(&ended.prefix);
+            if let Some((key, frame)) = hidden {
+                self.by_prefix.insert(frame.prefix.clone(), key);
+                self.visible.insert(key, frame);
+            }
+        }
+    }
+
+    /// The URI bound to `prefix`; `None` when it is undeclared.
+    fn uri(&self, prefix: &str) -> Option<&str> {
+        self.by_prefix
+            .get(prefix)
+            .and_then(|key| self.visible.get(key))
+            .map(|frame| frame.uri.as_str())
+            .filter(|uri| !uri.is_empty())
+    }
+
+    /// Each prefix and URI in scope, oldest declaration first.
+    fn bindings(&self) -> Vec<(String, String)> {
+        self.visible
+            .values()
+            .filter(|frame| !frame.uri.is_empty())
+            .map(|frame| (frame.prefix.clone(), frame.uri.clone()))
+            .collect()
+    }
 }
 
 /// Where a [`Builder`] gets a byte position's line and column from.
@@ -100,8 +161,8 @@ pub(crate) enum PositionSource<'a> {
 pub(crate) struct Builder<'a> {
     pub(crate) doc: Document,
     order: usize,
-    ns_stack: Vec<NsFrame>,
-    /// Index into `ns_stack` marking where each open element's declarations begin.
+    scope: Scope,
+    /// How many declarations were open before each open element's own.
     ns_marks: Vec<usize>,
     source: PositionSource<'a>,
     /// Whether any event has been seen yet (XMLDecl must come first).
@@ -120,13 +181,15 @@ impl<'a> Builder<'a> {
             PositionSource::Streaming(_) => 0,
         };
         let namespace_limit = MAX_NAMESPACE_NODES.saturating_add(length);
+        let mut scope = Scope::default();
+        scope.declare(NsFrame {
+            prefix: "xml".to_string(),
+            uri: XML_NAMESPACE.to_string(),
+        });
         Self {
             doc: Document::empty(),
             order: 0,
-            ns_stack: vec![NsFrame {
-                prefix: "xml".to_string(),
-                uri: XML_NAMESPACE.to_string(),
-            }],
+            scope,
             ns_marks: Vec::new(),
             source,
             prolog_started: false,
@@ -156,17 +219,7 @@ impl<'a> Builder<'a> {
     /// Returns `None` for a prefix bound to the empty URI, which is how
     /// `xmlns=""` undeclares the default namespace.
     fn lookup(&self, prefix: &str) -> Option<&str> {
-        self.ns_stack
-            .iter()
-            .rev()
-            .find(|frame| frame.prefix == prefix)
-            .and_then(|frame| {
-                if frame.uri.is_empty() {
-                    None
-                } else {
-                    Some(frame.uri.as_str())
-                }
-            })
+        self.scope.uri(prefix)
     }
 
     /// Splits `prefix:local` and resolves the prefix.
@@ -258,7 +311,7 @@ impl<'a> Builder<'a> {
                 decode_value(&attribute.value).map_err(|message| self.error(position, message))?;
             validate_namespace_binding(prefix, &uri)
                 .map_err(|message| self.error(position, message))?;
-            self.ns_stack.push(NsFrame {
+            self.scope.declare(NsFrame {
                 prefix: prefix.to_string(),
                 uri,
             });
@@ -271,18 +324,8 @@ impl<'a> Builder<'a> {
     /// XPath wants one node per *visible* binding: nearest declaration wins,
     /// and an undeclared prefix contributes nothing.
     fn attach_namespace_nodes(&mut self, element: NodeId, position: usize) -> Result<()> {
-        let mut seen: Seen<&str> = Seen::new();
-        let mut visible: Vec<(String, String)> = Vec::new();
-        for frame in self.ns_stack.iter().rev() {
-            if !seen.insert(frame.prefix.as_str()) {
-                continue;
-            }
-            if !frame.uri.is_empty() {
-                visible.push((frame.prefix.clone(), frame.uri.clone()));
-            }
-        }
-        visible.reverse();
-        // Checked before any is built, so a refused element costs nothing.
+        let visible = self.scope.bindings();
+        // Checked before any node is built.
         self.namespace_nodes = self.namespace_nodes.saturating_add(visible.len());
         if self.namespace_nodes > self.namespace_limit {
             return Err(self.error(
@@ -729,7 +772,7 @@ fn start_element(
     start: &BytesStart<'_>,
     position: usize,
 ) -> Result<NodeId> {
-    builder.ns_marks.push(builder.ns_stack.len());
+    builder.ns_marks.push(builder.scope.open.len());
     builder.declare_namespaces(start, position)?;
 
     let raw = start.name().as_ref().to_string();
@@ -746,7 +789,7 @@ fn start_element(
 /// Closes an element by discarding the namespace declarations it introduced.
 pub(crate) fn end_element(builder: &mut Builder<'_>) {
     if let Some(mark) = builder.ns_marks.pop() {
-        builder.ns_stack.truncate(mark);
+        builder.scope.close_to(mark);
     }
 }
 

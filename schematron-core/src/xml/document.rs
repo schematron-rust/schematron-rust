@@ -39,6 +39,14 @@ pub struct Document {
     root_bases: Vec<(NodeId, Option<String>)>,
 }
 
+/// The size of an arena at one moment, from [`Document::mark`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ArenaMark {
+    nodes: usize,
+    extra_roots: usize,
+    root_bases: usize,
+}
+
 /// The capacity hint of "no pre-sizing": a vector that grows on demand.
 const NO_CAPACITY_HINT: usize = 0;
 
@@ -113,7 +121,10 @@ impl Document {
     /// XPath 1.0 leaves the relative order of nodes in different documents
     /// implementation-defined, requiring only that it be consistent.
     pub(crate) fn append_document(&mut self, other: &Document) -> NodeId {
-        let mut order = self.nodes.iter().map(|node| node.order).max().unwrap_or(0);
+        // Each tree's last order is on its root, so there is no need to read
+        // every node to number the next one.
+        let ends = self.roots().into_iter().map(|root| self.data(root));
+        let mut order = ends.map(|root| root.subtree_end).max().unwrap_or(0);
         let root = self.copy_from(other, other.root(), None, &mut order);
         self.extra_roots.push(root);
         // The copied tree needs its own subtree ranges and sibling positions.
@@ -186,6 +197,22 @@ impl Document {
     /// Sets the base URI.
     pub fn set_base_uri(&mut self, uri: impl Into<String>) {
         self.base_uri = Some(uri.into());
+    }
+
+    /// Where this arena ends now, for [`Document::rewind`].
+    pub(crate) fn mark(&self) -> ArenaMark {
+        ArenaMark {
+            nodes: self.nodes.len(),
+            extra_roots: self.extra_roots.len(),
+            root_bases: self.root_bases.len(),
+        }
+    }
+
+    /// Removes every document appended since `mark`.
+    pub(crate) fn rewind(&mut self, mark: ArenaMark) {
+        self.nodes.truncate(mark.nodes);
+        self.extra_roots.truncate(mark.extra_roots);
+        self.root_bases.truncate(mark.root_bases);
     }
 
     /// Gives the document rooted at `root` its own base URI.

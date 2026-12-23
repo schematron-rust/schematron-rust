@@ -9,9 +9,11 @@
 #![allow(missing_docs)]
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
+use schematron_core::schema::{MemoryResolver, SchemaOptions};
 use schematron_core::validate::ValidateOptions;
 use schematron_core::{Document, Schema};
 use std::hint::black_box;
+use std::sync::Arc;
 
 const SCHEMA: &str = r#"
 <schema xmlns="http://purl.oclc.org/dsdl/schematron">
@@ -349,6 +351,40 @@ fn bench_location_generation(c: &mut Criterion) {
     });
 }
 
+/// A catalog that names `count` small files. Time per file must not grow with
+/// the number of files.
+fn bench_documents(c: &mut Criterion) {
+    const SCHEMA: &str = r#"
+    <schema xmlns="http://purl.oclc.org/dsdl/schematron">
+      <key name="parts" match="part" use="@id"/>
+      <pattern documents="catalog/file">
+        <rule context="part"><assert test="key('parts', @id)">m</assert></rule>
+      </pattern>
+    </schema>"#;
+
+    let mut group = c.benchmark_group("pattern_documents");
+    for count in [100_usize, 1_000] {
+        let names: Vec<String> = (0..count).map(|i| format!("{i}.xml")).collect();
+        let resolver = names.iter().fold(MemoryResolver::new(), |files, name| {
+            files.with(name, "<part id=\"P\"/>")
+        });
+        let options = SchemaOptions::default().with_resolver(Arc::new(resolver));
+        let schema = Schema::from_str_with(SCHEMA, &options).unwrap();
+        let files: Vec<String> = names.iter().map(|n| format!("<file>{n}</file>")).collect();
+        let catalog = Document::from_str(&format!("<catalog>{}</catalog>", files.concat()));
+        let catalog = catalog.unwrap();
+        group.throughput(Throughput::Elements(count as u64));
+        group.bench_with_input(
+            BenchmarkId::from_parameter(count),
+            &catalog,
+            |b, catalog| {
+                b.iter(|| schema.validate(black_box(catalog)).unwrap());
+            },
+        );
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
     bench_compile_schema,
@@ -359,6 +395,7 @@ criterion_group!(
     bench_fired_rule_recording,
     bench_report_rendering,
     bench_parallel_patterns,
-    bench_keys
+    bench_keys,
+    bench_documents
 );
 criterion_main!(benches);

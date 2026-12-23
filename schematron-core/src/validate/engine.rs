@@ -11,12 +11,14 @@ use super::report::{
 use crate::error::{Error, Result};
 use crate::schema::model::{Content, Let, LetValue, Pattern, Rule, SchemaModel};
 use crate::schema::{same_location, Schema};
-use crate::xml::{Document, NodeId, NodeKind};
+use crate::xml::{ArenaMark, Document, NodeId, NodeKind};
 use crate::xpath::{
     evaluate, evaluate_boolean, pattern_work, with_work_budget, with_work_policy, work_for_nodes,
     work_policy, Axis, BinaryOp, Documents, EvalContext, Expr, Item, Keys, NodeTest, PathExpr,
     PathStart, Step, Value, Variables, WorkPolicy, SHIPPED_WORK,
 };
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// How many times validation may re-run to load documents `document()` asked
 /// for.
@@ -433,29 +435,43 @@ fn run_patterns_sequentially(
     let mut out = Vec::new();
     let mut failures = 0;
     for pattern in active {
-        for (label, loaded) in pattern_targets(run, pattern, variables)? {
-            let target = loaded
-                .map(|loaded| Target::merge(run, &loaded))
-                .transpose()?;
-            let outcome = run_pattern(
-                Target::scope(target.as_ref(), run),
-                pattern,
-                label,
-                variables,
-                &mut failures,
-            )?;
-            out.push(outcome);
-            if run
-                .options
-                .max_failures
-                .is_some_and(|limit| failures >= limit)
-                && run.documents.missing().is_empty()
-            {
-                return Ok(out);
-            }
+        if run_over_targets(run, pattern, variables, &mut failures, &mut out)? {
+            break;
         }
     }
     Ok(out)
+}
+
+/// Runs one pattern over the instance, or over each of its `@documents`
+/// targets. `true` once `max_failures` is reached.
+fn run_over_targets(
+    run: Run<'_>,
+    pattern: &Pattern,
+    variables: &mut Variables,
+    failures: &mut usize,
+    out: &mut Vec<ActivePattern>,
+) -> Result<bool> {
+    let full = |failures: usize| {
+        run.options
+            .max_failures
+            .is_some_and(|limit| failures >= limit)
+            && run.documents.missing().is_empty()
+    };
+    let Some(source) = &pattern.documents else {
+        out.push(run_pattern(run, pattern, None, variables, failures)?);
+        return Ok(full(*failures));
+    };
+    let targets = pattern_targets(run, source, variables)?;
+    let mut arena = TargetArena::new(run);
+    for (uri, index) in targets.references {
+        let root = arena.enter(run, &targets.loaded[index])?;
+        let run = run.on(&arena.document, root, &arena.keys);
+        out.push(run_pattern(run, pattern, Some(uri), variables, failures)?);
+        if full(*failures) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Runs the active patterns on worker threads, then restores schema order.
@@ -506,21 +522,17 @@ fn run_patterns_in_parallel(
                             // A fresh scope per pattern, from the shared base.
                             let mut variables = variables.clone();
                             let mut failures = 0;
-                            for (label, loaded) in pattern_targets(run, pattern, &variables)? {
-                                let target = loaded
-                                    .map(|loaded| Target::merge(run, &loaded))
-                                    .transpose()?;
-                                out.push((
-                                    offset + index,
-                                    run_pattern(
-                                        Target::scope(target.as_ref(), run),
-                                        pattern,
-                                        label,
-                                        &mut variables,
-                                        &mut failures,
-                                    )?,
-                                ));
-                            }
+                            let mut results = Vec::new();
+                            // `max_failures` turns parallel evaluation off, so
+                            // there is no cap to stop at.
+                            run_over_targets(
+                                run,
+                                pattern,
+                                &mut variables,
+                                &mut failures,
+                                &mut results,
+                            )?;
+                            out.extend(results.into_iter().map(|result| (offset + index, result)));
                         }
                         Ok::<Vec<(usize, ActivePattern)>, Error>(out)
                     })
@@ -574,17 +586,26 @@ fn worker_result<T>(result: std::thread::Result<Result<T>>) -> Result<T> {
 /// Index the arena's roots once each. Several requests can alias the
 /// instance itself, and variables can reach it from a pattern target.
 fn build_keys(schema: &Schema, document: &Document, time: ValidationTime) -> Result<Keys> {
+    build_keys_under(schema, document, &document.roots(), time)
+}
+
+/// Index the documents rooted at `roots`.
+fn build_keys_under(
+    schema: &Schema,
+    document: &Document,
+    roots: &[NodeId],
+    time: ValidationTime,
+) -> Result<Keys> {
     if schema.keys().is_empty() {
         return Ok(Keys::new());
     }
-    let roots = document.roots();
     let nodes = roots
         .iter()
         .flat_map(|&root| document.nodes_in_subtree_order(root))
         .filter(|&node| document.kind(node) != NodeKind::Namespace)
         .count();
     let mut work = pattern_work(nodes);
-    with_work_budget(&mut work, || index_keys(schema, document, &roots, time))
+    with_work_budget(&mut work, || index_keys(schema, document, roots, time))
 }
 
 /// The nodes under `root` that add to a work allowance. Namespace nodes do not:
@@ -714,22 +735,20 @@ struct LoadedTarget {
     origin: String,
 }
 
-/// The documents a pattern runs against.
-///
-/// Almost always just the instance document. A `@documents` pattern instead
-/// runs against each external document its expression names, which is
-/// Schematron's own mechanism for cross-document validation.
-fn pattern_targets(
-    run: Run<'_>,
-    pattern: &Pattern,
-    variables: &Variables,
-) -> Result<Vec<(Option<String>, Option<LoadedTarget>)>> {
+/// The external documents a `@documents` pattern runs against.
+struct Targets {
+    /// Each different document, once.
+    loaded: Vec<LoadedTarget>,
+    /// Each URI in the order it was named, with its index in `loaded`.
+    references: Vec<(String, usize)>,
+}
+
+/// Loads the documents that `source`, a `pattern/@documents` expression,
+/// names: Schematron's own mechanism for cross-document validation.
+fn pattern_targets(run: Run<'_>, source: &str, variables: &Variables) -> Result<Targets> {
     let Run {
         schema, document, ..
     } = run;
-    let Some(source) = &pattern.documents else {
-        return Ok(vec![(None, None)]);
-    };
 
     let expr = schema.expression(source)?;
     let context = run.context(run.root, variables);
@@ -756,8 +775,18 @@ fn pattern_targets(
         other => vec![other.to_xpath_string(document)],
     };
 
-    let mut targets = Vec::with_capacity(uris.len());
+    let mut targets = Targets {
+        loaded: Vec::new(),
+        references: Vec::with_capacity(uris.len()),
+    };
+    // Every URI here resolves against the same base, so a repeated one names
+    // the same document.
+    let mut known: HashMap<String, usize> = HashMap::new();
     for uri in uris {
+        if let Some(&index) = known.get(&uri) {
+            targets.references.push((uri, index));
+            continue;
+        }
         let text = schema.resolver().resolve(&uri, document.base_uri())?;
         let loaded = Document::from_str(&text)?;
         let rebased = schema.resolver().rebase(&uri, document.base_uri());
@@ -772,58 +801,69 @@ fn pattern_targets(
             }
         });
         let origin = rebased.unwrap_or_else(|| uri.clone());
-        targets.push((
-            Some(uri),
-            Some(LoadedTarget {
-                document: loaded,
-                existing,
-                origin,
-            }),
-        ));
+        let index = targets.loaded.len();
+        targets.loaded.push(LoadedTarget {
+            document: loaded,
+            existing,
+            origin,
+        });
+        known.insert(uri.clone(), index);
+        targets.references.push((uri, index));
     }
     Ok(targets)
 }
 
-/// A `pattern/@documents` target, merged into a copy of the instance arena.
+/// A copy of the instance arena that holds one `pattern/@documents` target at
+/// a time.
 ///
 /// A node-set is a list of indices into one arena. Schema- and phase-level
 /// `let` values are bound once, against the instance, and a pattern run over
 /// a separate target arena would read those indices as nodes of the wrong
 /// tree. Merging the target in beside the instance, as `document()` does,
 /// keeps every bound node-set meaning what it meant. See `spec/validation/`.
-struct Target {
+///
+/// Copying and indexing the instance once for each target would take time in
+/// proportion to instance size times targets, and the instance usually grows
+/// with the number of targets it names. So the pattern makes one copy, and
+/// each target replaces the one before it.
+struct TargetArena {
     document: Document,
-    root: NodeId,
+    /// The arena without a target.
+    instance: ArenaMark,
+    instance_keys: Arc<Keys>,
+    /// The current target's indexes, over `instance_keys`.
     keys: Keys,
 }
 
-impl Target {
-    fn merge(run: Run<'_>, loaded: &LoadedTarget) -> Result<Self> {
+impl TargetArena {
+    fn new(run: Run<'_>) -> Self {
         let mut document = run.document.clone();
-        // The target's URI becomes the static base of the run. A node still
+        // Each target's URI becomes the static base of its run. A node still
         // resolves against its own document, so record the instance's first.
         let instance_base = document.base_uri().map(ToString::to_string);
         document.set_root_base(run.document.root(), instance_base);
-        let root = loaded.existing.unwrap_or_else(|| {
-            let root = document.append_document(&loaded.document);
-            document.set_root_base(root, Some(loaded.origin.clone()));
-            root
-        });
-        document.set_base_uri(loaded.origin.clone());
-        let keys = build_keys(run.schema, &document, run.time)?;
-        Ok(Self {
+        Self {
+            instance: document.mark(),
             document,
-            root,
-            keys,
-        })
+            instance_keys: Arc::new(run.keys.clone()),
+            keys: Keys::new(),
+        }
     }
 
-    /// The run for this target, or the instance run when there is none.
-    fn scope<'a>(target: Option<&'a Self>, run: Run<'a>) -> Run<'a> {
-        match target {
-            Some(target) => run.on(&target.document, target.root, &target.keys),
-            None => run,
-        }
+    /// Replaces the current target with `loaded` and returns its root.
+    fn enter(&mut self, run: Run<'_>, loaded: &LoadedTarget) -> Result<NodeId> {
+        self.document.rewind(self.instance);
+        self.document.set_base_uri(loaded.origin.clone());
+        let mut added = None;
+        let root = loaded.existing.unwrap_or_else(|| {
+            let root = self.document.append_document(&loaded.document);
+            self.document
+                .set_root_base(root, Some(loaded.origin.clone()));
+            *added.insert(root)
+        });
+        self.keys = build_keys_under(run.schema, &self.document, added.as_slice(), run.time)?
+            .over(Arc::clone(&self.instance_keys));
+        Ok(root)
     }
 }
 
@@ -873,12 +913,19 @@ fn claim_and_fire(
     // nothing and costs a great deal: profiling a 10,000-element document put
     // SipHash and its `RandomState` among the heaviest frames in the run,
     // above the XPath evaluation the pattern actually exists to do.
-    let mut claims: Vec<usize> = vec![UNCLAIMED; document.nodes.len()];
+    //
+    // The vector starts at the root being walked, whose tree is stored after
+    // it, so a small `@documents` target does not pay for the instance.
+    let first = run.root.0;
+    let mut claims: Vec<usize> = vec![UNCLAIMED; document.nodes.len() - first];
     let mut claimed = false;
     for (index, rule) in pattern.rules.iter().enumerate() {
         for node in matched_nodes(run, rule, variables)? {
-            if claims[node.0] == UNCLAIMED {
-                claims[node.0] = index;
+            // A node stored before the root belongs to another document, which
+            // this run does not walk.
+            let claim = node.0.checked_sub(first).map(|n| &mut claims[n]);
+            if let Some(claim) = claim.filter(|claim| **claim == UNCLAIMED) {
+                *claim = index;
                 claimed = true;
             }
         }
@@ -890,7 +937,7 @@ fn claim_and_fire(
     }
 
     for node in document.nodes_in_subtree_order(run.root) {
-        let index = claims[node.0];
+        let index = claims[node.0 - first];
         if index == UNCLAIMED {
             continue;
         }

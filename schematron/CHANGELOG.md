@@ -3,6 +3,25 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## Unreleased
+
+More fixes from the 2026-12-22 audit. **The first two can change the result of
+an existing schema, or stop one from compiling.**
+
+- **`\w` no longer matches `_` in regular expressions**, and matches symbols
+  such as `+`, as XML Schema defines it. `\W` is the reverse. Write `[\w_]` to
+  accept an underscore.
+- **Regular expression syntax that only Rust defines is an error**: `(?i)`, named
+  groups, `\b`, `\x41`, `{,3}`, script names such as `\p{Greek}`, and escapes
+  XML Schema does not list, such as `\/`. `\p{IsGreek}` is refused too: it names
+  a block, and matched the script.
+- The limit of 100,000 items copied from abstract rules now covers the whole
+  schema, and counts copies of abstract patterns. It restarted for each rule,
+  so a schema of a few kilobytes could use close to a gigabyte.
+- Validating many `pattern/@documents` targets, and parsing XML that declares
+  the same namespaces at every level, take linear time instead of quadratic. A
+  target named more than once is loaded once.
+
 ## 0.23.0 - 2026-12-23
 
 Fixes from the 2026-12-22 audit. **Three of these can change the result of an

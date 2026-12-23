@@ -127,7 +127,7 @@ Number-to-string conversion follows XPath 1.0's format, not Rust's `Display`.
 | Expanded schema XML nodes (`include` / `extends href`) | 100,000 | DAG expansion blow-up across branching includes |
 | Expanded schema element nesting | 1024 | Stack exhaustion; the limit on one file multiplies across includes |
 | `extends` chain depth | 64 | Cycles and expansion blow-up |
-| Expanded rule items (`extends rule`) | 100,000 | DAG expansion blow-up across branching abstract rules |
+| Items copied from abstract rules and patterns (`extends rule`, `is-a`), whole schema | 100,000 | DAG expansion blow-up across branching abstract rules, and many rules or patterns that each copy a large one |
 | XPath sub-expression nesting | 32 | Stack exhaustion on hostile input. The length of a chain of one operator (`a + b + c …`, `a or b or …`) is not nested depth and is not limited; a chain counts a constant number of levels plus the nesting inside its operands |
 | XPath 3.0 inline function call depth | 64 | Stack exhaustion from recursive closures |
 | XPath 3.0 closures capturing one another | 512 levels | Stack exhaustion when the last of a chain is dropped |
@@ -140,6 +140,10 @@ Number-to-string conversion follows XPath 1.0's format, not Rust's `Display`.
 | XML namespace nodes | 1,000,000, plus one per byte of the document | Declarations times elements, from a short document |
 | Include, `@documents`, and `document()` fetches | Resolver-controlled | Disk and network access is opt-in, never implicit |
 | `document()` loading passes | 8 | A schema deriving each URI from the document it just loaded |
+
+**Copied items** are rules, assertions, variables and `extends` elements, counted
+each time an abstract rule or pattern is copied. What the schema writes out in
+full is not counted.
 
 **String bytes** are counted each time a string is placed into a sequence, so a
 string kept by two nested constructs counts twice. A fold carries only its
@@ -226,8 +230,6 @@ decisions: each entry goes when its fix lands. The
 | ID | Until it is fixed |
 |---|---|
 | E06–E08 | Under XPath 2.0 and 3.0, `data(@a) = 1` compares as strings, and some conversions, empty operands and aggregates give `NaN`. |
-| E09 | `\w` matches `_`, and some regular expression syntax outside XML Schema is accepted. |
-| E10–E12 | The cap on expanded rule items applies to each rule, not the schema. Many `pattern/@documents` targets, or deep namespace redeclaration, take quadratic time. |
 | E13 | `extends rule` finds an abstract rule only in the same pattern. |
 | E14 | `<p>` inside `<rule>`, and rich text inside `<active>`, are refused. |
 | E15 | A schema whose patterns are all abstract passes every document. |

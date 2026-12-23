@@ -38,11 +38,11 @@ fails without the change, the specification matches the code, and the
 - [ ] **E07 Number conversion** of one-item sequences, infinities and exponents.
 - [ ] **E08 Empty operands and aggregates**: empty in, empty out; no silent `NaN`
   from `min`, `max` or `sum` over values that are not numbers.
-- [ ] **E09 Regular expressions**: `\w` as XML Schema defines it, and an error for
+- [x] **E09 Regular expressions**: `\w` as XML Schema defines it, and an error for
   Rust-only syntax.
-- [ ] **E10 Expansion cap** counted once for the whole schema, `is-a` included.
-- [ ] **E11 `pattern/@documents`** in linear time, with a benchmark.
-- [ ] **E12 Namespace scoping** in linear time, with a benchmark.
+- [x] **E10 Expansion cap** counted once for the whole schema, `is-a` included.
+- [x] **E11 `pattern/@documents`** in linear time, with a benchmark.
+- [x] **E12 Namespace scoping** in linear time, with a benchmark.
 - [ ] **E35 Saxon-HE comparisons** for each of E01 and E06 to E09.
 
 ### Third: ISO conformance and the command line

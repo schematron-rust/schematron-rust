@@ -1933,31 +1933,83 @@ fn remove_pattern_whitespace(pattern: &str) -> String {
 ///
 /// Specifically:
 /// - `\s` and `\S` expand to XML whitespace (`#x20`, `#x09`, `#x0A`, `#x0D`)
-///   instead of Unicode `White_Space` (which wrongly includes U+00A0).
+///   instead of Unicode `White_Space` (which wrongly includes U+00A0), and
+///   `\w` and `\W` to XML Schema's word characters, which leave out `_`.
+/// - Escapes, `\p{...}` names, groups and quantifiers that only Rust defines
+///   are rejected with `FORX0002`. Rust would read some of them as something
+///   else: `\p{IsGreek}` names a block, and Rust matches the script.
 /// - Character-class subtraction `[base-[sub]]` (and `[^base-[sub]]`,
 ///   including nested subtractions) translates to Rust's `[[base]--[sub]]`.
 /// - Unescaped `[` inside a class (other than `-[`), empty classes (`[]`,
-///   `[^]`), missing subtraction bases (`[-[a]]`), and `\s`/`\S` range
-///   endpoints (`[a-\s]`, `[\s-z]`) are rejected with `FORX0002`.
+///   `[^]`), missing subtraction bases (`[-[a]]`), and range endpoints that
+///   name a class (`[a-\s]`, `[\d-z]`) are rejected with `FORX0002`.
 fn translate_xpath_regex(pattern: &str) -> Result<String, String> {
     let mut out = String::with_capacity(pattern.len());
     let mut chars = pattern.chars();
     while let Some(ch) = chars.next() {
         match ch {
-            '\\' => match chars.next() {
-                Some('s') => out.push_str("[ \t\n\r]"),
-                Some('S') => out.push_str("[^ \t\n\r]"),
-                Some(other) => {
-                    out.push('\\');
-                    out.push(other);
-                }
-                None => out.push('\\'),
-            },
+            '\\' => out.push_str(&translate_escape(&mut chars)?.text),
             '[' => translate_char_class(&mut chars, &mut out)?,
+            '(' if chars.as_str().starts_with('?') && !chars.as_str().starts_with("?:") => {
+                return Err("the only group that may start with '(?' is '(?:...)'".to_string());
+            }
+            '{' if chars.as_str().starts_with(',') => {
+                return Err("a quantifier needs a minimum, as in '{0,2}'".to_string());
+            }
             other => out.push(other),
         }
     }
     Ok(out)
+}
+
+/// One escape, translated.
+struct Escape {
+    text: String,
+    /// It stands for a set of characters rather than one.
+    is_class: bool,
+}
+
+/// The general categories XML Schema names in `\p{...}` and `\P{...}`.
+const CATEGORIES: &[&str] = &[
+    "L", "Lu", "Ll", "Lt", "Lm", "Lo", "M", "Mn", "Mc", "Me", "N", "Nd", "Nl", "No", "P", "Pc",
+    "Pd", "Ps", "Pe", "Pi", "Pf", "Po", "Z", "Zs", "Zl", "Zp", "S", "Sm", "Sc", "Sk", "So", "C",
+    "Cc", "Cf", "Co", "Cn",
+];
+
+/// Translates the escape whose backslash has just been read.
+fn translate_escape(chars: &mut std::str::Chars<'_>) -> Result<Escape, String> {
+    let Some(escaped) = chars.next() else {
+        return Err("'\\' at the end escapes nothing".to_string());
+    };
+    let (text, is_class) = match escaped {
+        's' => ("[ \t\n\r]".to_string(), true),
+        'S' => ("[^ \t\n\r]".to_string(), true),
+        // XML Schema part 2, appendix F: everything but punctuation,
+        // separators and "other".
+        'w' => (r"[^\p{P}\p{Z}\p{C}]".to_string(), true),
+        'W' => (r"[\p{P}\p{Z}\p{C}]".to_string(), true),
+        'd' | 'D' => (format!("\\{escaped}"), true),
+        'p' | 'P' => {
+            let rest = chars.as_str().strip_prefix('{');
+            let Some((name, rest)) = rest.and_then(|rest| rest.split_once('}')) else {
+                return Err(format!(
+                    "\\{escaped} needs a category, as in \\{escaped}{{Lu}}"
+                ));
+            };
+            if !CATEGORIES.contains(&name) {
+                return Err(format!(
+                    "\\{escaped}{{{name}}} is not supported: only the general categories of XML \
+                     Schema are, not its blocks"
+                ));
+            }
+            *chars = rest.chars();
+            (format!("\\{escaped}{{{name}}}"), true)
+        }
+        'n' | 'r' | 't' | '\\' | '|' | '.' | '-' | '^' | '$' | '?' | '*' | '+' | '{' | '}'
+        | '(' | ')' | '[' | ']' => (format!("\\{escaped}"), false),
+        other => return Err(format!("the escape \\{other} is not supported")),
+    };
+    Ok(Escape { text, is_class })
 }
 
 /// The body of a character class translated so far, with what the next
@@ -1966,19 +2018,20 @@ fn translate_xpath_regex(pattern: &str) -> Result<String, String> {
 struct ClassBody {
     text: String,
     items: usize,
-    /// The previous item was `\s` or `\S`, which cannot start a range.
-    after_whitespace_escape: bool,
+    /// The previous item was an escape such as `\s`, which names a class and
+    /// so cannot start a range.
+    after_class_escape: bool,
     /// A `-` has opened a range whose upper endpoint has not been read yet.
     pending_range: bool,
 }
 
 impl ClassBody {
     /// Appends one complete item (a character, an escape, or a class).
-    fn push_item(&mut self, translated: &str, whitespace_escape: bool) {
+    fn push_item(&mut self, translated: &str, class_escape: bool) {
         self.text.push_str(translated);
         self.items += 1;
         self.pending_range = false;
-        self.after_whitespace_escape = whitespace_escape;
+        self.after_class_escape = class_escape;
     }
 
     /// Writes the class, with any subtraction, to `out`.
@@ -2000,8 +2053,8 @@ impl ClassBody {
     }
 }
 
-const WHITESPACE_RANGE_ENDPOINT: &str =
-    "character class escape \\s or \\S cannot be a range endpoint";
+const CLASS_RANGE_ENDPOINT: &str =
+    "an escape that names a class, such as \\s, cannot be a range endpoint";
 
 fn translate_char_class(chars: &mut std::str::Chars<'_>, out: &mut String) -> Result<(), String> {
     let negated = chars.as_str().starts_with('^');
@@ -2044,8 +2097,8 @@ fn translate_char_class(chars: &mut std::str::Chars<'_>, out: &mut String) -> Re
                     && body.items > 0
                     && !chars.as_str().starts_with(']')
                     && !chars.as_str().starts_with("-[");
-                if is_range && body.after_whitespace_escape {
-                    return Err(WHITESPACE_RANGE_ENDPOINT.to_string());
+                if is_range && body.after_class_escape {
+                    return Err(CLASS_RANGE_ENDPOINT.to_string());
                 }
                 let hyphen = if chars.as_str().starts_with('-') {
                     "\\-"
@@ -2055,20 +2108,18 @@ fn translate_char_class(chars: &mut std::str::Chars<'_>, out: &mut String) -> Re
                 if is_range {
                     body.text.push_str(hyphen);
                     body.pending_range = true;
-                    body.after_whitespace_escape = false;
+                    body.after_class_escape = false;
                 } else {
                     body.push_item(hyphen, false);
                 }
             }
-            '\\' => match chars.next() {
-                Some('s' | 'S') if body.pending_range => {
-                    return Err(WHITESPACE_RANGE_ENDPOINT.to_string());
+            '\\' => {
+                let escape = translate_escape(chars)?;
+                if escape.is_class && body.pending_range {
+                    return Err(CLASS_RANGE_ENDPOINT.to_string());
                 }
-                Some('s') => body.push_item("[ \t\n\r]", true),
-                Some('S') => body.push_item("[^ \t\n\r]", true),
-                Some(other) => body.push_item(&format!("\\{other}"), false),
-                None => body.push_item("\\", false),
-            },
+                body.push_item(&escape.text, escape.is_class);
+            }
             // Rust reserves the doubled `&&` and `~~` for class operations.
             '&' if chars.as_str().starts_with('&') => body.push_item("\\&", false),
             '~' if chars.as_str().starts_with('~') => body.push_item("\\~", false),

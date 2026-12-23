@@ -392,9 +392,9 @@ re-measure if a future change needs to ask the same question again.
 
 | File | Measures |
 |---|---|
-| `bench_xml_parse` | Parsing 10 / 1 000 / 100 000 elements; deep nesting; string values; document order |
+| `bench_xml_parse` | Parsing 10 / 1 000 / 100 000 elements; deep nesting; namespaces declared again at every level; string values; document order |
 | `bench_xpath` | Compiling expressions, evaluating them, and each axis separately |
-| `bench_validate` | Schema compilation, end-to-end validation, compile-once-validate-many, fired-rule recording, and report rendering |
+| `bench_validate` | Schema compilation, end-to-end validation, compile-once-validate-many, fired-rule recording, report rendering, and many `pattern/@documents` targets |
 | `bench_streaming` | Streaming vs. full validation throughput over a growing record count; see below for what it does *not* measure |
 
 ```sh
