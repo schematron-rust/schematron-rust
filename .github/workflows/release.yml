@@ -2,8 +2,10 @@ name: Release binaries
 
 # Builds the `schematron` command for each platform from a release tag and
 # attaches the archives to that tag's GitHub release. The Homebrew formula
-# (bin/homebrew-formula) installs these. Runs when a version tag is pushed, or
-# by hand for a tag that already exists.
+# (bin/homebrew-formula) and the winget package (bin/winget-manifest) install
+# these. Runs when a version tag is pushed, or by hand for a tag that already
+# exists. A file on a published release is never replaced, because both record
+# its checksum.
 
 on:
   push:
@@ -55,13 +57,21 @@ jobs:
           # musl: statically linked, so it runs on any distribution.
           - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
     env:
       RUSTUP_TOOLCHAIN: stable
       CARGO_PROFILE_RELEASE_STRIP: 'true'
+      # Link the C runtime in, so that Windows needs no Visual C++ package.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+      CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
       TARGET: ${{ matrix.target }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -75,21 +85,39 @@ jobs:
         run: cargo build --release --locked --manifest-path schematron-cli/Cargo.toml --target "$TARGET"
       - name: Smoke test and package
         run: |
-          bin="$PWD/schematron-cli/target/$TARGET/release/schematron"
+          case "$TARGET" in *windows*) exe=.exe ;; *) exe= ;; esac
+          bin="$PWD/schematron-cli/target/$TARGET/release/schematron$exe"
+          if grep -qai vcruntime140 "$bin"; then echo "needs the Visual C++ package"; exit 1; fi
           work=$(mktemp -d)
           printf '%s' '<schema xmlns="http://purl.oclc.org/dsdl/schematron"><pattern><rule context="order"><assert test="total">total</assert></rule></pattern></schema>' > "$work/rules.sch"
           (cd "$work" && "$bin" --version && "$bin" fake -s rules.sch -o order.xml && "$bin" -s rules.sch order.xml)
           mkdir "$work/pkg"
           cp "$bin" LICENSE.md schematron-cli/README.md "$work/pkg/"
           cp -R schematron-cli/LICENSES "$work/pkg/LICENSES"
-          archive="schematron-${TAG#v}-$TARGET.tar.gz"
-          tar -C "$work/pkg" -czf "$archive" schematron LICENSE.md README.md LICENSES
+          archive="schematron-${TAG#v}-$TARGET"
+          if [ -n "$exe" ]; then
+            archive="$archive.zip"
+            (cd "$work/pkg" && 7z a -tzip package.zip "schematron$exe" LICENSE.md README.md LICENSES)
+            mv "$work/pkg/package.zip" "$archive"
+          else
+            archive="$archive.tar.gz"
+            tar -C "$work/pkg" -czf "$archive" schematron LICENSE.md README.md LICENSES
+          fi
           echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-        run: gh release upload "$TAG" "$ARCHIVE" --repo "$REPO" --clobber
+        run: |
+          draft=$(gh release view "$TAG" --repo "$REPO" --json isDraft -q .isDraft)
+          names=$(gh release view "$TAG" --repo "$REPO" --json assets -q '.assets[].name')
+          if [ "$draft" = true ]; then
+            gh release upload "$TAG" "$ARCHIVE" --repo "$REPO" --clobber
+          elif grep -qxF "$ARCHIVE" <<< "$names"; then
+            echo "$ARCHIVE is already published; left as it is"
+          else
+            gh release upload "$TAG" "$ARCHIVE" --repo "$REPO"
+          fi
 
   publish:
     name: Publish the release
@@ -103,3 +131,42 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: gh release edit "$TAG" --repo "$REPO" --draft=false
+
+  # Installs the published files the way a Windows user would. The manifest names
+  # their public addresses, so this can only run once the release is public.
+  winget:
+    name: Test the winget package
+    needs: publish
+    runs-on: windows-latest
+    steps:
+      # Otherwise the checkout gives the shell script Windows line endings.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Write the manifest
+        shell: bash
+        run: |
+          bin/winget-manifest "$TAG" manifest
+          tail -n +1 manifest/*.yaml
+      - name: Install winget if the runner has none
+        shell: pwsh
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser
+            Repair-WinGetPackageManager -AllUsers
+          }
+          winget --version
+      - name: Validate, install and run
+        shell: pwsh
+        run: |
+          winget validate --manifest manifest --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget validate: $LASTEXITCODE" }
+          winget settings --enable LocalManifestFiles
+          winget install --manifest manifest --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget install: $LASTEXITCODE" }
+          # A new shell would read the PATH that the install changed.
+          $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'User') + ';' + [Environment]::GetEnvironmentVariable('PATH', 'Machine')
+          Get-Command schematron
+          $version = schematron --version
+          if ($version -ne "schematron $($env:TAG.TrimStart('v'))") { throw "installed: $version" }

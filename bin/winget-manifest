@@ -1,0 +1,101 @@
+#!/bin/sh
+# Write the winget manifest for a release, for the community repository
+# microsoft/winget-pkgs
+# (manifests/s/schematron-rust/schematron/VERSION/).
+#
+#   bin/winget-manifest TAG OUT [DIR]
+#
+# Writes three YAML files to OUT. The package installs the Windows archives that
+# .github/workflows/release.yml attached to TAG's GitHub release. They are
+# downloaded to compute their checksums, unless DIR already holds them.
+set -eu
+
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+  echo "usage: bin/winget-manifest TAG OUT [DIR]" >&2
+  exit 2
+fi
+
+tag=$1
+out=$2
+version=${tag#v}
+id=schematron-rust.schematron
+schema=1.28.0
+repo="https://github.com/schematron-rust/schematron-rust"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+dir=${3:-$work}
+
+# One installer entry for the given winget architecture and Rust target.
+installer_for() {
+  archive="schematron-$version-$2.zip"
+  url="$repo/releases/download/$tag/$archive"
+  if [ ! -f "$dir/$archive" ]; then
+    curl -fsSL -o "$dir/$archive" "$url"
+  fi
+  sum=$(shasum -a 256 "$dir/$archive" | cut -d ' ' -f 1 | tr '[:lower:]' '[:upper:]')
+  printf -- '- Architecture: %s\n  InstallerUrl: %s\n  InstallerSha256: %s' "$1" "$url" "$sum"
+}
+
+# Assigned first, so that a missing archive stops the script.
+x64=$(installer_for x64 x86_64-pc-windows-msvc)
+arm64=$(installer_for arm64 aarch64-pc-windows-msvc)
+
+mkdir -p "$out"
+
+cat > "$out/$id.yaml" <<EOF
+# yaml-language-server: \$schema=https://aka.ms/winget-manifest.version.$schema.schema.json
+
+PackageIdentifier: $id
+PackageVersion: $version
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: $schema
+EOF
+
+cat > "$out/$id.installer.yaml" <<EOF
+# yaml-language-server: \$schema=https://aka.ms/winget-manifest.installer.$schema.schema.json
+
+PackageIdentifier: $id
+PackageVersion: $version
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: schematron.exe
+  PortableCommandAlias: schematron
+Commands:
+- schematron
+Installers:
+$x64
+$arm64
+ManifestType: installer
+ManifestVersion: $schema
+EOF
+
+cat > "$out/$id.locale.en-US.yaml" <<EOF
+# yaml-language-server: \$schema=https://aka.ms/winget-manifest.defaultLocale.$schema.schema.json
+
+PackageIdentifier: $id
+PackageVersion: $version
+PackageLocale: en-US
+Publisher: schematron-rust
+PublisherUrl: https://schematron-rust.github.io
+PublisherSupportUrl: $repo/issues
+PackageName: schematron
+PackageUrl: $repo
+License: MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-SA-4.0
+LicenseUrl: $repo/blob/$tag/LICENSE.md
+ShortDescription: Validate XML against Schematron schemas and generate fake documents.
+Moniker: schematron
+Tags:
+- cli
+- iso-19757-3
+- schematron
+- svrl
+- validation
+- xml
+- xpath
+ReleaseNotesUrl: $repo/releases/tag/$tag
+ManifestType: defaultLocale
+ManifestVersion: $schema
+EOF
