@@ -58,7 +58,7 @@ fails without the change, the specification matches the code, and the
   cannot be read; exit 4.
 - [x] **E17 `fake`** recovers when a trial value makes an expression raise.
 - [x] **E18 `--flag`** documentation covers assertions with no flag.
-- [ ] **E19 WebAssembly**: validation without a clock works, or the website claim
+- [x] **E19 WebAssembly**: validation without a clock works, or the website claim
   is qualified.
 - [x] **E26 Panics** in `fake` and on a closed stderr.
 - [x] **E27 `fake` names and escapes**: EQNames, attribute contexts, line breaks
@@ -66,18 +66,18 @@ fails without the change, the specification matches the code, and the
 
 ### Fourth: tests, CI and project
 
-- [ ] **E20 Coverage** of at least 99% for `schematron-cli`, `schematron-fake` and
+- [x] **E20 Coverage** of at least 99% for `schematron-cli`, `schematron-fake` and
   the `schematron` binary, held by CI. They were at 98.91%, 89.43% and 0% of
   lines.
-- [ ] **E21 Feature and package tests**: `schematron` with `fake`, no default
+- [x] **E21 Feature and package tests**: `schematron` with `fake`, no default
   features, and the archives of all four crates.
-- [ ] **E22 Contributor gate** runs where the code is, in `CONTRIBUTING.md`, the
+- [x] **E22 Contributor gate** runs where the code is, in `CONTRIBUTING.md`, the
   maintainer skill and `schematron/README.md`.
 - [x] **E23 crates.io links**: set `repository` to the plain URL before the next
   release.
 - [ ] **E24 GitHub settings** (maintainer): Dependabot alerts, secret scanning and
   required checks on `main`.
-- [ ] **E25 Toolchain on `PATH`**: the coverage and MSRV scripts work, or explain
+- [x] **E25 Toolchain on `PATH`**: the coverage and MSRV scripts work, or explain
   themselves, when Homebrew's `cargo` comes first.
 - [ ] **E31 Release workflow**: compare the tag with the crate version, and
   require a green commit. It already overwrites drafts only.

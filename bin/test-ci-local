@@ -69,6 +69,7 @@ assert_contains "$list_fast" "cargo doc --no-deps --all-features" "fast list doc
 
 list_full=$("$repo_root/bin/ci-local" --full --list)
 assert_contains "$list_full" "bin/test-packaged-features" "full list packaged features"
+assert_contains "$list_full" "bin/test-wasm" "full list WebAssembly"
 assert_contains "$list_full" "site check, build, and Playwright tests" "full list site"
 
 if "$repo_root/bin/ci-local" --smoke --fast --list >/dev/null 2>&1; then

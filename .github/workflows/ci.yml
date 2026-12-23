@@ -42,6 +42,7 @@ jobs:
         with:
           toolchain: stable
           components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
 
       # First, because it is the fastest to fail and needs no build.
       - name: Format
@@ -69,6 +70,9 @@ jobs:
 
       - name: Test packaged features
         run: python3 ../bin/test-packaged-features
+
+      - name: Validate in WebAssembly
+        run: python3 ../bin/test-wasm
 
       - name: Clippy
         run: cargo clippy --all-targets --all-features -- -D warnings
@@ -105,9 +109,11 @@ jobs:
         with:
           workspaces: ${{ matrix.crate }}
       - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
-      - run: cargo doc --locked --no-deps
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo clippy --locked --all-targets --no-default-features -- -D warnings
+      - run: cargo test --locked --all-features
+      - run: cargo test --locked --no-default-features
+      - run: cargo doc --locked --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -192,7 +198,7 @@ jobs:
           SCHEMATRON_SAXON: ${{ runner.temp }}/saxon
 
   coverage:
-    name: Coverage (100% of merged source)
+    name: Coverage (100% of the core, 99% of lines of the rest)
     runs-on: ubuntu-latest
     env:
       RUSTUP_TOOLCHAIN: stable
@@ -207,7 +213,11 @@ jobs:
           tool: cargo-llvm-cov
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: schematron-core
+          workspaces: |
+            schematron-core
+            schematron-fake
+            schematron-cli
+            schematron
       - run: bin/test-coverage
 
   msrv:

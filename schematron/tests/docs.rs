@@ -280,8 +280,8 @@ fn agent_skills_agree_with_cargo_toml() {
         "schematron-rust-maintainer-skill/SKILL.md should name version {version} and MSRV {msrv}"
     );
     assert!(
-        maintainer_skill.contains(&format!("cargo +{msrv} test")),
-        "schematron-rust-maintainer-skill/SKILL.md does not list `cargo +{msrv} test`"
+        maintainer_skill.contains(&format!("the MSRV boundary, Rust {msrv}\n")),
+        "schematron-rust-maintainer-skill/SKILL.md does not give {msrv} as the MSRV boundary"
     );
 }
 
@@ -364,23 +364,23 @@ fn every_documented_toolchain_pin_is_the_declared_msrv() {
     for file in documentation_files() {
         let source = fs::read_to_string(&file).expect("documentation should be readable");
         for (index, line) in source.lines().enumerate() {
-            // Find `cargo +<version>` and check the version, ignoring
-            // `+nightly` and `+stable`, which are not pins.
-            let mut rest = line;
-            while let Some(at) = rest.find("cargo +") {
-                let after = &rest[at + "cargo +".len()..];
-                let end = after
-                    .find(|c: char| !c.is_ascii_digit() && c != '.')
-                    .unwrap_or(after.len());
-                let version = &after[..end];
-                if !version.is_empty() && version != msrv {
-                    stale.push(format!(
-                        "{}:{}: pins {version}, but Cargo.toml declares {msrv}",
-                        file.display(),
-                        index + 1
-                    ));
+            // Find `cargo +<version>`, or the words that describe the MSRV
+            // script, and check the version, ignoring `+nightly` and
+            // `+stable`, which are not pins.
+            for marker in ["cargo +", "MSRV boundary, Rust "] {
+                for after in line.split(marker).skip(1) {
+                    let end = after
+                        .find(|c: char| !c.is_ascii_digit() && c != '.')
+                        .unwrap_or(after.len());
+                    let version = &after[..end];
+                    if !version.is_empty() && version != msrv {
+                        stale.push(format!(
+                            "{}:{}: pins {version}, but Cargo.toml declares {msrv}",
+                            file.display(),
+                            index + 1
+                        ));
+                    }
                 }
-                rest = &after[end..];
             }
         }
     }

@@ -24,9 +24,11 @@ Assertions use the `assertables` crate, matching the house style of the
 sibling SixArm crates.
 
 Coverage is a regression gate, not a substitute for the semantic layers
-above. The complete all-feature suite must cover every function and every
-merged executable Rust source region. CI and `make test-coverage` both run
-`bin/test-coverage` and require exact (100%) source coverage. Tests added to
+above. The complete all-feature suite of `schematron-core` must cover every
+function and every merged executable Rust source region. The suites of
+`schematron-fake`, `schematron-cli` and `schematron` must cover 99% of their
+own crate's lines. CI and `make test-coverage` both run `bin/test-coverage`,
+which measures all four. Tests added to
 preserve the threshold must assert observable behaviour or an invariant
 rather than merely execute a line.
 
@@ -476,15 +478,15 @@ Linux, macOS and Windows CI run the locked all-feature suite. The CLI file
 encoding test uses a Unicode directory with spaces and checks identical
 SVRL for UTF-8 and BOM-marked UTF-16 in either byte order.
 
-From the monorepo root, `python3 bin/test-packaged-features` builds the
-crate archive, extracts it, and validates a packaged example from a fresh
-downstream application. It checks default, minimal, serde-only and CLI-only
-features, plus the default and CLI-only binaries.
+From the monorepo root, `python3 bin/test-packaged-features` copies the files
+that each crate's package holds, and validates an example from a fresh
+downstream application of `schematron`. It checks no features, `serde`, `cli`,
+`fake`, and all three, and the command that `schematron` and `schematron-cli`
+install, with and without `serde`. Only `schematron-core` is archived for real:
+the archives of the others need a published version of the crates below them.
 
-Open work ([E20, E21](../../../tasks.md#audit-2026-12-22)): since the split into
-four crates, that script packages only `schematron-core`, so the CLI-only
-features and the binaries are not tested from an archive. The coverage gate also
-covers only `schematron-core`.
+`python3 bin/test-wasm` runs a validation on `wasm32-unknown-unknown` in Node.js,
+where there is neither a clock nor threads.
 
 ## Commands
 

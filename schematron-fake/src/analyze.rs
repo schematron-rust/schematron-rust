@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use schematron_core::schema::{Content, LetValue, Ns, Pattern, Rule};
+use schematron_core::schema::{Content, Let, LetValue, Ns, Pattern, Rule};
 use schematron_core::xpath::{
     format_number, parse, Axis, BinaryOp, Expr, NameTest, NodeTest, PathExpr, PathStart, TypeOp,
 };
@@ -11,6 +11,9 @@ use schematron_core::xpath::{
 ///
 /// The element is empty for the context `@x`, an attribute of any element.
 pub(crate) type Slot = (String, Option<String>);
+
+/// The variables of a rule and what they are bound to, in order.
+pub(crate) type Bindings = Vec<(String, Expr)>;
 
 const NUMBERS: &[&str] = &["1", "7", "42"];
 
@@ -35,6 +38,10 @@ pub(crate) struct Model {
     pub repeated: BTreeSet<String>,
     /// Elements an absolute context such as `/order` requires at the root.
     pub absolute: BTreeSet<String>,
+    /// The variables each rule sees, by the text of its context.
+    pub bindings: BTreeMap<String, Bindings>,
+    /// The ones for the rule being read.
+    bound: Bindings,
     /// Attributes that a context such as `@x` names without an element.
     pub loose: BTreeSet<String>,
     /// The namespaces to declare: the schema's own, and those that only a
@@ -105,22 +112,32 @@ impl Model {
         }
     }
 
-    pub(crate) fn read_pattern(&mut self, pattern: &Pattern) {
-        for rule in &pattern.rules {
-            self.read_rule(rule);
+    /// Reads `pattern`, whose rules also see the variables in `outer`.
+    pub(crate) fn read_pattern(&mut self, pattern: &Pattern, outer: &[Let]) {
+        // A path in these starts somewhere else, so only constants help.
+        let constants: Bindings = outer
+            .iter()
+            .chain(&pattern.lets)
+            .filter_map(bound)
+            .filter(|(_, expression)| literal(expression, &[]).is_some())
+            .collect();
+        let rules = pattern.rules.iter();
+        for (rule, context) in rules.filter_map(|rule| Some((rule, rule.context.as_ref()?))) {
+            self.bound.clone_from(&constants);
+            self.bound.extend(rule.lets.iter().filter_map(bound));
+            self.read_rule(rule, context);
+            self.bindings
+                .entry(context.clone())
+                .or_insert_with(|| self.bound.clone());
         }
     }
 
-    fn read_rule(&mut self, rule: &Rule) {
-        let Some(context) = rule.context.as_deref().and_then(|c| parse(c).ok()) else {
-            return;
-        };
-        for matched in self.read_context(&context) {
-            let context = Some(&matched);
-            for binding in &rule.lets {
-                if let LetValue::Expression(source) = &binding.value {
-                    self.read_source(source, context);
-                }
+    fn read_rule(&mut self, rule: &Rule, context: &str) {
+        let context = parse(context).map(|context| self.read_context(&context));
+        for matched in context.unwrap_or_default() {
+            let context = matched.as_ref();
+            for (_, value) in rule.lets.iter().filter_map(bound) {
+                self.walk(&value, context);
             }
             for assertion in rule.assertions() {
                 self.read_source(&assertion.test, context);
@@ -139,14 +156,16 @@ impl Model {
         }
     }
 
-    /// Records a match pattern's nesting and returns the nodes it matches.
-    fn read_context(&mut self, context: &Expr) -> Vec<Slot> {
+    /// Records a match pattern's nesting and returns the nodes it matches:
+    /// `None` for `/`, the document itself.
+    fn read_context(&mut self, context: &Expr) -> Vec<Option<Slot>> {
         match context {
             Expr::Binary(BinaryOp::Union, left, right) => {
                 let mut matched = self.read_context(left);
                 matched.extend(self.read_context(right));
                 matched
             }
+            Expr::Path(path) if path.steps.is_empty() => vec![None],
             Expr::Path(path) => {
                 let mut current: Option<Slot> = None;
                 for step in &path.steps {
@@ -177,10 +196,8 @@ impl Model {
                             self.loose.insert(name.clone());
                             (String::new(), Some(name))
                         }
-                        (_, other) => {
-                            current = other;
-                            continue;
-                        }
+                        // Not a match pattern.
+                        _ => return Vec::new(),
                     };
                     let mut fixed = Vec::new();
                     for predicate in &step.predicates {
@@ -194,7 +211,7 @@ impl Model {
                     }
                     current = Some(next);
                 }
-                current.into_iter().collect()
+                current.map(Some).into_iter().collect()
             }
             _ => Vec::new(),
         }
@@ -215,16 +232,18 @@ impl Model {
     /// Follows a path from `context`, recording what it names, and says where
     /// its value lives.
     fn path(&mut self, path: &PathExpr, context: Option<&Slot>) -> Option<Slot> {
-        let mut current = match &path.start {
-            PathStart::Context => context.cloned(),
-            PathStart::Root => None,
-            PathStart::Expr(start, predicates) => {
-                self.walk(start, context);
-                for predicate in predicates {
-                    self.walk(predicate, context);
-                }
-                return None;
+        let path = &if let PathStart::Expr(start, predicates) = &path.start {
+            self.walk(start, context);
+            for predicate in predicates {
+                self.walk(predicate, context);
             }
+            flatten(path, &self.bound)?
+        } else {
+            path.clone()
+        };
+        let mut current = match path.start {
+            PathStart::Root => None,
+            _ => context.cloned(),
         };
         for step in &path.steps {
             let name = match &step.node_test {
@@ -308,18 +327,31 @@ impl Model {
                 self.walk(then_branch, context);
                 self.walk(else_branch, context);
             }
-            Expr::Range(a, b)
-            | Expr::For {
-                input: a, body: b, ..
+            Expr::Range(from, to) => {
+                self.walk(from, context);
+                self.walk(to, context);
+            }
+            Expr::For {
+                variable,
+                input,
+                body,
             }
             | Expr::Let {
-                value: a, body: b, ..
+                variable,
+                value: input,
+                body,
             }
             | Expr::Quantified {
-                input: a, test: b, ..
+                variable,
+                input,
+                test: body,
+                ..
             } => {
-                self.walk(a, context);
-                self.walk(b, context);
+                self.walk(input, context);
+                self.bound
+                    .push((variable.to_string(), input.as_ref().clone()));
+                self.walk(body, context);
+                self.bound.pop();
             }
             _ => {}
         }
@@ -344,7 +376,8 @@ impl Model {
 
     /// The slot an operand reads, looking through conversion functions.
     fn slot(&mut self, expression: &Expr, context: Option<&Slot>) -> Option<Slot> {
-        self.path(target_path(expression)?, context)
+        let path = target_path(expression, &self.bound)?;
+        self.path(&path, context)
     }
 
     fn compare(&mut self, op: BinaryOp, side: &Expr, other: &Expr, context: Option<&Slot>) {
@@ -362,7 +395,7 @@ impl Model {
             };
             self.typed(&slot, examples);
         }
-        let Some(literal) = literal(other) else {
+        let Some(literal) = literal(other, &self.bound) else {
             return;
         };
         if let Expr::Function { name, args } = side {
@@ -423,40 +456,78 @@ impl Model {
     }
 }
 
-/// The path an operand reads: itself, or the argument of a conversion.
-pub(crate) fn target_path(expression: &Expr) -> Option<&PathExpr> {
+/// A `let` whose value is an expression.
+fn bound(binding: &Let) -> Option<(String, Expr)> {
+    match &binding.value {
+        LetValue::Expression(source) => Some((binding.name.clone(), parse(source).ok()?)),
+        LetValue::Content(_) => None,
+    }
+}
+
+/// What a variable is bound to, and the bindings that value can use.
+pub(crate) fn resolve<'a>(
+    name: &NameTest,
+    bindings: &'a [(String, Expr)],
+) -> Option<(&'a Expr, &'a [(String, Expr)])> {
+    let name = name.to_string();
+    let index = bindings.iter().rposition(|(bound, _)| *bound == name)?;
+    Some((&bindings[index].1, &bindings[..index]))
+}
+
+/// `path` from the context or the root: `$l/@n` is `line/@n` when `$l` is bound
+/// to `line`, and so is `(line)[1]/@n`.
+pub(crate) fn flatten(path: &PathExpr, bindings: &[(String, Expr)]) -> Option<PathExpr> {
+    let PathStart::Expr(start, _) = &path.start else {
+        return Some(path.clone());
+    };
+    let mut whole = target_path(start, bindings)?;
+    whole.steps.extend(path.steps.iter().cloned());
+    Some(whole)
+}
+
+/// The path an operand reads: itself, what a variable is bound to, or the
+/// argument of a conversion.
+pub(crate) fn target_path(expression: &Expr, bindings: &[(String, Expr)]) -> Option<PathExpr> {
     match expression {
-        Expr::Path(path) => Some(path),
+        Expr::Path(path) => flatten(path, bindings),
         Expr::Function { name, args }
             if matches!(
                 name.as_str(),
-                "number" | "string" | "data" | "normalize-space"
+                "number" | "string" | "data" | "normalize-space" | "xs:string"
             ) || !cast_examples(name).is_empty() =>
         {
-            args.first().and_then(target_path)
+            target_path(args.first()?, bindings)
         }
         Expr::TypeOp {
             op: TypeOp::CastAs | TypeOp::TreatAs,
             value,
             ..
-        } => target_path(value),
+        } => target_path(value, bindings),
+        Expr::Variable(name) => {
+            let (value, earlier) = resolve(name, bindings)?;
+            target_path(value, earlier)
+        }
         _ => None,
     }
 }
 
 /// The text of a literal, or of one in a cast such as `xs:date('2024-01-31')`.
-fn literal(expression: &Expr) -> Option<String> {
+fn literal(expression: &Expr, bindings: &[(String, Expr)]) -> Option<String> {
     match expression {
         Expr::Literal(text) => Some(text.clone()),
         Expr::Number(number, _) => Some(format_number(*number)),
         Expr::Function { name, args } if !cast_examples(name).is_empty() => {
-            args.first().and_then(literal)
+            literal(args.first()?, bindings)
         }
         Expr::TypeOp {
             op: TypeOp::CastAs,
             value,
             ..
-        } => literal(value),
+        } => literal(value, bindings),
+        Expr::Variable(name) => {
+            let (value, earlier) = resolve(name, bindings)?;
+            literal(value, earlier)
+        }
         _ => None,
     }
 }

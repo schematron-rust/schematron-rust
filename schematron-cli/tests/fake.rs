@@ -85,5 +85,36 @@ fn fake_reports_usage_schema_and_unsatisfiable_errors() {
         "no invalid document may be written"
     );
     assert_contains!(String::from_utf8_lossy(&never.stderr), "never");
+
+    // The rules can be met, but the phase does not exist.
+    let unknown = run(&["fake", "-s", &invoice(), "-p", "no-such-phase"]);
+    assert_eq!(unknown.status.code(), Some(3), "{unknown:?}");
+    // A file is where the directory, or a document's directory, should be.
+    let inside = schema.join("inside").display().to_string();
+    for option in ["--output-dir", "--output"] {
+        let blocked = run(&["fake", "-s", &invoice(), option, &inside]);
+        assert_eq!(blocked.status.code(), Some(2), "{blocked:?}");
+        assert_contains!(String::from_utf8_lossy(&blocked.stderr), "inside");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_rule_that_matched_nothing_is_named_on_standard_error() {
+    let dir = scratch("unfired");
+    std::fs::create_dir_all(&dir).unwrap();
+    let schema = dir.join("unfired.sch");
+    std::fs::write(
+        &schema,
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron"><pattern>
+             <rule context="a"><assert test="@b">m</assert></rule>
+             <rule context="a[@c]"><assert test="@d">m</assert></rule>
+           </pattern></schema>"#,
+    )
+    .unwrap();
+    let made = run(&["fake", "-s", &schema.display().to_string()]);
+    assert_eq!(made.status.code(), Some(0), "{made:?}");
+    let note = "note: no node matched the rule context(s) a[@c]";
+    assert_contains!(String::from_utf8_lossy(&made.stderr), note);
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -44,8 +44,12 @@ only `xslt2` and `xslt3` schemas.
 - `schematron fake` satisfies more schemas: those that cast a value, as in
   `xs:date(@d)`, which ended in exit code 3, and those with contexts such as
   `line/@qty` and `Q{uri}name`. When every attempt raises an error, the exit
-  code is 1. The same seed gives a different document than before for some
-  schemas.
+  code is 1. It also follows `let` variables, `some` and `every`, and rules on
+  `/`, which it could not build a document for. The same seed gives a different
+  document than before for some schemas.
+- Validation works on `wasm32-unknown-unknown`, WebAssembly in a browser. Every
+  run panicked there, because it read the system clock. `current-date()` and its
+  companions need `ValidateOptions::with_current_time` on that target.
 - The command no longer panics when nothing reads its standard error, nor
   `schematron fake` on a very large `string-length()` limit.
 - Validating many `pattern/@documents` targets, and parsing XML that declares

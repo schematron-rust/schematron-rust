@@ -191,7 +191,8 @@ cargo +1.98 test --all-features               # the MSRV boundary
   `schematron/deny.toml` and `schematron/fuzz/deny.toml`.
 - **Exact merged source coverage (`cargo llvm-cov`)** enforced via
   `bin/test-coverage` requires 100% function and merged executable region
-  coverage across the complete all-feature Rust suite.
+  coverage of `schematron-core` across its complete all-feature suite, and 99%
+  of the lines of the other three crates.
 - **Criterion benchmarks**, run against a saved baseline before a release,
   so a performance claim is a measurement rather than an impression.
 - **CI runs the crate, MSRV, and site jobs on every push and pull request**

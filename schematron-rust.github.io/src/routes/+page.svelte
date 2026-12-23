@@ -261,7 +261,8 @@ schematron fake -s rules.sch    # a document that satisfies it`}</code></CodeBlo
     <p>
       No. That is the point of the crate. It is pure Rust with no
       <code>unsafe</code>, so it builds wherever <code>cargo</code> does —
-      including <code>musl</code> static builds, cross-compiles, and WebAssembly.
+      including <code>musl</code> static builds, cross-compiles, and WebAssembly
+      (in a browser, <code>current-date()</code> needs the time from your code).
     </p>
   </Details>
 

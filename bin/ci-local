@@ -16,7 +16,7 @@ Modes (mutually exclusive; default is --smoke):
                    no-default-features tests (nextest ci + doctests), fuzz check,
                    and warning-free cargo doc
   --full           Everything in --fast plus release check, bin/test-packaged-features,
-                   and website check/build/tests (when pnpm dependencies exist)
+                   bin/test-wasm (when its target is installed), and website check/build/tests (when pnpm dependencies exist)
 
 Flags:
   --list           Print planned steps without running them
@@ -171,7 +171,7 @@ check_scripts_syntax() {
     bash -n "$repo_root/bin/make-ci-minimum-supported-rust-version" || return 1
   fi
   if command -v python3 >/dev/null 2>&1; then
-    for py in "$repo_root/bin/test-coverage" "$repo_root/bin/test-packaged-features"; do
+    for py in "$repo_root/bin/test-coverage" "$repo_root/bin/test-packaged-features" "$repo_root/bin/test-wasm" "$repo_root/bin/_toolchain.py"; do
       [ -f "$py" ] || continue
       python3 - "$py" <<'PY' || return 1
 import ast, pathlib, sys
@@ -395,15 +395,17 @@ run_tool_crates() {
     [ -d "$repo_root/$tool" ] || continue
     (cd "$repo_root/$tool" &&
       cargo fmt --check &&
-      cargo clippy --locked --all-targets -- -D warnings &&
-      cargo test --locked) || return 1
+      cargo clippy --locked --all-targets --all-features -- -D warnings &&
+      cargo clippy --locked --all-targets --no-default-features -- -D warnings &&
+      cargo test --locked --all-features &&
+      cargo test --locked --no-default-features) || return 1
   done
 }
 
 run_tool_crate_docs() {
   for tool in schematron-fake schematron-cli schematron; do
     [ -d "$repo_root/$tool" ] || continue
-    (cd "$repo_root/$tool" && RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps) || return 1
+    (cd "$repo_root/$tool" && RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features) || return 1
   done
 }
 
@@ -421,6 +423,15 @@ run_release_check() {
 
 run_packaged_features() {
   python3 "$repo_root/bin/test-packaged-features"
+}
+
+run_wasm() {
+  if ! command -v node >/dev/null 2>&1 ||
+    [ ! -d "$(cd "$crate_dir" && rustc --print sysroot)/lib/rustlib/wasm32-unknown-unknown" ]; then
+    echo "skipping WebAssembly (needs node, and: rustup target add wasm32-unknown-unknown)"
+    return 0
+  fi
+  python3 "$repo_root/bin/test-wasm"
 }
 
 run_site_check() {
@@ -524,6 +535,7 @@ case "$mode" in
     run_step "RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --all-features" run_cargo_doc
     run_step "cargo check --release --locked --all-features (schematron-core)" run_release_check
     run_step "python3 bin/test-packaged-features" run_packaged_features
+    run_step "python3 bin/test-wasm" run_wasm
     run_step "site check, build, and Playwright tests" run_site_build_and_test
     ;;
 esac

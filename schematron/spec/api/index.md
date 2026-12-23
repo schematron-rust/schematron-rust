@@ -107,8 +107,8 @@ byte order. Relative references retain their including file as the base.
 | `max_failures` | none | Stop after N failed assertions (must be at least 1; 0 is rejected as `Error::InvalidOption`) |
 | `failure_flags` | empty | When not empty, only failed assertions whose effective flag (the assertion's own, or else its rule's) is in the list count toward `max_failures`. Other findings are still reported. |
 | `record_fired_rules` | `true` | Set false to skip bookkeeping for rules that found nothing |
-| `parallel_patterns` | `false` | Evaluate patterns on separate threads; the report is unchanged. See [validation/](../validation/index.md) |
-| `current_time` | system clock, read once | The instant `current-date()` reports. Set it to make a run with date rules reproducible |
+| `parallel_patterns` | `false` | Evaluate patterns on separate threads; the report is unchanged. Ignored on `wasm32-unknown-unknown`, which has none. See [validation/](../validation/index.md) |
+| `current_time` | system clock, read once | The instant `current-date()` reports. Set it to make a run with date rules reproducible, and for date rules on `wasm32-unknown-unknown`, which has no clock |
 | `implicit_timezone` | UTC | The timezone a date with no offset is read as being in. See [xpath2/](../xpath2/index.md) |
 
 `PhaseSelection::from("#ALL")`, `from("#DEFAULT")`, and `from("my-phase")` all

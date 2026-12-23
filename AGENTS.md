@@ -31,7 +31,7 @@ Run `bin/install-hooks` (or `make install-hooks`) once per clone so `git push` r
 | `bin/ci-local --smoke` / `make smoke` | Fast fail-fast gate: docs/links/`llms.*` checks, `bin/test-ci-local`, `cargo fmt --check`, single-pass `clippy`, and `nextest --profile smoke --lib` |
 | `bin/ci-local --changed [BASE]` / `make test-changed` | Scope-aware gate via `bin/ci-changes` (docs/site-only runs 0 Cargo invocations) |
 | `bin/ci-local --fast` / `make ci-fast` | Full Rust local matrix (`--all-features` + `--no-default-features` nextest + doctests, `fuzz/` check, `cargo doc`) |
-| `bin/ci-local --full` | Adds `--release` check, `bin/test-packaged-features`, and site `pnpm` checks |
+| `bin/ci-local --full` | Adds `--release` check, `bin/test-packaged-features`, `bin/test-wasm`, and site `pnpm` checks |
 | `bin/test-ci-local` / `make test-ci-local` | Self-tests for `bin/ci-changes`, `bin/ci-local`, and 4-mirror `pre-push` deduplication |
-| `make test-coverage` | Exact 100% merged source coverage via `bin/test-coverage` |
+| `make test-coverage` | Coverage via `bin/test-coverage [CRATE ...]`: exactly 100% of merged source for `schematron-core`, at least 99% of lines for the other three |
 | `make ci-minimum-supported-rust-version` | MSRV (`1.98`) and `N-1` verification |

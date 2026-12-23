@@ -54,7 +54,7 @@ neither `--changed` nor `--smoke` runs it. `--fast` and CI do.
 - `--changed [BASE]`: queries `bin/ci-changes` and runs only the gates required for changed scopes.
 - Every mode that runs Rust checks also runs `fmt`, `clippy` and tests for `schematron-cli` and `schematron-fake`; `--fast` and `--full` add their warning-free docs.
 - `--fast`: `--smoke` checks plus `cargo clippy --all-targets --all-features -- -D warnings`, `cargo nextest run --profile ci` + `cargo test --doc` across both `--all-features` and `--no-default-features`, `cargo check --locked --bins --manifest-path fuzz/Cargo.toml`, and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features`.
-- `--full`: `--fast` plus `cargo check --release --locked --all-features`, `python3 bin/test-packaged-features`, and `schematron-rust.github.io` `pnpm check`, `pnpm build`, and `pnpm test` when `pnpm` dependencies are installed.
+- `--full`: `--fast` plus `cargo check --release --locked --all-features`, `python3 bin/test-packaged-features`, `python3 bin/test-wasm` (skipped without its Rust target or Node.js), and `schematron-rust.github.io` `pnpm check`, `pnpm build`, and `pnpm test` when `pnpm` dependencies are installed.
 - `--list` prints the execution plan without running checks; `--keep-going` reports all step failures before exiting non-zero.
 - Clean-room sanitization unsets `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, and any `CARGO_TARGET_*_RUNNER` referencing `kache` unless `CI_KEEP_CACHE=1`.
 
@@ -106,7 +106,7 @@ To keep `--smoke` under a few seconds locally, the following remain in `--fast`,
 | Check | Where it runs |
 |---|---|
 | Integration suite (`tests/main.rs`), doctests, `--no-default-features`, `fuzz/` check, `cargo doc` | `bin/ci-local --fast`, CI `crate` job |
-| `--release` check, `bin/test-packaged-features`, full `pnpm` site build + Playwright | `bin/ci-local --full`, CI `crate` / `site` jobs |
+| `--release` check, `bin/test-packaged-features`, `bin/test-wasm`, full `pnpm` site build + Playwright | `bin/ci-local --full`, CI `crate` / `site` jobs |
 | `cargo deny check` | CI `dependencies` job |
 | Cross-OS (`macos-latest`, `windows-latest`) | CI `native` job |
 | Differential (`xsltproc` ISO skeleton + Saxon-HE) | CI `differential` job |

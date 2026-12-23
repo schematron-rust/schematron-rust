@@ -20,11 +20,16 @@ impl Node {
         }
     }
 
-    /// The node at `address`, a list of child indexes from this one.
-    pub(crate) fn at_mut(&mut self, address: &[usize]) -> Option<&mut Node> {
-        address
-            .iter()
-            .try_fold(self, |node, &index| node.children.get_mut(index))
+    /// The node at `address`, a list of child indexes from this one. An index
+    /// with no child stays where it is.
+    pub(crate) fn at_mut(&mut self, address: &[usize]) -> &mut Node {
+        address.iter().fold(self, |node, &index| {
+            if index < node.children.len() {
+                &mut node.children[index]
+            } else {
+                node
+            }
+        })
     }
 
     /// Every node's address, this one first.

@@ -1,74 +1,90 @@
 #!/usr/bin/env python3
-"""Run the complete Rust suite and require exact merged source coverage."""
+"""Run every crate's tests with coverage, and require enough of it.
+
+schematron-core must have every function and every merged region exercised. The
+other three crates must have LINES percent of their lines exercised.
+
+Usage: bin/test-coverage [CRATE ...]
+"""
 
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
+from _toolchain import environment, repository
 
-repository = Path(__file__).resolve().parents[1]
-crate = repository / "schematron-core"
+LINES = 99.0
+CRATES = ["schematron-core", "schematron-fake", "schematron-cli", "schematron"]
 
-with tempfile.TemporaryDirectory(prefix="schematron-coverage-") as temporary:
-    report = Path(temporary) / "coverage.json"
-    subprocess.run(
-        [
-            "cargo",
-            "llvm-cov",
-            "--locked",
-            "--all-features",
-            "--json",
-            "--output-path",
-            str(report),
-        ],
-        cwd=crate,
-        # A caching compiler wrapper (sccache, kache, ...) can remap source
-        # paths, which hides tests/ from llvm-cov's default filter and counts
-        # test helpers as uncovered library code.
-        env={**os.environ, "RUSTC_WRAPPER": ""},
-        check=True,
-    )
-    coverage = json.loads(report.read_text(encoding="utf-8"))
 
-data = coverage["data"]
-if len(data) != 1:
-    raise SystemExit(f"Expected one coverage data set, found {len(data)}")
+def measure(crate: str) -> list[dict]:
+    """The coverage of each source file of `crate`, as LLVM reports it."""
+    # A target directory for each crate: in a shared one, another crate's test
+    # programs are counted too, and what they do not call looks untested.
+    target = Path(os.environ.get("CARGO_TARGET_DIR", repository / crate / "target"))
+    with tempfile.TemporaryDirectory(prefix="schematron-coverage-") as temporary:
+        report = Path(temporary) / "coverage.json"
+        subprocess.run(
+            ["cargo", "llvm-cov", "--locked", "--all-features", "--json", "--output-path", str(report)],
+            cwd=repository / crate,
+            env=environment(CARGO_LLVM_COV_TARGET_DIR=str(target.absolute() / f"coverage-{crate}")),
+            check=True,
+        )
+        data = json.loads(report.read_text(encoding="utf-8"))["data"]
+    if len(data) != 1:
+        raise SystemExit(f"Expected one coverage data set, found {len(data)}")
+    source = repository / crate / "src"
+    files = [file for file in data[0]["files"] if Path(file["filename"]).is_relative_to(source)]
+    if not files:
+        raise SystemExit(f"Coverage failed: LLVM reported no source files of {crate}")
+    return files
 
-totals = data[0]["totals"]
-functions = totals["functions"]
-if functions["covered"] != functions["count"]:
-    missing = functions["count"] - functions["covered"]
-    raise SystemExit(f"Coverage failed: {missing} function(s) were not exercised")
 
-regions = 0
-uncovered: list[str] = []
-for source in data[0]["files"]:
-    filename = Path(source["filename"])
-    try:
-        display_name = filename.relative_to(repository)
-    except ValueError:
-        display_name = filename
-    for segment in source["segments"]:
-        line, column, count, has_count, is_region_entry, _is_gap = segment
-        if not has_count or not is_region_entry:
-            continue
-        regions += 1
+def total(files: list[dict], kind: str) -> tuple[int, int]:
+    summaries = [file["summary"][kind] for file in files]
+    return sum(s["covered"] for s in summaries), sum(s["count"] for s in summaries)
+
+
+def regions(files: list[dict]) -> tuple[int, list[str]]:
+    """How many merged regions there are, and where the unexercised ones are."""
+    count = 0
+    missing = []
+    for file in files:
+        name = Path(file["filename"]).relative_to(repository)
+        for line, column, hits, has_count, is_region_entry, _is_gap in file["segments"]:
+            if has_count and is_region_entry:
+                count += 1
+                if hits == 0:
+                    missing.append(f"{name}:{line}:{column}")
+    return count, missing
+
+
+def check(crate: str) -> str:
+    files = measure(crate)
+    count, missing = regions(files)
+    where = "\n  ".join(["", *missing])
+    if crate == "schematron-core":
+        covered, functions = total(files, "functions")
+        if covered != functions:
+            raise SystemExit(f"Coverage failed: {functions - covered} function(s) of {crate} were not exercised")
+        if missing:
+            raise SystemExit(f"Coverage failed: {len(missing)} merged region(s) were not exercised:{where}")
         if count == 0:
-            uncovered.append(f"{display_name}:{line}:{column}")
+            raise SystemExit("Coverage failed: LLVM reported no executable source regions")
+        return f"{crate}: {functions} functions and {count} merged executable regions covered (100%)"
+    covered, lines = total(files, "lines")
+    percent = 100 * covered / lines
+    if percent < LINES:
+        raise SystemExit(f"Coverage failed: {percent:.2f}% of lines of {crate}, below {LINES:g}%:{where}")
+    return f"{crate}: {covered} of {lines} lines covered ({percent:.2f}%)"
 
-if uncovered:
-    locations = "\n  ".join(uncovered)
-    raise SystemExit(
-        f"Coverage failed: {len(uncovered)} merged source region(s) were not exercised:\n"
-        f"  {locations}"
-    )
 
-if regions == 0:
-    raise SystemExit("Coverage failed: LLVM reported no executable source regions")
-
-print(
-    f"Exact source coverage passed: {functions['count']} functions and "
-    f"{regions} merged executable regions covered (100%)."
-)
+crates = sys.argv[1:] or CRATES
+for crate in crates:
+    if crate not in CRATES:
+        raise SystemExit(f"Unknown crate {crate}: expected one of {', '.join(CRATES)}")
+results = [check(crate) for crate in crates]
+print("Coverage passed.", *results, sep="\n")

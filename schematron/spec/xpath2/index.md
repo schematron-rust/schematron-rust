@@ -677,9 +677,9 @@ let options = ValidateOptions::new().with_current_time(fixed_instant);
 ```
 
 With no instant supplied, the system clock is read once at the start of the
-run. The same instant is used on every loading pass when `document()`
-fetches additional documents. Supplying an instant makes date rules
-reproducible across separate validation runs.
+run, and used on every loading pass when `document()` fetches more documents.
+`wasm32-unknown-unknown` (WebAssembly in a browser) has no clock: these three
+functions are an error there until an instant is supplied.
 
 ## What is not implemented
 

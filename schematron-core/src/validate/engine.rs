@@ -32,7 +32,7 @@ const MAX_DOCUMENT_PASSES: usize = 8;
 /// The clock and implicit timezone shared by every expression in a validation.
 #[derive(Clone, Copy)]
 struct ValidationTime {
-    instant: f64,
+    instant: Option<f64>,
     timezone_minutes: i32,
 }
 
@@ -52,10 +52,11 @@ impl ValidationTime {
         node: NodeId,
         variables: &'a Variables,
     ) -> EvalContext<'a> {
-        EvalContext::new(document, node, variables, schema.namespaces())
+        let mut context = EvalContext::new(document, node, variables, schema.namespaces())
             .with_version(schema.version())
-            .with_current_time(self.instant)
-            .with_implicit_timezone(self.timezone_minutes)
+            .with_implicit_timezone(self.timezone_minutes);
+        context.current_time = self.instant;
+        context
     }
 }
 

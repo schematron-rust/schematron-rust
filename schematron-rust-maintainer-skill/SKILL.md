@@ -47,13 +47,12 @@ There is no root Cargo workspace; `cargo` runs inside a crate directory (current
 
 ## The gate — every change, no exceptions
 
-Run from `schematron/`:
+Run from the repository root, because the code is not in `schematron/`:
 
 ```sh
-cargo test --all-features                     # unit, integration, corpus, CLI, docs
-cargo clippy --all-targets --all-features -- -D warnings
-cargo doc --no-deps --all-features            # must be warning-free
-cargo +1.98 test --all-features               # the MSRV boundary
+bin/ci-local --fast                      # all four crates: format, lints, tests, docs
+make test-coverage                       # 100% of the core, 99% of lines of the rest
+make ci-minimum-supported-rust-version   # the MSRV boundary, Rust 1.98
 ```
 
 Do not report a change as done on a partial run. If a gate fails for a
@@ -62,8 +61,7 @@ as complete or work around it silently.
 
 All integration tests are one binary: a new `tests/*.rs` file needs a `mod`
 line in `tests/main.rs`. CI also type-checks the fuzz crate
-(`cargo check --locked --bins --manifest-path fuzz/Cargo.toml`) and enforces
-exact coverage with `cargo llvm-cov` (`make test-coverage`).
+(`cargo check --locked --bins --manifest-path fuzz/Cargo.toml`).
 
 Slower, run when relevant: `cargo bench` (criterion), `cargo +nightly fuzz
 run <target> -- -max_total_time=60`, and the differential suite against the

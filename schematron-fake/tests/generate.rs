@@ -231,3 +231,230 @@ fn e27_a_rule_shadowed_by_one_with_its_context_is_named() {
     let fake = generate(&schema, &Options::new()).unwrap();
     assert_eq!(fake.unfired, ["b[false()]"]);
 }
+
+#[test]
+fn contexts_of_every_shape_get_a_node() {
+    for contexts in [
+        &["/order", "/order/line"][..],
+        &["a | b/c"],
+        &["root/a", "b"],
+        &["/a/b[@kind = 'x']", "/a[@kind = 'y']"],
+        &["a/a/a"],
+        &["part[part]", "part[not(part)]"],
+        &["a[@x][b = 'y'][1]"],
+        &["a//b", "b/@c"],
+        &["person/name", "person/city", "person/author/@email"],
+        &["a[@xml:lang = 'en']"],
+        &["a/@Q{http://www.w3.org/XML/1998/namespace}lang"],
+    ] {
+        let rules: Vec<(&str, &[&str])> = contexts.iter().map(|c| (*c, &["true()"][..])).collect();
+        for seed in 0..5 {
+            check(&schema("xslt3", &rules), "#ALL", seed);
+        }
+    }
+}
+
+#[test]
+fn tests_of_every_shape_are_satisfied() {
+    for tests in [
+        &["/order/@id = 'x'", "/order/line/@n &gt; 5"][..],
+        &["//line/@n = 7"],
+        &["line/@n = 1 or line/@n = 2 or @closed = true()"],
+        &["1 + 2 + line/@n - 1 = 4"],
+        &["-line/@n = -3"],
+        &["if (@kind = 'x') then line/@n = 4 else @other = 'z'"],
+        &["every $l in line satisfies $l/@n &gt; 3", "line"],
+        &["ends-with(@file, '.xml')", "contains(line, 'mid')"],
+        &["@time cast as xs:time = xs:time('09:00:00')"],
+        &[
+            "xs:time(@time) != current-time()",
+            "xs:date(@day) &lt; current-date()",
+        ],
+        &["xs:yearMonthDuration(@age) = xs:yearMonthDuration('P1Y')"],
+        &[
+            "(@n cast as xs:nonPositiveInteger) = -1",
+            "(@m cast as xs:unsignedByte) = 7",
+        ],
+        &[
+            "xs:decimal(@n) = 0.5",
+            "(@m cast as xs:int) = 42",
+            "xs:string(@s) = 'x'",
+        ],
+        &[
+            "@n castable as xs:date and '5' castable as xs:integer",
+            "line instance of element()",
+        ],
+        &["line/../@id = 'up'", "line/@n/../@m = 'q'"],
+        &[
+            "(line)[1]/@n or not(line)",
+            "string(line[@n = '1'][2]) = ''",
+        ],
+        &["avg(line/@n) = 7", "max(line/@n) = 7"],
+        &["for $l in line return $l/@n", "count(1 to @n) = 3"],
+    ] {
+        for seed in 0..5 {
+            check(&schema("xslt2", &[("order", tests)]), "#ALL", seed);
+        }
+    }
+}
+
+#[test]
+fn values_come_from_variables() {
+    let schema = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+             <let name="base" value="'c-9'"/><let name="tops" value="/order/@limit"/>
+             <pattern><rule context="order">
+               <let name="limit" value="@limit"/><let name="lines" value="count(line)"/>
+               <assert test="$limit = 12">m <value-of select="@note"/></assert>
+               <assert test="@total = $lines + 1">m</assert>
+               <let name="least" value="$base"/>
+               <assert test="@size = $least">m</assert>
+             </rule>
+             <rule context="line"><let name="limit" value="@max"/><assert test="$limit = 34">m</assert></rule>
+             </pattern>
+           </schema>"#,
+    )
+    .unwrap();
+    let xml = check(&schema, "#ALL", 3);
+    assert!(
+        xml.contains(r#"limit="12""#) && xml.contains("note="),
+        "{xml}"
+    );
+}
+
+#[test]
+fn names_that_the_generator_would_choose_may_be_taken() {
+    // It wraps unrelated elements in `root`, and calls a new prefix `ns`.
+    let rules: &[(&str, &[&str])] = &[("root", &["@a"]), ("other", &["@Q{urn:q}b"])];
+    let mut source = schema("xslt3", rules);
+    check(&source, "#ALL", 1);
+    source = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt3">
+             <ns prefix="ns" uri="urn:taken"/><ns prefix="xml" uri="http://www.w3.org/XML/1998/namespace"/>
+             <pattern><rule context="ns:a"><assert test="@Q{urn:q}b">m</assert></rule></pattern>
+           </schema>"#,
+    )
+    .unwrap();
+    let xml = check(&source, "#ALL", 1);
+    assert!(xml.contains(r#"xmlns:ns_="urn:q""#), "{xml}");
+}
+
+#[test]
+fn a_phase_called_all_by_name_is_every_pattern() {
+    let options = Options::new().with_phase(PhaseSelection::Named("#ALL".to_string()));
+    let schema = schema("xslt", &[("a", &["@b"])]);
+    assert!(generate(&schema, &options).unwrap().xml.contains("b="));
+}
+
+#[test]
+fn tests_out_of_reach_are_unsatisfied_and_named() {
+    for test in [
+        "@a/@b",
+        "@a/b = 'x'",
+        "../../../@x = 'y'",
+        "following::b = 'x'",
+        "/other = 'x'",
+        "matches(@a, '^[0-9]{12}$')",
+        "namespace::q",
+    ] {
+        let unreachable = schema("xslt2", &[("/a", &[test])]);
+        let options = Options::new().with_attempts(60);
+        let error = generate(&unreachable, &options).unwrap_err();
+        assert!(
+            matches!(error, Error::Unsatisfied { .. }),
+            "{test}: {error}"
+        );
+        assert!(error.to_string().contains(test), "{test}: {error}");
+    }
+}
+
+#[test]
+fn a_rule_on_the_document_itself_is_satisfied() {
+    let on_document = schema(
+        "xslt",
+        &[
+            (
+                "/",
+                &[
+                    "order/@id = 'x'",
+                    "count(order/line) = 3",
+                    "not(order/@old)",
+                ],
+            ),
+            ("line", &["@n = count(preceding-sibling::line) + 1"]),
+        ],
+    );
+    for seed in 0..5 {
+        let xml = check(&on_document, "#ALL", seed);
+        assert_eq!(xml.matches("<line").count(), 3, "{xml}");
+    }
+}
+
+#[test]
+fn elements_that_only_contain_each_other_still_have_a_root() {
+    let circular = schema("xslt", &[("a/b", &["@x"]), ("b/a", &["@y"])]);
+    check(&circular, "#ALL", 1);
+}
+
+#[test]
+fn predicates_and_contexts_that_say_little_do_no_harm() {
+    let rules: &[(&str, &[&str])] = &[
+        ("a[b = 'x']", &["@p"]),
+        ("a[b/@c = 'y']", &["@q"]),
+        ("a['z' = @d]", &["@r"]),
+        ("a/text()", &["string-length(.) &gt; 0"]),
+        ("comment() | processing-instruction()", &["true()"]),
+        ("a", &["(@m | @n)/../@k = 'kk' or true()"]),
+    ];
+    for seed in 0..5 {
+        // Some of these match nothing, which is not an error.
+        let fake = generate(&schema("xslt", rules), &Options::new().with_seed(seed)).unwrap();
+        assert!(fake.xml.contains("<a"), "{}", fake.xml);
+    }
+}
+
+#[test]
+fn many_elements_stop_at_the_size_limit() {
+    use std::fmt::Write as _;
+
+    let mut tests = Vec::new();
+    for outer in 0..9 {
+        for inner in 0..9 {
+            let mut path = String::new();
+            write!(path, "count(b{outer}/c{inner}/d) &gt; 0 or true()").unwrap();
+            tests.push(path);
+        }
+    }
+    let tests: Vec<&str> = tests.iter().map(String::as_str).collect();
+    let fake = generate(&schema("xslt", &[("a", &tests)]), &Options::new()).unwrap();
+    let elements = fake.xml.matches("</").count() + fake.xml.matches("/>").count();
+    assert!((50..=201).contains(&elements), "{elements}");
+}
+
+#[test]
+fn two_kinds_of_a_root_element_get_something_to_hold_them() {
+    let rules: &[(&str, &[&str])] = &[("root[@k = 'x']", &["@a"]), ("root", &["@b"])];
+    let xml = check(&schema("xslt", rules), "#ALL", 1);
+    assert!(xml.contains("<root_"), "{xml}");
+}
+
+/// The generator does not follow `key()`, but trial values can still do.
+#[test]
+fn keys_and_text_variables_are_left_to_chance() {
+    let schema = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt">
+             <key name="k" match="a" use="@b"/>
+             <pattern>
+               <rule context="a"><let name="t">text</let>
+                 <assert test="$t = 'text' and @b">m</assert>
+                 <assert test="@c and key('k', @b)/@c">m</assert>
+                 <assert test="contains(key('k', @b)/@c, 'q') or @b">m</assert>
+                 <report test="@b">seen</report>
+               </rule>
+             </pattern>
+           </schema>"#,
+    )
+    .unwrap();
+    let fake = generate(&schema, &Options::new()).unwrap();
+    assert!(fake.xml.contains("b="), "{}", fake.xml);
+}

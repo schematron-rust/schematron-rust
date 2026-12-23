@@ -1509,8 +1509,9 @@ fn clock(kind: TemporalKind, context: &EvalContext<'_>) -> Result<Value, EvalErr
     let Some(seconds) = context.current_time else {
         return Err(EvalError::new(
             "current-date() and its companions need the run's instant, which \
-             the validator supplies and a direct call to evaluate() does not; \
-             see EvalContext::with_current_time",
+             the validator reads from the system clock. A direct call to \
+             evaluate(), or a target with no clock, has to supply it: see \
+             EvalContext::with_current_time and ValidateOptions::with_current_time",
         ));
     };
     let now = from_unix_seconds(kind, seconds).ok_or_else(|| {
