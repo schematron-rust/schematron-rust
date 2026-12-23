@@ -53,8 +53,7 @@ Two precomputed fields exist purely to avoid quadratic behaviour, and both
 were added in response to a benchmark, not a hunch:
 
 - `subtree_end` — the highest document-order value in a node's subtree. Turns
-  "is `x` a descendant of `y`" into an integer range check, which keeps the
-  `following` and `preceding` axes linear.
+  "is `x` a descendant of `y`" into an integer range check.
 - `sibling_position` — index among same-kind, same-name siblings. Generating
   an SVRL location would otherwise rescan the parent's child list per finding.
 

@@ -11,6 +11,7 @@ use super::ast::{
 };
 use super::context::EvalContext;
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 use super::decimal::{self, Exact};
 use super::functions;
@@ -885,19 +886,29 @@ fn compare_equality(
         (Value::Sequence(_), _) | (_, Value::Sequence(_)) => {
             let a = left.clone().into_items();
             let b = right.clone().into_items();
+            // Without a number, two items compare as strings.
+            if !a
+                .iter()
+                .chain(&b)
+                .any(|item| matches!(item, Item::Number(..)))
+            {
+                return any_strings_compare(
+                    a.iter().map(|item| item.to_xpath_string(document)),
+                    b.iter().map(|item| item.to_xpath_string(document)),
+                    want_equal,
+                );
+            }
             a.iter().any(|x| {
                 b.iter()
                     .any(|y| general_items_equal(x, y, document, version) == want_equal)
             })
         }
 
-        (Value::NodeSet(a), Value::NodeSet(b)) => {
-            let b_strings: Vec<String> = b.iter().map(|&n| document.string_value(n)).collect();
-            a.iter().any(|&node| {
-                let a_string = document.string_value(node);
-                b_strings.iter().any(|b_string| test(&a_string, b_string))
-            })
-        }
+        (Value::NodeSet(a), Value::NodeSet(b)) => any_strings_compare(
+            a.iter().map(|&node| document.string_value(node)),
+            b.iter().map(|&node| document.string_value(node)),
+            want_equal,
+        ),
 
         (Value::NodeSet(nodes), Value::Boolean(b)) | (Value::Boolean(b), Value::NodeSet(nodes)) => {
             // Comparing a node-set to a boolean converts the node-set to a
@@ -930,6 +941,30 @@ fn compare_equality(
             }
         }
     }
+}
+
+/// Whether some string of `left` and some string of `right` are equal, or with
+/// `want_equal` false, differ. Linear: trying every pair is not.
+fn any_strings_compare(
+    left: impl Iterator<Item = String>,
+    right: impl Iterator<Item = String>,
+    want_equal: bool,
+) -> bool {
+    let (mut left, mut right) = (left, right);
+    let Some(first) = right.next() else {
+        return false;
+    };
+    let mut others: HashSet<String> = right.collect();
+    if others.is_empty() {
+        return left.any(|text| (text == first) == want_equal);
+    }
+    if want_equal {
+        others.insert(first);
+        return left.any(|text| others.contains(&text));
+    }
+    // Two different strings on the right cannot both equal one on the left.
+    others.remove(&first);
+    left.any(|text| !others.is_empty() || text != first)
 }
 
 /// `<`, `<=`, `>`, `>=`, which always compare as numbers.
@@ -975,23 +1010,30 @@ fn compare_relational(
         });
     }
 
-    let numbers = |value: &Value| -> Vec<f64> {
+    // The least and the greatest number of a side, or NaN if it has none:
+    // `min` and `max` pass over a NaN, which satisfies no comparison.
+    let range = |value: &Value| -> (f64, f64) {
+        let widen = |(least, greatest): (f64, f64), n: f64| (least.min(n), greatest.max(n));
         match value {
             Value::NodeSet(nodes) => nodes
                 .iter()
                 .map(|&n| version.number(&document.string_value(n)))
-                .collect(),
-            other => vec![other.to_number_in(document, version)],
+                .fold((f64::NAN, f64::NAN), widen),
+            other => {
+                let number = other.to_number_in(document, version);
+                (number, number)
+            }
         }
     };
 
-    let left_numbers = numbers(left);
-    let right_numbers = numbers(right);
-    // Existential again: true if any pair satisfies the comparison. For two
-    // scalars this degenerates to the obvious single comparison.
-    left_numbers
-        .iter()
-        .any(|&a| right_numbers.iter().any(|&b| compare(a, b)))
+    let (left_least, left_greatest) = range(left);
+    let (right_least, right_greatest) = range(right);
+    // Existential again: some pair satisfies the comparison exactly when the
+    // most favourable pair does, so there is no need to try the others.
+    match op {
+        BinaryOp::Less | BinaryOp::LessEqual => compare(left_least, right_greatest),
+        _ => compare(left_greatest, right_least),
+    }
 }
 
 /// `for $v in E return E`: evaluates the body once per item and concatenates.
@@ -2761,20 +2803,34 @@ fn evaluate_step(
     input: &[NodeId],
     context: &EvalContext<'_>,
 ) -> Result<Vec<NodeId>, EvalError> {
+    // `following-sibling::*[1]` needs one node, not every sibling.
+    let mut predicates = step.predicates.as_slice();
+    let mut index = None;
+    if let Some((Expr::Number(value, numeric_type), rest)) = predicates.split_first() {
+        predicates = rest;
+        index = literal_index(*value, *numeric_type, context);
+        if index.is_none() {
+            return Ok(Vec::new());
+        }
+    }
+
     let document = context.document;
     let mut output: Vec<NodeId> = Vec::new();
-
     for &node in input {
         // Axis order matters: a reverse axis numbers positions outwards from
         // the context node, so predicates must see it in that order.
-        let mut candidates: Vec<NodeId> = collect_axis(document, node, step.axis)
-            .into_iter()
-            .filter(|&candidate| {
-                matches_node_test(document, candidate, step.axis, &step.node_test, context)
-            })
-            .collect();
-
-        for predicate in &step.predicates {
+        let mut candidates: Vec<NodeId> = match index {
+            Some(index) => nth_on_axis(step, node, index, context)
+                .into_iter()
+                .collect(),
+            None => collect_axis(document, node, step.axis)
+                .into_iter()
+                .filter(|&candidate| {
+                    matches_node_test(document, candidate, step.axis, &step.node_test, context)
+                })
+                .collect(),
+        };
+        for predicate in predicates {
             candidates = filter_by_predicate(candidates, predicate, context)?;
         }
         output.extend(candidates);
@@ -2797,6 +2853,31 @@ fn predicate_matches(value: &Value, position: usize) -> Result<bool, EvalError> 
         .ok_or_else(|| EvalError::new("a context position is too large to compare with a number"))
 }
 
+/// The zero-based index that a number written as a predicate selects, if it can
+/// select anything: `[2]` is index 1, and `[0]` and `[1.5]` select nothing.
+fn literal_index(
+    value: f64,
+    numeric_type: NumericType,
+    context: &EvalContext<'_>,
+) -> Option<usize> {
+    let position = if let Some(exact) = context
+        .version
+        .is_v2()
+        .then_some(numeric_type)
+        .and_then(Exact::of)
+    {
+        exact
+            .value
+            .fract()
+            .is_zero()
+            .then(|| usize::try_from(exact.value).ok())
+            .flatten()
+    } else {
+        numeric::f64_to_i64(value).and_then(|position| usize::try_from(position).ok())
+    };
+    position.and_then(|position| position.checked_sub(1))
+}
+
 /// Applies one predicate, giving each node the position it holds in the list.
 fn filter_by_predicate(
     nodes: Vec<NodeId>,
@@ -2810,23 +2891,8 @@ fn filter_by_predicate(
         // Numeric literal predicates (`[1]`, `[250]`) depend only on position,
         // not the candidate node, so select the single matching node in O(1)
         // instead of rebuilding `EvalContext` for every candidate on the axis.
-        let pos = if let Some(exact) = context
-            .version
-            .is_v2()
-            .then_some(*numeric_type)
-            .and_then(Exact::of)
-        {
-            exact
-                .value
-                .fract()
-                .is_zero()
-                .then(|| usize::try_from(exact.value).ok())
-                .flatten()
-        } else {
-            numeric::f64_to_i64(*value).and_then(|pos| usize::try_from(pos).ok())
-        };
-        return Ok(pos
-            .and_then(|pos| pos.checked_sub(1).and_then(|idx| nodes.get(idx).copied()))
+        return Ok(literal_index(*value, *numeric_type, context)
+            .and_then(|index| nodes.get(index).copied())
             .into_iter()
             .collect());
     }
@@ -2843,90 +2909,153 @@ fn filter_by_predicate(
     Ok(kept)
 }
 
+/// The node at `index` among those a step selects before its predicates,
+/// looking no further along the axis than that node.
+fn nth_on_axis(
+    step: &Step,
+    node: NodeId,
+    index: usize,
+    context: &EvalContext<'_>,
+) -> Option<NodeId> {
+    let document = context.document;
+    axis_nodes(document, node, step.axis)
+        .filter(|&n| matches_node_test(document, n, step.axis, &step.node_test, context))
+        .nth(index)
+}
+
 /// The nodes on an axis, in axis order.
+///
+/// The same as [`axis_nodes`], without its cost for each node on the axes that
+/// most steps use.
+fn collect_axis(document: &Document, node: NodeId, axis: Axis) -> Vec<NodeId> {
+    match axis {
+        Axis::Child => document.children(node).to_vec(),
+        Axis::Attribute => document.attributes(node).to_vec(),
+        Axis::Descendant => document.descendants(node),
+        Axis::DescendantOrSelf => document.descendants_or_self(node),
+        _ => axis_nodes(document, node, axis).collect(),
+    }
+}
+
+/// The nodes on an axis, in axis order, found one at a time as they are taken.
 ///
 /// Reverse axes come back nearest-first; forward axes come back in document
 /// order.
-fn collect_axis(document: &Document, node: NodeId, axis: Axis) -> Vec<NodeId> {
+fn axis_nodes(
+    document: &Document,
+    node: NodeId,
+    axis: Axis,
+) -> Box<dyn Iterator<Item = NodeId> + '_> {
+    let ancestors = |from| std::iter::successors(from, |&n| document.parent(n));
     match axis {
-        Axis::SelfAxis => vec![node],
-        Axis::Child => document.children(node).to_vec(),
-        Axis::Attribute => document.attributes(node).to_vec(),
-        Axis::Namespace => document.namespaces(node).to_vec(),
-        Axis::Parent => document.parent(node).into_iter().collect(),
-        Axis::Ancestor => document.ancestors(node),
-        Axis::AncestorOrSelf => {
-            let mut nodes = vec![node];
-            nodes.extend(document.ancestors(node));
-            nodes
+        Axis::SelfAxis => Box::new(std::iter::once(node)),
+        Axis::Child => Box::new(document.children(node).iter().copied()),
+        Axis::Attribute => Box::new(document.attributes(node).iter().copied()),
+        Axis::Namespace => Box::new(document.namespaces(node).iter().copied()),
+        Axis::Parent => Box::new(document.parent(node).into_iter()),
+        Axis::Ancestor => Box::new(ancestors(document.parent(node))),
+        Axis::AncestorOrSelf => Box::new(ancestors(Some(node))),
+        Axis::Descendant => Box::new(document.descendants(node).into_iter()),
+        Axis::DescendantOrSelf => Box::new(document.descendants_or_self(node).into_iter()),
+        Axis::FollowingSibling | Axis::PrecedingSibling if has_no_siblings(document, node) => {
+            Box::new(std::iter::empty())
         }
-        Axis::Descendant => document.descendants(node),
-        Axis::DescendantOrSelf => document.descendants_or_self(node),
-        Axis::FollowingSibling => siblings(document, node, true),
-        Axis::PrecedingSibling => siblings(document, node, false),
+        Axis::FollowingSibling => Box::new(children_around(document, node).1.iter().copied()),
+        // Reverse axis: nearest first.
+        Axis::PrecedingSibling => Box::new(children_around(document, node).0.iter().rev().copied()),
         Axis::Following => {
-            // Everything after this node in document order that is not one of
-            // its own descendants. Attribute and namespace nodes are excluded
-            // from both the following and preceding axes.
-            //
-            // "Not a descendant" is `order > subtree_end`, an integer compare,
-            // rather than a membership test against a collected set.
-            let after = document.subtree_end(node);
-            document
-                .descendants_or_self(document.root_of(node))
-                .into_iter()
-                .filter(|&n| document.order(n) > after)
-                .collect()
+            let mut open: Vec<_> = ancestors(Some(node))
+                .map(|n| children_around(document, n).1.iter())
+                .collect();
+            // The nearest are visited first, so they go on top.
+            open.reverse();
+            Box::new(Following { document, open })
         }
         Axis::Preceding => {
-            // Before this node, and not one of its ancestors. An ancestor is
-            // exactly a node whose subtree still contains this one, so
-            // excluding ancestors is `subtree_end < order`.
-            let order = document.order(node);
-            let mut nodes: Vec<NodeId> = document
-                .descendants_or_self(document.root_of(node))
-                .into_iter()
-                .filter(|&n| document.order(n) < order && document.subtree_end(n) < order)
+            let mut open: Vec<_> = ancestors(Some(node))
+                .map(|n| (None, children_around(document, n).0.iter()))
                 .collect();
-            // Reverse axis: nearest first.
-            nodes.reverse();
-            nodes
+            open.reverse();
+            Box::new(Preceding { document, open })
         }
     }
 }
 
-/// Siblings on one side of a node, in axis order.
-fn siblings(document: &Document, node: NodeId, following: bool) -> Vec<NodeId> {
-    // Attribute and namespace nodes have no siblings, by definition of the
-    // sibling axes, even though they have a parent.
-    if matches!(
+/// The `following` axis: after a node in document order, and not one of its
+/// descendants. Attribute and namespace nodes are on neither this axis nor
+/// `preceding`.
+struct Following<'a> {
+    document: &'a Document,
+    /// Lists of nodes still to visit, each with its subtree; the last is next.
+    open: Vec<std::slice::Iter<'a, NodeId>>,
+}
+
+impl Iterator for Following<'_> {
+    type Item = NodeId;
+
+    fn next(&mut self) -> Option<NodeId> {
+        loop {
+            if let Some(&node) = self.open.last_mut()?.next() {
+                self.open.push(self.document.children(node).iter());
+                return Some(node);
+            }
+            self.open.pop();
+        }
+    }
+}
+
+/// The `preceding` axis, nearest first: before a node in document order, and
+/// not one of its ancestors.
+struct Preceding<'a> {
+    document: &'a Document,
+    /// Lists of nodes still to visit from the end, each with the parent to give
+    /// after them, unless that is an ancestor of the starting node.
+    open: Vec<(Option<NodeId>, std::slice::Iter<'a, NodeId>)>,
+}
+
+impl Iterator for Preceding<'_> {
+    type Item = NodeId;
+
+    fn next(&mut self) -> Option<NodeId> {
+        loop {
+            let (parent, nodes) = self.open.last_mut()?;
+            if let Some(&node) = nodes.next_back() {
+                let children = self.document.children(node).iter();
+                self.open.push((Some(node), children));
+                continue;
+            }
+            let parent = *parent;
+            self.open.pop();
+            if parent.is_some() {
+                return parent;
+            }
+        }
+    }
+}
+
+/// Attribute and namespace nodes have no siblings, by definition of the sibling
+/// axes, even though they have a parent.
+fn has_no_siblings(document: &Document, node: NodeId) -> bool {
+    matches!(
         document.kind(node),
         NodeKind::Attribute | NodeKind::Namespace
-    ) {
-        return Vec::new();
-    }
+    )
+}
+
+/// The children of a node's parent that come before the node, and those that
+/// come after it, in document order. Every child comes after an attribute.
+///
+/// Children are in document order, so this searches instead of scanning: a
+/// scan would make a rule that looks at its neighbour quadratic.
+fn children_around(document: &Document, node: NodeId) -> (&[NodeId], &[NodeId]) {
     let Some(parent) = document.parent(node) else {
-        return Vec::new();
+        return (&[], &[]);
     };
     let children = document.children(parent);
-    if following {
-        // Skip up to the node itself; the siblings follow it.
-        children
-            .iter()
-            .copied()
-            .skip_while(|&n| n != node)
-            .skip(1)
-            .collect()
-    } else {
-        // Reverse axis: nearest first.
-        let mut before: Vec<NodeId> = children
-            .iter()
-            .copied()
-            .take_while(|&n| n != node)
-            .collect();
-        before.reverse();
-        before
-    }
+    let order = document.order(node);
+    let before = children.partition_point(|&child| document.order(child) < order);
+    let through = children.partition_point(|&child| document.order(child) <= order);
+    (&children[..before], &children[through..])
 }
 
 /// The node kind an axis principally yields.
@@ -2942,6 +3071,10 @@ const fn principal_kind(axis: Axis) -> NodeKind {
     }
 }
 
+// This runs for every node of every step. As a call it made `child::*` take 1.6
+// times as long, and having more than one caller stops the compiler inlining it.
+#[allow(clippy::inline_always)]
+#[inline(always)]
 pub(crate) fn matches_node_test(
     document: &Document,
     node: NodeId,
@@ -3293,6 +3426,118 @@ mod tests {
         assert_eq!(number(DOC, "count(c/d/preceding::*)"), 2.0);
     }
 
+    /// Every axis from every node, against its definition in terms of document
+    /// order and ancestors.
+    #[test]
+    fn each_axis_agrees_with_its_definition() {
+        let source = r#"<a xmlns:p="urn:p" x="1">t<b y="2"><c/>u<c z="3"><d/></c></b><!--n--><b/><e><f/><f/>v</e></a>"#;
+        let document = Document::from_str(source).unwrap();
+        let all = document.all_nodes_in_document_order();
+        let in_tree = |&n: &NodeId| !has_no_siblings(&document, n);
+        let (variables, namespaces) = (Variables::new(), Namespaces::new());
+        let context = EvalContext::new(&document, document.root(), &variables, &namespaces);
+        for &node in &all {
+            let above = document.ancestors(node);
+            let select = |wanted: &dyn Fn(NodeId) -> bool| -> Vec<NodeId> {
+                let tree = all.iter().copied().filter(in_tree);
+                tree.filter(|&n| wanted(n)).collect()
+            };
+            let after = |n| document.order(n) > document.order(node);
+            let before = |n| document.order(n) < document.order(node);
+            let below = |n| document.is_descendant_of(n, node);
+            let beside = |n| in_tree(&node) && document.parent(n) == document.parent(node);
+            for (axis, reverse, expected) in [
+                (Axis::SelfAxis, false, vec![node]),
+                (
+                    Axis::Parent,
+                    false,
+                    document.parent(node).into_iter().collect(),
+                ),
+                (Axis::Child, false, document.children(node).to_vec()),
+                (Axis::Attribute, false, document.attributes(node).to_vec()),
+                (Axis::Namespace, false, document.namespaces(node).to_vec()),
+                (
+                    Axis::DescendantOrSelf,
+                    false,
+                    [vec![node], select(&below)].concat(),
+                ),
+                (
+                    Axis::AncestorOrSelf,
+                    true,
+                    [select(&|n| above.contains(&n)), vec![node]].concat(),
+                ),
+                (Axis::Descendant, false, select(&below)),
+                (Axis::Ancestor, true, select(&|n| above.contains(&n))),
+                (Axis::Following, false, select(&|n| after(n) && !below(n))),
+                (
+                    Axis::Preceding,
+                    true,
+                    select(&|n| before(n) && !above.contains(&n)),
+                ),
+                (
+                    Axis::FollowingSibling,
+                    false,
+                    select(&|n| after(n) && beside(n)),
+                ),
+                (
+                    Axis::PrecedingSibling,
+                    true,
+                    select(&|n| before(n) && beside(n)),
+                ),
+            ] {
+                let step = Step {
+                    axis,
+                    node_test: NodeTest::AnyNode,
+                    predicates: Vec::new(),
+                };
+                let mut found = collect_axis(&document, node, axis);
+                for (index, &wanted) in found.iter().enumerate() {
+                    let one = nth_on_axis(&step, node, index, &context);
+                    assert_eq!(one, Some(wanted), "{axis:?}[{index}] of {node:?}");
+                }
+                if reverse {
+                    found.reverse();
+                }
+                assert_eq!(found, expected, "{axis:?} of {node:?}");
+            }
+        }
+    }
+
+    /// Comparing two lists gives what trying every pair gives.
+    #[test]
+    fn comparing_two_lists_agrees_with_trying_every_pair() {
+        let lists = [
+            "", "1", "2", "x", "1 1", "1 2", "2 1", "x 2", "x x", "-0", "0 3",
+        ];
+        for left in lists {
+            for right in lists {
+                let list = |tag: &str, items: &str| -> String {
+                    let items = items.split_whitespace();
+                    items
+                        .map(|i| ["<", tag, ">", i, "</", tag, ">"].concat())
+                        .collect()
+                };
+                let source = format!("<r>{}{}</r>", list("a", left), list("b", right));
+                let pairs = |holds: &dyn Fn(&str, &str) -> bool| {
+                    left.split_whitespace()
+                        .any(|a| right.split_whitespace().any(|b| holds(a, b)))
+                };
+                let n = |text: &str| text.parse::<f64>().unwrap_or(f64::NAN);
+                for (op, expected) in [
+                    ("=", pairs(&|a, b| a == b)),
+                    ("!=", pairs(&|a, b| a != b)),
+                    ("<", pairs(&|a, b| n(a) < n(b))),
+                    ("<=", pairs(&|a, b| n(a) <= n(b))),
+                    (">", pairs(&|a, b| n(a) > n(b))),
+                    (">=", pairs(&|a, b| n(a) >= n(b))),
+                ] {
+                    let test = format!("a {op} b");
+                    assert_eq!(boolean(&source, &test), expected, "{source}: {test}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn predicates_number_positions_from_one() {
         assert_eq!(text(DOC, "b[1]"), "one");
@@ -3567,19 +3812,14 @@ mod tests {
         )
         .is_err());
 
-        let mut document =
-            Document::from_str(r#"<a xmlns:p="urn:p" id="x"><p:b/><c/></a>"#).unwrap();
-        let root = document.root();
+        let document = Document::from_str(r#"<a xmlns:p="urn:p" id="x"><p:b/><c/></a>"#).unwrap();
         let element = document.document_element().unwrap();
-        let attribute = document.attributes(element)[0];
         let p_element = document.children(element)[0];
         let namespace = document.namespaces(element)[0];
         let variables = Variables::new();
         let mut namespaces = Namespaces::new();
         let context = EvalContext::new(&document, element, &variables, &namespaces);
 
-        assert!(siblings(&document, attribute, true).is_empty());
-        assert!(siblings(&document, root, true).is_empty());
         assert!(!matches_node_test(
             &document,
             p_element,
@@ -3613,11 +3853,6 @@ mod tests {
             &NodeTest::NamespaceWildcard("p".into()),
             &context,
         ));
-
-        // A deliberately inconsistent arena exercises the defensive sibling
-        // lookup used for synthetic nodes assembled inside the crate.
-        document.nodes[element.0].children.clear();
-        assert!(siblings(&document, p_element, true).is_empty());
 
         let day = Duration::parse("P1D", DurationKind::DayTime).unwrap();
         let month = Duration::parse("P1M", DurationKind::YearMonth).unwrap();

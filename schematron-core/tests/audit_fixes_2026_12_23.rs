@@ -1259,3 +1259,66 @@ fn e32_a_phase_that_names_an_abstract_pattern_is_refused() {
         "{error}"
     );
 }
+
+#[test]
+fn e34_an_id_index_gives_each_element_once_and_in_document_order() {
+    let document = Document::from_str(
+        r#"<a><b id="x" xml:id="y"/><b xml:id="z"/><b id="x"/><b id=" z "/></a>"#,
+    )
+    .unwrap();
+    for (test, count) in [
+        ("id('x')", 2),
+        ("id('y x')", 2),
+        ("id('z x y')", 3),
+        ("id('none')", 0),
+        ("id('')", 0),
+    ] {
+        let schema = schema(&format!(
+            r#"<pattern><rule context="a"><assert test="count({test}) = {count}">no</assert>
+                 <assert test="deep-equal({test}, b intersect {test})">order</assert></rule></pattern>"#
+        ))
+        .unwrap();
+        let report = schema.validate(&document).unwrap();
+        assert!(report.is_valid(), "{test}: {}", report.to_text());
+    }
+}
+
+/// Each target of `pattern/@documents` reuses the space of the one before, so an
+/// index that outlived its document would answer for the wrong one.
+#[test]
+fn e34_an_id_index_does_not_outlive_its_document() {
+    let (schema, _) = with_targets(
+        r#"<pattern documents="/list/d"><rule context="t">
+             <assert test="id(@n)/self::u">own</assert>
+             <assert test="not(id('here'))">instance</assert>
+             <assert test="count(id('one two three')) = 1">others</assert></rule></pattern>
+           <pattern><rule context="list">
+             <assert test="id('here') and not(id('one'))">list</assert></rule></pattern>"#,
+        &[
+            ("1.xml", r#"<t n="one"><u id="one"/></t>"#),
+            ("2.xml", r#"<t n="two"><u id="two"/></t>"#),
+            ("3.xml", r#"<t n="three"><u id="three"/></t>"#),
+        ],
+    );
+    let document =
+        Document::from_str(r#"<list id="here"><d>1.xml</d><d>2.xml</d><d>3.xml</d></list>"#)
+            .unwrap();
+    let report = schema.validate(&document).unwrap();
+    assert!(report.is_valid(), "{}", report.to_text());
+}
+
+#[test]
+fn e34_sequences_compare_as_every_pair_would() {
+    for (test, expected) in [
+        ("('a', 'b') = ('c', 'b')", true),
+        ("('a', 'b') = ('c', 'd')", false),
+        ("('a', 'a') != ('a', 'a')", false),
+        ("('a', 'a') != ('a', 'b')", true),
+        ("() != ('a', 'b')", false),
+        ("('a', 'b') != ()", false),
+        ("('x', 1.0) = ('y', 1)", true),
+        ("tokenize('a b', ' ') = tokenize('b c', ' ')", true),
+    ] {
+        assert_eq!(holds(test), expected, "{test}");
+    }
+}

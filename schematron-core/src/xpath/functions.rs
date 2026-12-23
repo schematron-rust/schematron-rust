@@ -2273,27 +2273,15 @@ fn id_function(args: &[Value], context: &EvalContext<'_>) -> Result<Vec<NodeId>,
         None => Vec::new(),
     };
 
-    let mut found = Vec::new();
     // Scoped to the document the context node belongs to: `id()` must not
     // reach into a document merged in by `document()`.
-    for node in document.descendants_or_self(document.root_of(context.node)) {
-        if document.kind(node) != NodeKind::Element {
-            continue;
-        }
-        for &attribute in document.attributes(node) {
-            let name = document
-                .name(attribute)
-                .expect("attributes in a parsed document are named");
-            // With no DTD there is no attribute typed ID, so `id` and
-            // `xml:id` are what every DTD-less processor treats as one.
-            let is_id = name.local == "id"
-                && matches!(name.uri.as_deref(), None | Some(crate::xml::XML_NAMESPACE));
-            if is_id && wanted.iter().any(|w| w == document.value(attribute)) {
-                found.push(node);
-                break;
-            }
-        }
-    }
+    let mut found: Vec<NodeId> = wanted
+        .iter()
+        .flat_map(|value| document.elements_by_id(context.node, value))
+        .copied()
+        .collect();
+    found.sort_unstable_by_key(|&node| document.order(node));
+    found.dedup();
     Ok(found)
 }
 

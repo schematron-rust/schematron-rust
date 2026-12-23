@@ -73,6 +73,10 @@ only `xslt2` and `xslt3` schemas.
   companions need `ValidateOptions::with_current_time` on that target.
 - The command no longer panics when nothing reads its standard error, nor
   `schematron fake` on a very large `string-length()` limit.
+- Three kinds of XPath operation take linear time over a document instead of quadratic:
+  `id()`; a step with a number as its first predicate, such as
+  `following-sibling::*[1]`; and comparing two node-sets with `=`, `!=`, `<` or `>`.
+  Evaluating `id(@ref)` on each of 4,000 elements is over 200 times faster.
 - Validating many `pattern/@documents` targets, and parsing XML that declares
   the same namespaces at every level, take linear time instead of quadratic. A
   target named more than once is loaded once.

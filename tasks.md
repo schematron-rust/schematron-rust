@@ -99,7 +99,7 @@ fails without the change, the specification matches the code, and the
   disagreed with the code. A test checks that the paths documents name exist.
 - [x] **E33** Website: the tutorial's last command, a 404 page that works without
   JavaScript, keyboard focus for what scrolls, and callouts that are not alerts.
-- [ ] **E34** `id()`, `following::`, sibling axes and node-set comparison in
+- [x] **E34** `id()`, `following::`, sibling axes and node-set comparison in
   linear time, each with a benchmark.
 
 ### Decisions for the maintainer

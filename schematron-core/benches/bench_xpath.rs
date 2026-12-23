@@ -7,7 +7,7 @@
 // `criterion_group!` generates undocumented functions.
 #![allow(missing_docs)]
 
-use criterion::{criterion_group, criterion_main, Criterion};
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use schematron_core::xml::Document;
 use schematron_core::xpath::{evaluate, parse, EvalContext, Namespaces, Variables};
 use std::hint::black_box;
@@ -96,5 +96,50 @@ fn bench_axes(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_compile, bench_evaluate, bench_axes);
+/// Each expression runs on every one of N siblings, as a rule's test does, or
+/// compares N nodes with N others. Four times the nodes must take about four
+/// times as long; when each evaluation scanned the document, or the comparison
+/// tried every pair, it took sixteen times.
+fn bench_scaling(c: &mut Criterion) {
+    let variables = Variables::new();
+    let namespaces = Namespaces::new();
+    let mut group = c.benchmark_group("xpath_scaling");
+    for count in [1_000_usize, 4_000] {
+        let mut source = String::from("<list>");
+        for i in 0..count {
+            source.push_str(&format!("<i id=\"n{i}\" ref=\"n{}\">{i}</i>", count - i));
+        }
+        source.push_str("</list>");
+        let document = Document::from_str(&source).unwrap();
+        let list = document.document_element().unwrap();
+        for (expression, nodes) in [
+            ("id(@ref)", document.children(list)),
+            ("following::*[1]", document.children(list)),
+            ("preceding::*[1]", document.children(list)),
+            ("following-sibling::*[1]", document.children(list)),
+            ("preceding-sibling::*[1]", document.children(list)),
+            ("i/@id = i", std::slice::from_ref(&list)),
+            ("i/@id < i/@ref", std::slice::from_ref(&list)),
+        ] {
+            let expr = parse(expression).unwrap();
+            group.bench_function(BenchmarkId::new(expression, count), |b| {
+                b.iter(|| {
+                    for &node in nodes {
+                        let context = EvalContext::new(&document, node, &variables, &namespaces);
+                        black_box(evaluate(&expr, &context).unwrap());
+                    }
+                });
+            });
+        }
+    }
+    group.finish();
+}
+
+criterion_group!(
+    benches,
+    bench_compile,
+    bench_evaluate,
+    bench_axes,
+    bench_scaling
+);
 criterion_main!(benches);
