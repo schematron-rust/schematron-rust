@@ -7,7 +7,8 @@
 
 use std::cmp::Ordering;
 
-use super::decimal::Exact;
+use super::ast::BinaryOp;
+use super::decimal::{self, Exact};
 use super::value::NumericType;
 
 /// Compares two exact operands at decimal precision. A floating-point operand
@@ -20,6 +21,42 @@ pub(super) fn compare(
         (Some(a), Some(b)) => Some(a.value.cmp(&b.value)),
         _ => left.partial_cmp(&right),
     }
+}
+
+/// `a op b` for two doubles. Division by zero is no error: the result is an
+/// infinity or `NaN`, as XPath 1.0 requires.
+pub(super) fn arithmetic(op: BinaryOp, a: f64, b: f64) -> f64 {
+    match op {
+        BinaryOp::Add => a + b,
+        BinaryOp::Subtract => a - b,
+        BinaryOp::Multiply => a * b,
+        BinaryOp::Divide => a / b,
+        _ => a % b,
+    }
+}
+
+/// `a op b` for two numbers of seconds, as the decimals they are written as, so
+/// that 0.1 and 0.2 make 0.3. XPath 2.0 defines seconds as `xs:decimal`.
+///
+/// Fallback: [`arithmetic`], for a value too large to be an exact decimal.
+pub(super) fn decimal_digits(op: BinaryOp, a: f64, b: f64) -> f64 {
+    exact_digits(op, a, b)
+        .and_then(|result| result.value.to_string().parse().ok())
+        .unwrap_or_else(|| arithmetic(op, a, b))
+}
+
+/// The `xs:decimal` behind [`decimal_digits`], if there is one.
+pub(super) fn exact_digits(op: BinaryOp, a: f64, b: f64) -> Option<Exact> {
+    let exact = |value: f64| {
+        let value = decimal::parse_lexical(&value.to_string())?;
+        Some(Exact {
+            value,
+            integer: false,
+        })
+    };
+    exact(a)
+        .zip(exact(b))
+        .and_then(|(a, b)| decimal::arithmetic(op, a, b).ok())
 }
 
 /// 2^53: every integer of at most this magnitude is exactly an `f64`.

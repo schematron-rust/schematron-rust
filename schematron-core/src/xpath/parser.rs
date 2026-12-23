@@ -92,8 +92,10 @@ pub fn parse(input: &str) -> Result<Expr, ParseError> {
     parse_with_flags(input).map(|(expr, _)| expr)
 }
 
-pub(crate) fn parse_with_flags(input: &str) -> Result<(Expr, bool), ParseError> {
-    let (tokens, used_doubled_quote) = tokenize_with_flags(input).map_err(|e| ParseError {
+/// The expression, and the name of a spelling only XPath 2.0 has that left no
+/// trace in it.
+pub(crate) fn parse_with_flags(input: &str) -> Result<(Expr, Option<&'static str>), ParseError> {
+    let (tokens, v2_spelling) = tokenize_with_flags(input).map_err(|e| ParseError {
         position: e.position,
         message: e.message,
     })?;
@@ -112,7 +114,7 @@ pub(crate) fn parse_with_flags(input: &str) -> Result<(Expr, bool), ParseError> 
             message: format!("unexpected {} after a complete expression", token.kind),
         });
     }
-    Ok((expr, used_doubled_quote))
+    Ok((expr, v2_spelling))
 }
 
 struct Parser {
@@ -526,12 +528,13 @@ impl Parser {
         })
     }
 
-    /// `MultiplicativeExpr := TypeExpr (('*'|'div'|'mod') TypeExpr)*`
+    /// `MultiplicativeExpr := TypeExpr (('*'|'div'|'mod'|'idiv') TypeExpr)*`
     fn parse_multiplicative(&mut self) -> Result<Expr, ParseError> {
         self.parse_chain(Self::parse_type_operators, |kind| match kind {
             TokenKind::Multiply => Some(BinaryOp::Multiply),
             TokenKind::Div => Some(BinaryOp::Divide),
             TokenKind::Mod => Some(BinaryOp::Modulo),
+            TokenKind::IntegerDivide => Some(BinaryOp::IntegerDivide),
             _ => None,
         })
     }
@@ -653,11 +656,9 @@ impl Parser {
                     other => return self.error(format!("{other}() is not a known item type")),
                 };
                 // `element(name)` and `attribute(name)` narrow by name.
-                let named = if let Some(TokenKind::Name(name)) = self.peek().cloned() {
-                    self.index += 1;
-                    Some(NameTest::parse(&name))
-                } else {
-                    None
+                let named = match kind {
+                    Some(NodeKind::Element | NodeKind::Attribute) => self.parse_kind_name()?,
+                    _ => None,
                 };
                 self.expect(&TokenKind::RightParen)?;
                 Ok(ItemType::Node { kind, name: named })
@@ -756,10 +757,21 @@ impl Parser {
         }
     }
 
-    /// `UnionExpr := PathExpr ('|' PathExpr)*`
+    /// `UnionExpr := IntersectExceptExpr (('|'|'union') IntersectExceptExpr)*`
     fn parse_union(&mut self) -> Result<Expr, ParseError> {
-        self.parse_chain(Self::parse_simple_map, |kind| {
+        self.parse_chain(Self::parse_intersect_except, |kind| {
             matches!(kind, TokenKind::Pipe).then_some(BinaryOp::Union)
+        })
+    }
+
+    /// `IntersectExceptExpr := SimpleMapExpr (('intersect'|'except') SimpleMapExpr)*`
+    ///
+    /// XPath 2.0 only; a 1.0 binding rejects the operator at compile time.
+    fn parse_intersect_except(&mut self) -> Result<Expr, ParseError> {
+        self.parse_chain(Self::parse_simple_map, |kind| match kind {
+            TokenKind::Intersect => Some(BinaryOp::Intersect),
+            TokenKind::Except => Some(BinaryOp::Except),
+            _ => None,
         })
     }
 
@@ -1019,17 +1031,10 @@ impl Parser {
                             "attribute" => crate::xml::NodeKind::Attribute,
                             _ => crate::xml::NodeKind::Root,
                         };
-                        let mut name = None;
-                        if node_kind != crate::xml::NodeKind::Root {
-                            match self.peek().cloned() {
-                                Some(TokenKind::Star) => self.index += 1,
-                                Some(TokenKind::Name(written)) => {
-                                    self.index += 1;
-                                    name = Some(NameTest::parse(&written));
-                                }
-                                _ => {}
-                            }
-                        }
+                        let name = match node_kind {
+                            crate::xml::NodeKind::Root => None,
+                            _ => self.parse_kind_name()?,
+                        };
                         NodeTest::Kind {
                             kind: node_kind,
                             name,
@@ -1050,6 +1055,26 @@ impl Parser {
                     axis.as_str()
                 ))
             }
+        }
+    }
+
+    /// The name in `element(name)` or `attribute(name)`. `*` means the same as
+    /// no name.
+    fn parse_kind_name(&mut self) -> Result<Option<NameTest>, ParseError> {
+        match self.peek().cloned() {
+            Some(TokenKind::Star) => {
+                self.index += 1;
+                Ok(None)
+            }
+            Some(TokenKind::Name(name)) if name.ends_with(":*") => self.error(format!(
+                "a kind test takes a whole name or `*`, not {name}; to test the \
+                 namespace, write self::{name}"
+            )),
+            Some(TokenKind::Name(name)) => {
+                self.index += 1;
+                Ok(Some(NameTest::parse(&name)))
+            }
+            _ => Ok(None),
         }
     }
 

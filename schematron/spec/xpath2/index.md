@@ -73,28 +73,17 @@ Each pair of exact numbers compares at decimal precision, so
 `deep-equal(9007199254740992, 9007199254740993)` is false. Date and time
 items use the validation run's implicit timezone when an offset is absent.
 
-**Phase 8** adds **`resolve-uri()`**: RFC 3986 URI-reference resolution, a
-small self-contained implementation rather than a dependency (verified
-against the RFC's own worked examples in `src/xpath/uri.rs`'s tests). The
+**Phase 8** adds **`resolve-uri()`**: RFC 3986 URI-reference resolution. The
 one-argument form falls back to the document's own base URI — this crate
 has no other notion of a query's static base URI — and is an error, naming
 what's missing, when the document doesn't have one. `resolve-uri(())` is
 `()`, matching every other function that takes `xs:string?`.
 
 **Phase 9** adds **`adjust-date-to-timezone()`, `adjust-dateTime-to-timezone()`,
-and `adjust-time-to-timezone()`**. `spec/xpath2/` used to record these as
-needing "a timezone-bearing cast, which nothing in the crate currently
-produces" — that turned out to already exist: `Temporal` has carried
-`offset_minutes: Option<i32>` since phase 2b, tracking whether a value's
-timezone was written at all. What was missing was the arithmetic, not the
-representation: one function,
+and `adjust-time-to-timezone()`**. One function,
 [`temporal::adjust_to_timezone`](../../../schematron-core/src/xpath/temporal.rs), serves all
-three, because a `Date`'s time-of-day is already fixed at midnight and a
-`Time`'s date is already fixed at the reference day `1972-12-31` — exactly
-the "combine with 00:00:00" / "combine with 1972-12-31" recipe the F&O
-spec describes for those two forms, needing no special case here. Verified
-against the F&O reference material's own worked examples, including the
-one where converting a date's timezone rolls it to the adjacent day.
+three: a `Date` is held at midnight and a `Time` on the reference day
+`1972-12-31`, which is how the F&O spec defines the adjustment.
 
 An explicit adjustment offset must be a whole number of minutes in the
 inclusive range −14:00 to +14:00. A duration such as `PT30S` raises
@@ -171,6 +160,8 @@ cannot accidentally acquire 2.0 behaviour.
 | `E treat as T` | Passes the value through, or raises an error |
 | `E is E` | Whether two expressions select the *same node* |
 | `E << E`, `E >> E` | Whether one node precedes or follows another in document order |
+| `E union E`, `E intersect E`, `E except E` | The nodes in either (the same as `\|`), in both, or only in the first |
+| `E idiv E` | Division rounded toward zero, giving an `xs:integer` |
 
 A general comparison with a boolean casts a node's value to `xs:boolean`, so
 `@a = true()` is true for `a="true"` and `a="1"`, false for `a="false"` and
@@ -278,7 +269,11 @@ Scaling a year-month duration rounds the result to whole months with
 `round()`. For example, dividing `-P3M` by two gives `-P1M`.
 
 Mixing the two duration types in one operation is a **type error**, for the
-same reason the types are separate.
+same reason the types are separate. So is any other arithmetic, and `abs()` or
+`round()`, on a date or a duration.
+
+Seconds add, subtract and scale as decimals: `PT0.1S` plus `PT0.2S` equals
+`PT0.3S`.
 
 ## Type operators
 
@@ -327,7 +322,7 @@ kind tests also work as **node tests inside a path**:
 | Written | Selects |
 |---|---|
 | `element()` | every element, on whatever axis the step uses |
-| `element(b)`, `element(*)` | an element of that name; `*` means any |
+| `element(b)`, `element(*)` | an element of that name; `*` means any, and `p:*` is a syntax error |
 | `attribute()`, `attribute(id)` | an attribute, named or not |
 | `document-node()` | the root node |
 
@@ -364,7 +359,11 @@ looking at:
 | `'x' castable as xs:double` | false |
 
 An empty operand is `false` for `castable as`, and the empty sequence for
-`cast as`.
+`cast as`. Only XML white space around a value is ignored.
+
+A typed value casts by its type. A dateTime casts to its date or its time, and
+a date to a dateTime at midnight, keeping the timezone; a date and a time do not
+cast to each other. One duration type casts to the other as zero.
 
 The types derived from `xs:integer` are cast targets with their ranges checked:
 `xs:long`, `xs:int`, `xs:short`, `xs:byte`, their `unsigned` counterparts,
@@ -715,8 +714,9 @@ every case. They do not agree here:
 | `string(@a) = true()` | Casts the string to `xs:boolean`; one that is not a boolean is an error | Type error |
 
 The pattern: **where XPath 2.0 raises a type error, this crate mostly
-produces `NaN` or picks the first node.** Aggregates and comparisons with a
-boolean or a date are the exceptions, and raise an error. A schema that depends on a type
+produces `NaN` or picks the first node.** Aggregates, comparisons with a
+boolean or a date, and arithmetic on a date or a duration are the exceptions, and
+raise an error. A schema that depends on a type
 error to fail an assertion will pass here instead.
 
 That is a real difference and it is why this document exists rather than a

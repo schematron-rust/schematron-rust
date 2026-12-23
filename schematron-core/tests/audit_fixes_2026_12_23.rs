@@ -783,3 +783,173 @@ fn e12_a_nearer_declaration_hides_one_only_while_it_is_open() {
     assert_eq!(scope(prefixed), [xml, "q=u:q", "p=u:p1"]);
     assert_eq!(scope(after), scope(outer));
 }
+
+/// `value` as an XPath 2.0 schema prints it, or the error.
+fn value_of(select: &str) -> Result<String, String> {
+    let schema = schema(&format!(
+        r#"<ns prefix="p" uri="urn:p"/><pattern><rule context="a"><report test="true()"><value-of select="{select}"/></report></rule></pattern>"#
+    ))?;
+    let document =
+        Document::from_str("<a xmlns:p='urn:p' d='\u{a0}2024-01-31'><p:b/><c/></a>").unwrap();
+    let report = schema.validate(&document).map_err(|e| e.to_string())?;
+    let text = report.assertions().map(|a| a.text.clone()).collect();
+    Ok(text)
+}
+
+#[test]
+fn e28_seconds_add_up_as_decimals() {
+    for (select, expected) in [
+        ("xs:dayTimeDuration('PT0.1S') + xs:dayTimeDuration('PT0.2S')", "PT0.3S"),
+        ("xs:dayTimeDuration('PT0.1S') + xs:dayTimeDuration('PT0.2S') = xs:dayTimeDuration('PT0.3S')", "true"),
+        ("xs:dayTimeDuration('PT0.3S') - xs:dayTimeDuration('PT0.1S')", "PT0.2S"),
+        ("xs:dayTimeDuration('-PT1M0.3S')", "-PT1M0.3S"),
+        ("seconds-from-duration(xs:dayTimeDuration('PT1M0.3S'))", "0.3"),
+        ("xs:dayTimeDuration('PT0.1S') * 3", "PT0.3S"),
+        ("xs:dayTimeDuration('PT0.3S') div 3", "PT0.1S"),
+        ("xs:dayTimeDuration('PT0.3S') div xs:dayTimeDuration('PT0.1S')", "3"),
+        ("(xs:dayTimeDuration('PT3S') div xs:dayTimeDuration('PT1S')) instance of xs:decimal", "true"),
+        ("sum((xs:dayTimeDuration('PT0.1S'), xs:dayTimeDuration('PT0.2S')))", "PT0.3S"),
+        ("avg((xs:dayTimeDuration('PT0.1S'), xs:dayTimeDuration('PT0.2S')))", "PT0.15S"),
+        ("xs:dateTime('2024-01-31T12:00:00.1Z') + xs:dayTimeDuration('PT0.2S')", "2024-01-31T12:00:00.3Z"),
+        ("xs:dateTime('2024-01-31T12:00:00.1Z') - xs:dayTimeDuration('PT0.2S')", "2024-01-31T11:59:59.9Z"),
+        ("xs:dateTime('2024-01-31T12:00:59.9Z') + xs:dayTimeDuration('PT0.1S')", "2024-01-31T12:01:00Z"),
+        ("xs:dateTime('2024-01-31T12:01:00.1Z') - xs:dateTime('2024-01-31T12:00:00.3Z')", "PT59.8S"),
+    ] {
+        assert_eq!(value_of(select).as_deref(), Ok(expected), "{select}");
+    }
+}
+
+#[test]
+fn e28_dates_times_and_durations_cast_to_each_other() {
+    for (select, expected) in [
+        (
+            "xs:date(xs:dateTime('2024-01-31T12:00:00+02:00'))",
+            "2024-01-31+02:00",
+        ),
+        (
+            "xs:dateTime('2024-01-31T24:00:00') cast as xs:date",
+            "2024-02-01",
+        ),
+        (
+            "xs:dateTime('2024-01-31T12:00:00Z') castable as xs:date",
+            "true",
+        ),
+        (
+            "xs:dateTime('2024-01-31T12:00:07.5Z') cast as xs:time",
+            "12:00:07.5Z",
+        ),
+        (
+            "xs:time(xs:dateTime('2024-01-31T12:00:00')) = xs:time('12:00:00')",
+            "true",
+        ),
+        (
+            "xs:dateTime(xs:date('2024-01-31Z'))",
+            "2024-01-31T00:00:00Z",
+        ),
+        ("xs:date('2024-01-31') castable as xs:time", "false"),
+        ("xs:time('12:00:00') castable as xs:date", "false"),
+        ("xs:time('12:00:00') castable as xs:dateTime", "false"),
+        (
+            "xs:yearMonthDuration('P1Y') cast as xs:dayTimeDuration",
+            "PT0S",
+        ),
+        ("xs:yearMonthDuration(xs:dayTimeDuration('P400D'))", "P0M"),
+        // Only XML white space may surround a value; @d starts with U+00A0.
+        ("@d castable as xs:date", "false"),
+        ("' 2024-01-31 ' castable as xs:date", "true"),
+    ] {
+        assert_eq!(value_of(select).as_deref(), Ok(expected), "{select}");
+    }
+    for (select, why) in [
+        ("xs:time(xs:date('2024-01-31'))", "it is an xs:date"),
+        ("xs:date(('2024-01-01', '2024-01-02'))", "zero or one item"),
+    ] {
+        let error = value_of(select).unwrap_err();
+        assert!(error.contains(why), "{select}: {error}");
+    }
+}
+
+#[test]
+fn e28_a_date_or_duration_is_not_a_number() {
+    for select in [
+        "xs:date('2024-01-31') * 2",
+        "2 mod xs:dayTimeDuration('PT1S')",
+        "xs:dayTimeDuration('PT7S') idiv 2",
+        "-xs:dayTimeDuration('PT1S')",
+        "abs(xs:dayTimeDuration('PT1S'))",
+        "round(xs:time('12:00:00'))",
+    ] {
+        let error = value_of(select).unwrap_err();
+        assert!(error.contains("XPTY0004"), "{select}: {error}");
+    }
+}
+
+#[test]
+fn e28_idiv_divides_toward_zero() {
+    for (select, expected) in [
+        ("7 idiv 2", "3"),
+        ("-7 idiv 2", "-3"),
+        ("7.5 idiv 2", "3"),
+        ("0.3 idiv 0.1", "3"),
+        ("xs:double('7.5') idiv 2", "3"),
+        ("1 idiv xs:double('INF')", "0"),
+        ("9999999999999999999 idiv 10", "999999999999999999"),
+        ("2 * 7 idiv 4", "3"),
+        ("(xs:double('7') idiv 2) instance of xs:integer", "true"),
+        ("count(() idiv 2)", "0"),
+    ] {
+        assert_eq!(value_of(select).as_deref(), Ok(expected), "{select}");
+    }
+    for (select, code) in [
+        ("1 idiv 0", "FOAR0001"),
+        ("xs:double('1') idiv 0", "FOAR0001"),
+        ("xs:double('INF') idiv 2", "FOAR0002"),
+        ("xs:double('NaN') idiv 1", "FOAR0002"),
+    ] {
+        let error = value_of(select).unwrap_err();
+        assert!(error.contains(code), "{select}: {error}");
+    }
+}
+
+#[test]
+fn e28_union_intersect_and_except_combine_nodes() {
+    for (select, expected) in [
+        ("count(* union c)", "2"),
+        ("count(* intersect c)", "1"),
+        ("count(* except c)", "1"),
+        ("local-name(* except c)", "b"),
+        ("count(* except c except *)", "0"),
+        // They bind tighter than a union, and a node counts once.
+        ("count(* | c intersect zz)", "2"),
+        ("count((c, c) intersect *)", "1"),
+        ("count(() intersect *)", "0"),
+        // Still names wherever an operator cannot stand.
+        ("count(union | intersect | except | idiv)", "0"),
+    ] {
+        assert_eq!(value_of(select).as_deref(), Ok(expected), "{select}");
+    }
+    let error = value_of("* except 1").unwrap_err();
+    assert!(error.contains("operator except"), "{error}");
+
+    for operator in ["union", "intersect", "except", "idiv"] {
+        let source = format!(
+            r#"<schema xmlns="{NAMESPACE}"><pattern><rule context="a"><assert test="b {operator} c">m</assert></rule></pattern></schema>"#
+        );
+        let error = Schema::from_str(&source).unwrap_err().to_string();
+        assert!(error.contains(operator) && error.contains("2.0"), "{error}");
+    }
+}
+
+#[test]
+fn e28_a_kind_test_takes_a_whole_name() {
+    for select in ["c instance of element(p:*)", "count(element(p:*))"] {
+        let error = value_of(select).unwrap_err();
+        assert!(error.contains("write self::p:*"), "{error}");
+    }
+    assert_eq!(value_of("c instance of element(*)").as_deref(), Ok("true"));
+    assert_eq!(
+        value_of("p:b instance of element(p:b)").as_deref(),
+        Ok("true")
+    );
+    assert!(value_of("c instance of text(c)").is_err());
+}

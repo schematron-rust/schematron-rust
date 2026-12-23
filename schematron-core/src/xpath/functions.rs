@@ -8,9 +8,10 @@
 //! validated, so `contains(@x)` is an error the moment the schema loads.
 
 use super::aggregate::aggregate;
+use super::ast::BinaryOp;
 use super::context::EvalContext;
 use super::decimal::Exact;
-use super::eval::{cast_item, compare_atomic_items, value_is_empty, EvalError};
+use super::eval::{cast_item, compare_atomic_items, require_numeric, value_is_empty, EvalError};
 use super::numeric::{self, round_half_up};
 use super::temporal::{
     adjust_to_timezone, from_unix_seconds, Duration, DurationKind, Temporal, TemporalKind,
@@ -469,7 +470,10 @@ fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<V
                     .fold(0.0, |a, b| a + b),
             ))
         }
-        "floor" | "ceiling" | "round" => Ok(rounding(name, &args[0], context)),
+        "floor" | "ceiling" | "round" => {
+            require_numeric(name, &args[0])?;
+            Ok(rounding(name, &args[0], context))
+        }
 
         "current" => Ok(Value::NodeSet(vec![context.current])),
 
@@ -520,14 +524,17 @@ fn call_v2(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Valu
             atomic_constructor(name, args, context)
         }
         "abs" if value_is_empty(&args[0]) => Ok(Value::Sequence(Vec::new())),
-        "abs" => Ok(match Exact::of_value(&args[0]) {
-            Some(exact) => Exact {
-                value: exact.value.abs(),
-                ..exact
-            }
-            .into_value(),
-            None => double(args[0].to_number_in(document, context.version).abs()),
-        }),
+        "abs" => {
+            require_numeric(name, &args[0])?;
+            Ok(match Exact::of_value(&args[0]) {
+                Some(exact) => Exact {
+                    value: exact.value.abs(),
+                    ..exact
+                }
+                .into_value(),
+                None => double(args[0].to_number_in(document, context.version).abs()),
+            })
+        }
         "min" | "max" | "avg" => aggregate(name, sequence_items(&args[0]), context),
         "exists" => Ok(Value::Boolean(!sequence_items(&args[0]).is_empty())),
         "empty" => Ok(Value::Boolean(sequence_items(&args[0]).is_empty())),
@@ -571,8 +578,7 @@ fn atomic_constructor(
             items.len()
         )));
     };
-    let type_name = name.strip_prefix("xs:").unwrap_or(name);
-    let converted = cast_item(item, type_name, context.document).map_err(EvalError::new)?;
+    let converted = cast_item(item, name, context.document).map_err(EvalError::new)?;
     Ok(Value::Sequence(vec![converted]))
 }
 
@@ -589,12 +595,9 @@ fn call_v2_temporal(
         "current-dateTime" => clock(TemporalKind::DateTime, context),
         "current-time" => clock(TemporalKind::Time, context),
 
-        "xs:date" => cast_temporal(args, TemporalKind::Date, document),
-        "xs:dateTime" => cast_temporal(args, TemporalKind::DateTime, document),
-        "xs:time" => cast_temporal(args, TemporalKind::Time, document),
-
-        "xs:dayTimeDuration" => cast_duration(args, DurationKind::DayTime, document),
-        "xs:yearMonthDuration" => cast_duration(args, DurationKind::YearMonth, document),
+        "xs:date" | "xs:dateTime" | "xs:time" | "xs:dayTimeDuration" | "xs:yearMonthDuration" => {
+            atomic_constructor(name, args, context)
+        }
 
         _ if name.ends_with("-from-duration") => duration_component(name, args, document),
 
@@ -1525,45 +1528,6 @@ fn is_empty_input(value: &Value) -> bool {
         || matches!(value, Value::NodeSet(nodes) if nodes.is_empty())
 }
 
-/// `xs:date()`, `xs:dateTime()`, `xs:time()`.
-fn cast_temporal(
-    args: &[Value],
-    kind: TemporalKind,
-    document: &Document,
-) -> Result<Value, EvalError> {
-    if is_empty_input(&args[0]) {
-        return Ok(Value::Sequence(Vec::new()));
-    }
-    // An argument that is already this type passes through unchanged.
-    if let Some([Item::Temporal(temporal)]) = args[0].as_sequence() {
-        if temporal.kind() == kind {
-            return Ok(args[0].clone());
-        }
-    }
-    let text = args[0].to_xpath_string(document);
-    let parsed = Temporal::parse(&text, kind).map_err(EvalError::new)?;
-    Ok(Value::Sequence(vec![Item::Temporal(parsed)]))
-}
-
-/// `xs:dayTimeDuration()` and `xs:yearMonthDuration()`.
-fn cast_duration(
-    args: &[Value],
-    kind: DurationKind,
-    document: &Document,
-) -> Result<Value, EvalError> {
-    if is_empty_input(&args[0]) {
-        return Ok(Value::Sequence(Vec::new()));
-    }
-    if let Some([Item::Duration(duration)]) = args[0].as_sequence() {
-        if duration.kind() == kind {
-            return Ok(args[0].clone());
-        }
-    }
-    let text = args[0].to_xpath_string(document);
-    let parsed = Duration::parse(&text, kind).map_err(EvalError::new)?;
-    Ok(Value::Sequence(vec![Item::Duration(parsed)]))
-}
-
 /// The `*-from-duration` accessors.
 ///
 /// XPath 2.0 defines each as the component it would occupy in the normalised
@@ -1620,7 +1584,7 @@ fn duration_component(name: &str, args: &[Value], document: &Document) -> Result
                 "days" => (total / 86_400.0).floor(),
                 "hours" => ((total % 86_400.0) / 3_600.0).floor(),
                 "minutes" => ((total % 3_600.0) / 60.0).floor(),
-                _ => total % 60.0,
+                _ => numeric::decimal_digits(BinaryOp::Modulo, total, 60.0),
             }
         }
     };
@@ -2716,24 +2680,16 @@ mod tests {
         let duration = Duration::parse("PT90S", DurationKind::DayTime).unwrap();
         let date_value = Value::Sequence(vec![Item::Temporal(date)]);
         let duration_value = Value::Sequence(vec![Item::Duration(duration)]);
-        assert_eq!(
-            cast_temporal(
-                std::slice::from_ref(&date_value),
-                TemporalKind::Date,
-                &document
-            )
-            .unwrap(),
-            date_value
-        );
-        assert_eq!(
-            cast_duration(
-                std::slice::from_ref(&duration_value),
-                DurationKind::DayTime,
-                &document
-            )
-            .unwrap(),
-            duration_value
-        );
+        let variables = crate::xpath::Variables::new();
+        let namespaces = crate::xpath::Namespaces::new();
+        let context = EvalContext::new(&document, document.root(), &variables, &namespaces);
+        for (name, value) in [
+            ("xs:date", &date_value),
+            ("xs:dayTimeDuration", &duration_value),
+        ] {
+            let kept = atomic_constructor(name, std::slice::from_ref(value), &context);
+            assert_eq!(&kept.unwrap(), value);
+        }
         assert_eq!(
             timezone_of(
                 "timezone-from-date",
@@ -2895,10 +2851,10 @@ mod tests {
                 .is_err()
         );
 
-        assert!(cast_duration(
+        assert!(atomic_constructor(
+            "xs:dayTimeDuration",
             &[Value::String("not a duration".into())],
-            DurationKind::DayTime,
-            &document,
+            &context,
         )
         .is_err());
         for (name, lexical) in [
@@ -3003,19 +2959,14 @@ mod tests {
         let date = Value::Sequence(vec![Item::Temporal(
             Temporal::parse("2024-01-01", TemporalKind::Date).unwrap(),
         )]);
-        assert!(cast_temporal(
-            std::slice::from_ref(&date),
-            TemporalKind::DateTime,
-            &document
-        )
-        .is_err());
-        let day = Value::Sequence(vec![Item::Duration(Duration::from_seconds(60.0))]);
-        assert!(cast_duration(
-            std::slice::from_ref(&day),
-            DurationKind::YearMonth,
-            &document
-        )
-        .is_err());
+        let cast = |name, value| {
+            let cast = atomic_constructor(name, std::slice::from_ref(value), &context);
+            cast.map(|value| value.to_xpath_string(&document))
+        };
+        assert_eq!(cast("xs:dateTime", &date).unwrap(), "2024-01-01T00:00:00");
+        assert!(cast("xs:time", &date).is_err());
+        let minute = Value::Sequence(vec![Item::Duration(Duration::from_seconds(60.0))]);
+        assert_eq!(cast("xs:yearMonthDuration", &minute).unwrap(), "P0M");
         assert!(timezone_of("timezone-from-date", &[date], &document).is_ok());
         assert!(component_of(
             "year-from-date",
@@ -3099,19 +3050,10 @@ mod tests {
         .with_version(XPathVersion::V3);
         let empty = Value::Sequence(Vec::new());
 
-        assert_eq!(
-            cast_temporal(std::slice::from_ref(&empty), TemporalKind::Date, &document).unwrap(),
-            empty
-        );
-        assert_eq!(
-            cast_duration(
-                std::slice::from_ref(&empty),
-                DurationKind::DayTime,
-                &document
-            )
-            .unwrap(),
-            empty
-        );
+        for name in ["xs:date", "xs:dayTimeDuration"] {
+            let cast = atomic_constructor(name, std::slice::from_ref(&empty), &context);
+            assert_eq!(cast.unwrap(), empty);
+        }
         assert_eq!(
             timezone_of(
                 "timezone-from-date",

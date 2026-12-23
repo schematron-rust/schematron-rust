@@ -5,8 +5,8 @@ git history; this file starts where the first output-affecting change did.
 
 ## Unreleased
 
-More fixes from the 2026-12-22 audit. **The first six can change the result of
-an existing schema, or stop one from compiling.** The first five of those affect
+More fixes from the 2026-12-22 audit. **The first eight can change the result of
+an existing schema, or stop one from compiling.** The first seven of those affect
 only `xslt2` and `xslt3` schemas.
 
 - **`sum()`, `avg()`, `min()` and `max()` refuse a value that is not a number**,
@@ -27,11 +27,20 @@ only `xslt2` and `xslt3` schemas.
   groups, `\b`, `\x41`, `{,3}`, script names such as `\p{Greek}`, and escapes
   XML Schema does not list, such as `\/`. `\p{IsGreek}` is refused too: it names
   a block, and matched the script.
+- **Arithmetic on a date or a duration that has no meaning is an error**, as in
+  `xs:date(@d) * 2` or `round()` of a duration. It gave `NaN`.
+- **Seconds are decimals, and dates and times cast to each other.** `PT0.1S` plus
+  `PT0.2S` equals `PT0.3S`. A dateTime casts to a date or a time, and a date to a
+  dateTime, as in `xs:date(xs:dateTime(@t))`; `castable as` said they could not. A
+  no-break space around a date makes it invalid, and `element(p:*)` is a syntax
+  error instead of matching nothing.
 - **A schema whose patterns are all abstract is refused.** It checked nothing and
   passed every document. `--lint` reports an abstract pattern that nothing uses.
 - **With several documents, one that cannot be checked no longer stops the
   command.** The others are still validated and reported, and the exit code is the
   highest that applies: 4, then 3, then 1. Messages name the document.
+- `union`, `intersect`, `except` and `idiv` work under `xslt2` and `xslt3`.
+  They were syntax errors. `BinaryOp` has three new variants.
 - `--flag` says on standard error how many failed assertions it left out because
   they have no flag. `--flag error` can exit 0 when one of those fails.
 - `<extends rule="…"/>` finds an abstract rule in another pattern. `<p>` is

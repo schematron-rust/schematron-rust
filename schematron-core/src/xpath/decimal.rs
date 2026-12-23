@@ -131,7 +131,7 @@ pub(crate) fn arithmetic(op: BinaryOp, a: Exact, b: Exact) -> Result<Exact, Eval
         BinaryOp::Add => (a.value.checked_add(b.value), both_integers),
         BinaryOp::Subtract => (a.value.checked_sub(b.value), both_integers),
         BinaryOp::Multiply => (a.value.checked_mul(b.value), both_integers),
-        BinaryOp::Divide | BinaryOp::Modulo if b.value.is_zero() => {
+        BinaryOp::Divide | BinaryOp::Modulo | BinaryOp::IntegerDivide if b.value.is_zero() => {
             return Err(EvalError::new(format!(
                 "FOAR0001: {} {} 0 divides an exact number by zero",
                 format(a.value),
@@ -139,6 +139,15 @@ pub(crate) fn arithmetic(op: BinaryOp, a: Exact, b: Exact) -> Result<Exact, Eval
             )));
         }
         BinaryOp::Divide => (a.value.checked_div(b.value), false),
+        // Less the remainder, so that no quotient is rounded up to a whole one.
+        BinaryOp::IntegerDivide => {
+            let quotient = a
+                .value
+                .checked_rem(b.value)
+                .and_then(|remainder| a.value.checked_sub(remainder))
+                .and_then(|multiple| multiple.checked_div(b.value));
+            (quotient.map(|quotient| quotient.trunc().normalize()), true)
+        }
         _ => (a.value.checked_rem(b.value), both_integers),
     };
     value

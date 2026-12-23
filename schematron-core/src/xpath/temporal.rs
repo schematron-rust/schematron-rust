@@ -13,7 +13,8 @@
 //! run reproducible on any machine, which this crate values more. See
 //! `spec/xpath2/`.
 
-use super::numeric;
+use super::ast::BinaryOp;
+use super::numeric::{self, decimal_digits};
 use std::fmt;
 
 /// Which of the two duration subtypes a [`Duration`] holds.
@@ -119,7 +120,7 @@ impl Duration {
     ///
     /// Returns a message naming the value and the type it failed to parse as.
     pub fn parse(text: &str, kind: DurationKind) -> Result<Duration, String> {
-        let trimmed = text.trim();
+        let trimmed = text.trim_matches(crate::xml::is_xml_space);
         let reject = || format!("{trimmed:?} is not a valid {} value", kind.as_str());
 
         let (negative, rest) = match trimmed.strip_prefix('-') {
@@ -171,6 +172,16 @@ impl Duration {
         })
     }
 
+    /// This value cast to another subtype, which keeps nothing: a number of
+    /// months has no seconds, and the reverse. XPath 2.0 F&O §17.1.4.
+    pub(crate) const fn cast(self, kind: DurationKind) -> Duration {
+        match (self.kind, kind) {
+            (DurationKind::YearMonth, DurationKind::DayTime) => Duration::from_seconds(0.0),
+            (DurationKind::DayTime, DurationKind::YearMonth) => Duration::from_months(0),
+            _ => self,
+        }
+    }
+
     /// The lexical form, as XPath's `string()` would render it.
     #[must_use]
     pub fn to_lexical(&self) -> String {
@@ -198,7 +209,7 @@ impl Duration {
                 let rest = total - days * 86_400.0;
                 let hours = (rest / 3_600.0).floor();
                 let minutes = ((rest % 3_600.0) / 60.0).floor();
-                let seconds = rest % 60.0;
+                let seconds = decimal_digits(BinaryOp::Modulo, total, 60.0);
 
                 if days != 0.0 {
                     // Whole by construction (`floor`); `Display` prints it without a fraction.
@@ -326,7 +337,7 @@ fn duration_totals(
         match unit {
             'H' => seconds += value * 3_600.0,
             'M' => seconds += value * 60.0,
-            'S' => seconds += value,
+            'S' => seconds = decimal_digits(BinaryOp::Add, seconds, *value),
             _ => return None,
         }
     }
@@ -399,15 +410,16 @@ pub fn add_seconds(temporal: &Temporal, seconds: f64) -> Option<Temporal> {
     let whole_minutes_f = (seconds / 60.0).trunc();
     let whole_minutes = numeric::f64_to_i64(whole_minutes_f)?;
     // Both parts are less than a minute, so at most one minute carries.
-    let mut second = sec + (seconds - whole_minutes_f * 60.0);
+    let rest = decimal_digits(BinaryOp::Modulo, seconds, 60.0);
+    let mut second = decimal_digits(BinaryOp::Add, sec, rest);
     let mut carry_minutes = 0_i128;
     if second < 0.0 {
-        second += 60.0;
+        second = decimal_digits(BinaryOp::Add, second, 60.0);
         carry_minutes = -1;
     }
     // Also catches a tiny negative remainder that rounded up to 60 above.
     if second >= 60.0 {
-        second -= 60.0;
+        second = decimal_digits(BinaryOp::Subtract, second, 60.0);
         carry_minutes += 1;
     }
     let local_minutes =
@@ -609,7 +621,7 @@ impl Temporal {
     /// A date typo must fail loudly; a silently false test would defeat the
     /// point of checking it.
     pub fn parse(text: &str, kind: TemporalKind) -> Result<Temporal, String> {
-        let trimmed = text.trim();
+        let trimmed = text.trim_matches(crate::xml::is_xml_space);
         let reject = || format!("{trimmed:?} is not a valid {} value", kind.as_str());
 
         let (body, offset) = split_timezone(trimmed).ok_or_else(reject)?;
@@ -656,6 +668,31 @@ impl Temporal {
             second,
             offset_minutes: offset,
         })
+    }
+
+    /// This value cast to another type, as XPath 2.0 F&O §17.1.5 defines: a
+    /// dateTime gives up its time or its date, and a date starts at midnight.
+    /// The timezone stays. `None` between a date and a time, which share nothing.
+    pub(crate) fn cast(self, kind: TemporalKind) -> Option<Temporal> {
+        let (year, month, day) = TIME_REFERENCE;
+        match (self.kind, kind) {
+            (TemporalKind::DateTime, TemporalKind::Date) => Some(Temporal {
+                kind,
+                hour: 0,
+                minute: 0,
+                second: 0.0,
+                ..self
+            }),
+            (TemporalKind::DateTime, TemporalKind::Time) => Some(Temporal {
+                kind,
+                year,
+                month,
+                day,
+                ..self
+            }),
+            (TemporalKind::Date, TemporalKind::DateTime) => Some(Temporal { kind, ..self }),
+            _ => (self.kind == kind).then_some(self),
+        }
     }
 
     /// Parses a lexical form without being told which type it is.

@@ -17,7 +17,7 @@ use super::functions;
 use super::numeric;
 use super::temporal::{add_months, add_seconds, Duration, DurationKind, Temporal, TemporalKind};
 use super::types::integer_type_range;
-use super::value::{flatten_into_sequence, FunctionItem, Item, NumericType, Value};
+use super::value::{flatten_into_sequence, format_number, FunctionItem, Item, NumericType, Value};
 use super::version::XPathVersion;
 use crate::xml::{Document, NodeId, NodeKind};
 
@@ -538,7 +538,7 @@ fn apply_binary(
     context: &EvalContext<'_>,
 ) -> Result<Value, EvalError> {
     enum Eager {
-        Union,
+        Nodes(BinaryOp),
         NodeComparison(BinaryOp),
         Concat,
         ValueComparison(BinaryOp),
@@ -567,7 +567,7 @@ fn apply_binary(
         // the shared one — genuinely different from every operator below,
         // not just short-circuited the way `and`/`or` are.
         BinaryOp::SimpleMap => return evaluate_simple_map(left, right, context),
-        BinaryOp::Union => Eager::Union,
+        BinaryOp::Union | BinaryOp::Intersect | BinaryOp::Except => Eager::Nodes(op),
         BinaryOp::NodeIs | BinaryOp::NodeBefore | BinaryOp::NodeAfter => Eager::NodeComparison(op),
         BinaryOp::Concat => Eager::Concat,
         BinaryOp::ValueEqual
@@ -584,27 +584,15 @@ fn apply_binary(
         | BinaryOp::Subtract
         | BinaryOp::Multiply
         | BinaryOp::Divide
-        | BinaryOp::Modulo => Eager::Arithmetic(op),
+        | BinaryOp::Modulo
+        | BinaryOp::IntegerDivide => Eager::Arithmetic(op),
     };
 
     let right = evaluate(right, context)?;
     let document = context.document;
 
     match eager {
-        Eager::Union => match (into_node_set(left), into_node_set(right)) {
-            (Ok(mut merged), Ok(b)) => {
-                merged.extend(b);
-                Ok(Value::NodeSet(sort_and_deduplicate(merged, document)))
-            }
-            (left_result, right_result) => {
-                let left_type = left_result.err().unwrap_or("node-set");
-                let right_type = right_result.err().unwrap_or("node-set");
-                Err(EvalError::new(format!(
-                    "the union operator | requires two node-sets, but was given a \
-                     {left_type} and a {right_type}"
-                )))
-            }
-        },
+        Eager::Nodes(op) => combine_nodes(op, left, right, document),
 
         Eager::NodeComparison(op) => compare_by_node(op, &left, &right, document),
 
@@ -692,29 +680,80 @@ fn apply_binary(
 
         Eager::Arithmetic(op) => {
             reject_function_item(op.as_str(), &left, &right)?;
+            require_numeric(op.as_str(), &left)?;
+            require_numeric(op.as_str(), &right)?;
             // Two exact operands stay exact, with XPath 2.0's promotion.
             if let (Some(a), Some(b)) = (Exact::of_value(&left), Exact::of_value(&right)) {
                 return decimal::arithmetic(op, a, b).map(Exact::into_value);
             }
             let a = left.to_number_in(document, context.version);
             let b = right.to_number_in(document, context.version);
-            let result = match op {
-                BinaryOp::Add => a + b,
-                BinaryOp::Subtract => a - b,
-                BinaryOp::Multiply => a * b,
-                // IEEE division: no error on zero, the result is an infinity
-                // or NaN, exactly as XPath 1.0 requires.
-                BinaryOp::Divide => a / b,
-                _ => a % b,
-            };
+            if op == BinaryOp::IntegerDivide {
+                return integer_quotient(a, b);
+            }
             Ok(Value::Number(
-                result,
+                numeric::arithmetic(op, a, b),
                 // Any non-exact operand promotes the result to `xs:double`.
                 // See "Exact decimal arithmetic" in `spec/xpath2/`.
                 NumericType::Double,
             ))
         }
     }
+}
+
+/// `|`, `intersect` and `except`: the nodes in either operand, in both, or only
+/// in the left one, in document order.
+fn combine_nodes(
+    op: BinaryOp,
+    left: Value,
+    right: Value,
+    document: &Document,
+) -> Result<Value, EvalError> {
+    let (mut nodes, others) = match (into_node_set(left), into_node_set(right)) {
+        (Ok(nodes), Ok(others)) => (nodes, others),
+        (left_result, right_result) => {
+            let left_type = left_result.err().unwrap_or("node-set");
+            let right_type = right_result.err().unwrap_or("node-set");
+            return Err(EvalError::new(format!(
+                "the operator {} requires two node-sets, but was given a \
+                 {left_type} and a {right_type}",
+                op.as_str()
+            )));
+        }
+    };
+    if op == BinaryOp::Union {
+        nodes.extend(others);
+    } else {
+        let others: std::collections::HashSet<NodeId> = others.into_iter().collect();
+        nodes.retain(|node| others.contains(node) == (op == BinaryOp::Intersect));
+    }
+    Ok(Value::NodeSet(sort_and_deduplicate(nodes, document)))
+}
+
+/// `idiv` when an operand is not exact: the quotient without its fraction, as
+/// an `xs:integer`.
+fn integer_quotient(a: f64, b: f64) -> Result<Value, EvalError> {
+    if b == 0.0 {
+        return Err(EvalError::new(format!(
+            "FOAR0001: {} idiv 0 divides by zero",
+            format_number(a)
+        )));
+    }
+    rust_decimal::Decimal::try_from((a / b).trunc())
+        .map(|value| {
+            Exact {
+                value: value.normalize(),
+                integer: true,
+            }
+            .into_value()
+        })
+        .map_err(|_| {
+            EvalError::new(format!(
+                "FOAR0002: {} idiv {} has no xs:integer result",
+                format_number(a),
+                format_number(b)
+            ))
+        })
 }
 
 /// `||`, split out to keep `apply_binary` under the line-count lint.
@@ -734,6 +773,19 @@ fn evaluate_concat(
     let b = right.to_xpath_string(document);
     check_string_len(a.len().saturating_add(b.len()))?;
     Ok(Value::String(a + &b))
+}
+
+/// Rejects a date, a time or a duration where only a number has a meaning.
+///
+/// Each converts to `NaN`, which would make a test quietly false.
+pub(super) fn require_numeric(operation: &str, value: &Value) -> Result<(), EvalError> {
+    match value.as_sequence() {
+        Some([item @ (Item::Temporal(_) | Item::Duration(_))]) => Err(EvalError::new(format!(
+            "XPTY0004: `{operation}` takes a number, but was given an {}",
+            item.type_name()
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// Rejects a function item as either operand of a general comparison.
@@ -1097,21 +1149,22 @@ pub(super) fn scale_duration(
                 b.kind().as_str()
             )));
         }
-        let ratio = match a.kind() {
+        let (a, b) = match a.kind() {
             DurationKind::YearMonth => {
                 if b.to_months() == 0 {
                     return Err(EvalError::new("FOAR0001: division by a zero duration"));
                 }
-                as_f64_i64(a.to_months())? / as_f64_i64(b.to_months())?
+                (as_f64_i64(a.to_months())?, as_f64_i64(b.to_months())?)
             }
             DurationKind::DayTime => {
                 if b.to_seconds() == 0.0 {
                     return Err(EvalError::new("FOAR0001: division by a zero duration"));
                 }
-                a.to_seconds() / b.to_seconds()
+                (a.to_seconds(), b.to_seconds())
             }
         };
-        return Ok(Value::Number(ratio, NumericType::Double));
+        return Ok(numeric::exact_digits(op, a, b)
+            .map_or(Value::Number(a / b, NumericType::Double), Exact::into_value));
     }
 
     // Otherwise one side is a duration and the other must be a number.
@@ -1136,17 +1189,10 @@ pub(super) fn scale_duration(
     if divide && factor == 0.0 {
         return Err(EvalError::new("FOAR0001: division of a duration by zero"));
     }
-    let scale = |amount: f64| {
-        if divide {
-            amount / factor
-        } else {
-            amount * factor
-        }
-    };
 
     item(Item::Duration(match duration.kind() {
         DurationKind::YearMonth => {
-            let months = scale(as_f64_i64(duration.to_months())?);
+            let months = numeric::arithmetic(op, as_f64_i64(duration.to_months())?, factor);
             // An infinite or out of range result has no month count, and no
             // fallback is declared for it (RCA-DECL-5).
             let rounded =
@@ -1154,7 +1200,7 @@ pub(super) fn scale_duration(
             Duration::from_months(rounded)
         }
         DurationKind::DayTime => {
-            let scaled = scale(duration.to_seconds());
+            let scaled = numeric::decimal_digits(op, duration.to_seconds(), factor);
             if !scaled.is_finite() {
                 return Err(EvalError::new(
                     "FODT0002: scaled day-time duration is outside the finite range",
@@ -1442,26 +1488,43 @@ pub(super) fn cast_item(item: &Item, type_name: &str, document: &Document) -> Re
         // The parse errors carry the specific reason; the framing is added
         // here so that every failed cast reads the same way whatever the
         // target type.
-        "date" => Item::Temporal(
-            Temporal::parse(&text, TemporalKind::Date).map_err(|why| detailed(&reject(), &why))?,
-        ),
-        "dateTime" => Item::Temporal(
-            Temporal::parse(&text, TemporalKind::DateTime)
-                .map_err(|why| detailed(&reject(), &why))?,
-        ),
-        "time" => Item::Temporal(
-            Temporal::parse(&text, TemporalKind::Time).map_err(|why| detailed(&reject(), &why))?,
-        ),
-        "dayTimeDuration" => Item::Duration(
-            Duration::parse(&text, DurationKind::DayTime)
-                .map_err(|why| detailed(&reject(), &why))?,
-        ),
-        "yearMonthDuration" => Item::Duration(
-            Duration::parse(&text, DurationKind::YearMonth)
-                .map_err(|why| detailed(&reject(), &why))?,
-        ),
+        "date" => cast_temporal(item, TemporalKind::Date, &text, reject)?,
+        "dateTime" => cast_temporal(item, TemporalKind::DateTime, &text, reject)?,
+        "time" => cast_temporal(item, TemporalKind::Time, &text, reject)?,
+        "dayTimeDuration" => cast_duration(item, DurationKind::DayTime, &text, reject)?,
+        "yearMonthDuration" => cast_duration(item, DurationKind::YearMonth, &text, reject)?,
         other => return Err(format!("{other} is not a type this crate can cast to")),
     })
+}
+
+/// Casts to a date, dateTime or time: from another of them, or from text.
+fn cast_temporal(
+    item: &Item,
+    kind: TemporalKind,
+    text: &str,
+    reject: impl Fn() -> String,
+) -> Result<Item, String> {
+    match item {
+        Item::Temporal(temporal) => temporal
+            .cast(kind)
+            .ok_or_else(|| detailed(&reject(), &format!("it is an {}", temporal.kind().as_str()))),
+        _ => Temporal::parse(text, kind).map_err(|why| detailed(&reject(), &why)),
+    }
+    .map(Item::Temporal)
+}
+
+/// Casts to a duration: from the other subtype, or from text.
+fn cast_duration(
+    item: &Item,
+    kind: DurationKind,
+    text: &str,
+    reject: impl Fn() -> String,
+) -> Result<Item, String> {
+    match item {
+        Item::Duration(duration) => Ok(duration.cast(kind)),
+        _ => Duration::parse(text, kind).map_err(|why| detailed(&reject(), &why)),
+    }
+    .map(Item::Duration)
 }
 
 /// Casts to `xs:integer` or a type derived from it by restriction, whose range
@@ -1647,8 +1710,9 @@ pub(super) fn temporal_arithmetic(
                 .ok()
                 .and_then(numeric::i64_to_f64)
                 .ok_or_else(temporal_range)?;
+            let seconds = numeric::decimal_digits(op, left_second, right_second);
             item(Item::Duration(Duration::from_seconds(
-                delta_minutes * 60.0 + (left_second - right_second),
+                numeric::decimal_digits(BinaryOp::Add, delta_minutes * 60.0, seconds),
             )))
         }
 
@@ -1667,7 +1731,6 @@ pub(super) fn temporal_arithmetic(
                     b.kind().as_str()
                 )));
             }
-            let sign = if subtract { -1.0 } else { 1.0 };
             item(Item::Duration(match a.kind() {
                 DurationKind::YearMonth => {
                     let signed = b
@@ -1680,9 +1743,11 @@ pub(super) fn temporal_arithmetic(
                             .ok_or_else(month_overflow)?,
                     )
                 }
-                DurationKind::DayTime => {
-                    Duration::from_seconds(a.to_seconds() + b.to_seconds() * sign)
-                }
+                DurationKind::DayTime => Duration::from_seconds(numeric::decimal_digits(
+                    op,
+                    a.to_seconds(),
+                    b.to_seconds(),
+                )),
             }))
         }
 
@@ -1862,6 +1927,7 @@ fn literal_number(value: f64, numeric_type: NumericType, context: &EvalContext<'
 /// nothing it is nothing under XPath 2.0, and `NaN` under 1.0.
 fn negate(value: &Value, context: &EvalContext<'_>) -> Result<Value, EvalError> {
     value.reject_function_item("-")?;
+    require_numeric("-", value)?;
     if context.version.is_v2() && value_is_empty(value) {
         return Ok(Value::Sequence(Vec::new()));
     }

@@ -39,6 +39,31 @@ const XPATH2: &[&str] = &[
     "xs:date('2024-01-31') + xs:yearMonthDuration('P1M')",
     "xs:time('12:00:00.0000001') lt xs:time('12:00:00.0000002')",
     "xs:dayTimeDuration('P1D') gt xs:dayTimeDuration('PT25H')",
+    // Seconds are decimals.
+    "xs:dayTimeDuration('PT0.1S') + xs:dayTimeDuration('PT0.2S') = xs:dayTimeDuration('PT0.3S')",
+    "xs:dayTimeDuration('PT0.1S') * 3",
+    "xs:dayTimeDuration('PT0.3S') div xs:dayTimeDuration('PT0.1S')",
+    "xs:dateTime('2024-01-31T12:00:00.1Z') - xs:dayTimeDuration('PT0.2S')",
+    "xs:dateTime('2024-01-31T12:01:00.1Z') - xs:dateTime('2024-01-31T12:00:00.3Z')",
+    "seconds-from-duration(xs:dayTimeDuration('PT1M0.3S'))",
+    // Casts between typed values.
+    "xs:date(xs:dateTime('2024-01-31T12:00:00+02:00'))",
+    "xs:dateTime('2024-01-31T24:00:00') cast as xs:date",
+    "xs:dateTime('2024-01-31T12:00:07.5Z') cast as xs:time",
+    "xs:dateTime(xs:date('2024-01-31Z'))",
+    "xs:date('2024-01-31') castable as xs:time",
+    "xs:time('12:00:00') castable as xs:dateTime",
+    "xs:yearMonthDuration('P1Y') cast as xs:dayTimeDuration",
+    // Integer division, and the operators on nodes.
+    "string-join(for $n in (7, -7, 7.5, xs:double('7.5')) return string($n idiv 2), ',')",
+    "string-join(for $n in (2, -2, 0.1) return string(7 idiv $n), ',')",
+    "2 * 7 idiv 4",
+    "(xs:double('7') idiv 2) instance of xs:integer",
+    "count(//line union //order)",
+    "count(//* intersect //line)",
+    "count(//* except //line)",
+    "count(//order | //line intersect //order)",
+    "count(//* except //line except //order)",
 ];
 
 const XPATH3: &[&str] = &[

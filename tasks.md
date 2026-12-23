@@ -90,7 +90,9 @@ fails without the change, the specification matches the code, and the
 
 ### When next in the area
 
-- [ ] **E28** XPath 2.0 details, **E29** schema details, **E30** error positions,
+- [x] **E28** XPath 2.0 details: decimal seconds, casts between dates and times,
+  `union`, `intersect`, `except` and `idiv`, and white space.
+- [ ] **E29** schema details, **E30** error positions,
   **E32** documents that describe one crate, **E33** website accessibility and
   the 404 page.
 - [ ] **E34** `id()`, `following::`, sibling axes and node-set comparison in

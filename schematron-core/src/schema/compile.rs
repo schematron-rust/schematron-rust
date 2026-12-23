@@ -548,12 +548,11 @@ impl Schema {
     }
 
     fn compile_one(&self, source: &str, location: &str) -> Result<Expr> {
-        let (expr, used_doubled_quote) =
-            crate::xpath::parse_with_flags(source).map_err(|error| {
-                Error::xpath_syntax(location, source, error.position, error.message)
-            })?;
-        if used_doubled_quote {
-            self.require_v2("a doubled quote in a string literal", source, location)?;
+        let (expr, v2_spelling) = crate::xpath::parse_with_flags(source).map_err(|error| {
+            Error::xpath_syntax(location, source, error.position, error.message)
+        })?;
+        if let Some(spelling) = v2_spelling {
+            self.require_v2(spelling, source, location)?;
         }
         self.check_expression(&expr, source, location)?;
         Ok(expr)
@@ -847,6 +846,12 @@ impl Schema {
                 source,
                 location,
             )?;
+        }
+        if matches!(
+            op,
+            BinaryOp::IntegerDivide | BinaryOp::Intersect | BinaryOp::Except
+        ) {
+            self.require_v2(&format!("the `{}` operator", op.as_str()), source, location)?;
         }
         if op.is_string_concat() {
             self.require_v3("the `||` string concatenation operator", source, location)?;
