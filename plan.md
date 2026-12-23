@@ -35,7 +35,7 @@ each. The order is by consequence:
 3. **ISO conformance and the command line (E13–E19, E26, E27).**
 4. **Tests, CI and project (E20–E25, E31, E36–E38).** Extend the coverage, feature and
    package gates to all four crates. E22 to E24 are small and can go first.
-5. **The rest (E33, E34)**, when next working in each area. E28–E30 and E32 are
+5. **The rest (E34)**, when next working in the area. E28–E30, E32 and E33 are
    done.
 
 ## Next evidence to collect

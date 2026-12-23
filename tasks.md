@@ -97,7 +97,8 @@ fails without the change, the specification matches the code, and the
 - [x] **E30** XML errors reported at their own line and column, streamed or not.
 - [x] **E32** Documents that described one crate, and two specifications that
   disagreed with the code. A test checks that the paths documents name exist.
-- [ ] **E33** website accessibility and the 404 page.
+- [x] **E33** Website: the tutorial's last command, a 404 page that works without
+  JavaScript, keyboard focus for what scrolls, and callouts that are not alerts.
 - [ ] **E34** `id()`, `following::`, sibling axes and node-set comparison in
   linear time, each with a benchmark.
 

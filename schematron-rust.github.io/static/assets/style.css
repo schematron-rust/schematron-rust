@@ -320,6 +320,12 @@ kbd {
  * it; keeping whitespace normalization on the wrapper stays harmless. */
 .code-block { margin: 1.25rem 0; white-space: normal; }
 .code-block > code { display: block; white-space: pre; }
+/* Both scroll sideways, so both take focus; see src/lib/CodeBlock.svelte. */
+.code-block:focus-visible,
+.scroll-area:focus-visible {
+  outline: 3px solid var(--rust);
+  outline-offset: 2px;
+}
 .code-block-caption {
   font-size: 0.8125rem;
   font-weight: 600;

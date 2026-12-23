@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Table, Tag, Alert, InformationCallout, Separator, CallToAction, SectionHeading, CodeBlock, TableHead, TableBody, TableRow, TableTH, TableTD } from '@lilydesignsystem/svelte-headless';
+  import { Table, ScrollArea, Tag, Alert, InformationCallout, Separator, CallToAction, SectionHeading, TableHead, TableBody, TableRow, TableTH, TableTD } from '@lilydesignsystem/svelte-headless';
+  import CodeBlock from '#lib/CodeBlock.svelte';
   import { specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -48,7 +49,7 @@
 <section class="section">
   <SectionHeading class="section-heading-start" eyebrow="ISO/IEC 19757-3" heading="What is implemented" level={2} />
 
-  <div class="table-scroll">
+  <ScrollArea class="table-scroll" label="Implementation status by area, scrollable">
     <Table label="Implementation status by area">
       <TableHead>
         <TableRow>
@@ -67,7 +68,7 @@
         {/each}
       </TableBody>
     </Table>
-  </div>
+  </ScrollArea>
 
   <div class="prose">
     <InformationCallout label="Completeness under the XPath 1.0 binding">

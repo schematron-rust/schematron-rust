@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Card, InformationCallout, Separator, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
+  import { Card, InformationCallout, Separator, CallToAction, SectionHeading } from '@lilydesignsystem/svelte-headless';
+  import CodeBlock from '#lib/CodeBlock.svelte';
   import { SPEC_DOCS, specUrl, REPO, specLabel, MSRV } from '#lib/site.js';
   import type { PageData } from './$types';
 

@@ -5,9 +5,9 @@
 // Set data-theme on <html> before any stylesheet loads. Both theme
 // files are always linked from app.html and each scopes its rules to
 // :root[data-theme="…"] (see static/assets/themes/*.css), so without
-// this attribute set before first paint, neither theme's custom
-// properties apply at all — a totally unstyled flash, not just the
-// wrong theme. Wrapped in try/catch: a private window or disabled
+// this attribute neither theme's custom properties apply at all.
+// app.html sets "light" for a browser that runs no scripts; this
+// replaces it before first paint, so there is no flash of the wrong theme. Wrapped in try/catch: a private window or disabled
 // storage must still render a themed page, just always light.
 (function () {
   var theme = 'light';

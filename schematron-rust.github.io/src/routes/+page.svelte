@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Card, Alert, Details, Tag, Separator, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
+  import { Card, Alert, Details, Tag, Separator, CallToAction, SectionHeading } from '@lilydesignsystem/svelte-headless';
+  import CodeBlock from '#lib/CodeBlock.svelte';
   import { VERSION, REPO, SPEC_DOCS } from '#lib/site.js';
   import { HOME_FAQ_ITEMS, buildFaqJsonLd, serializeJsonLd } from '#lib/schema-org.js';
   import type { PageData } from './$types';

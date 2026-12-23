@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { InsetText, InformationCallout, Separator, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
+  import { InsetText, InformationCallout, Separator, CallToAction, SectionHeading } from '@lilydesignsystem/svelte-headless';
+  import CodeBlock from '#lib/CodeBlock.svelte';
   import { MSRV, REPO } from '#lib/site.js';
   import type { PageData } from './$types';
 

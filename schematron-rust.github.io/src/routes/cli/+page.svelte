@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Table, Alert, Separator, CallToAction, SectionHeading, CodeBlock, TableHead, TableBody, TableRow, TableTH, TableTD } from '@lilydesignsystem/svelte-headless';
+  import { Table, ScrollArea, Alert, Separator, CallToAction, SectionHeading, TableHead, TableBody, TableRow, TableTH, TableTD } from '@lilydesignsystem/svelte-headless';
+  import CodeBlock from '#lib/CodeBlock.svelte';
   import { specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -72,7 +73,7 @@ schematron fake [OPTIONS] --schema <SCHEMA>`}</code></CodeBlock>
 <section class="section">
   <SectionHeading class="section-heading-start" eyebrow="Reference" heading="Options" level={2} />
 
-  <div class="table-scroll">
+  <ScrollArea class="table-scroll" label="Command line options, scrollable">
     <Table label="Command line options">
       <TableHead>
         <TableRow>
@@ -89,7 +90,7 @@ schematron fake [OPTIONS] --schema <SCHEMA>`}</code></CodeBlock>
         {/each}
       </TableBody>
     </Table>
-  </div>
+  </ScrollArea>
 
   <div class="prose">
     <Alert type="info" role="status" heading="There is no network flag.">
@@ -105,7 +106,7 @@ schematron fake [OPTIONS] --schema <SCHEMA>`}</code></CodeBlock>
 <section class="section">
   <SectionHeading class="section-heading-start" eyebrow="Reference" heading="Exit codes" level={2} />
 
-  <div class="table-scroll">
+  <ScrollArea class="table-scroll" label="Exit codes, scrollable">
     <Table label="Exit codes">
       <TableHead>
         <TableRow>
@@ -122,7 +123,7 @@ schematron fake [OPTIONS] --schema <SCHEMA>`}</code></CodeBlock>
         {/each}
       </TableBody>
     </Table>
-  </div>
+  </ScrollArea>
 
   <div class="prose">
     <p>

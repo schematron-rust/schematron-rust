@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { VERSION } from '../src/lib/site';
 
@@ -79,6 +80,20 @@ for (const { path, heading, nav = true } of PAGES) {
       expect.soft(software?.softwareVersion).toBe(VERSION);
     });
 
+    await test.step('lets the keyboard reach everything that scrolls sideways', async () => {
+      const unreachable = await page.locator('main pre, main .table-scroll').evaluateAll((els) =>
+        els
+          .filter((el) => (el as HTMLElement).tabIndex !== 0 || !el.getAttribute('aria-label'))
+          .map((el) => el.textContent?.slice(0, 40))
+      );
+      expect.soft(unreachable).toEqual([]);
+    });
+
+    // An alert interrupts a screen reader. Nothing here changes after loading.
+    await test.step('marks no static text as an alert', async () => {
+      await expect.soft(page.locator('main [role="alert"]')).toHaveCount(0);
+    });
+
     await test.step('has zero page errors and zero CSP violations', async () => {
       const recorded = await page.evaluate(
         () => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []
@@ -109,6 +124,51 @@ for (const { path, expectedCount } of [
     expect((faq?.mainEntity as unknown[])?.length).toBe(detailsCount);
   });
 }
+
+// GitHub Pages answers an unknown address, at any depth, with 404.html.
+for (const javaScriptEnabled of [true, false]) {
+  test.describe(`unknown address, JavaScript ${javaScriptEnabled ? 'on' : 'off'}`, () => {
+    test.use({ javaScriptEnabled });
+
+    test('shows a page that says so, with styles and links', async ({ page }) => {
+      const pageErrors: string[] = [];
+      page.on('pageerror', (err) => pageErrors.push(err.message));
+      const failed: string[] = [];
+      page.on('response', (res) => {
+        if (res.status() >= 400 && !res.url().includes('/no/such/')) failed.push(res.url());
+      });
+      const body = readFileSync(new URL('../build/404.html', import.meta.url), 'utf8');
+      await page.route('**/no/such/page/', (route) =>
+        route.fulfill({ status: 404, contentType: 'text/html', body })
+      );
+      await page.goto('/no/such/page/');
+      await page.waitForLoadState('networkidle');
+
+      await expect(page).toHaveTitle('Page not found — schematron');
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('Page not found');
+      await expect(page.locator('main a[href="/help/"]')).toBeVisible();
+      await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex');
+      await expect(page.locator('link[rel="canonical"]')).toHaveCount(0);
+      expect(failed, 'files that did not load').toEqual([]);
+      expect(pageErrors, 'page errors').toEqual([]);
+    });
+  });
+}
+
+test.describe('without JavaScript', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('a theme still applies', async ({ page }) => {
+    await page.goto('/tutorial/');
+    // White text on nothing, and a header the page showed through, before.
+    for (const selector of ['.button-primary', '.site-header']) {
+      await expect(page.locator(selector).first()).not.toHaveCSS(
+        'background-color',
+        'rgba(0, 0, 0, 0)'
+      );
+    }
+  });
+});
 
 test('every page is reachable from the home page', async ({ page }) => {
   await page.goto('/');

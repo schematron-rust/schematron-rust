@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Alert, WarningCallout, Separator, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
+  import { Alert, WarningCallout, Separator, CallToAction, SectionHeading } from '@lilydesignsystem/svelte-headless';
+  import CodeBlock from '#lib/CodeBlock.svelte';
   import { REPO, specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -103,7 +104,7 @@
 <section class="section prose">
   <SectionHeading class="section-heading-start" eyebrow="Step 4" heading="First matching rule wins" level={2} />
 
-  <WarningCallout label="The rule that explains most surprises">
+  <WarningCallout role="note" label="The rule that explains most surprises">
     <h3>Within a single pattern, each node is processed by at most one rule: the first whose context matches it.</h3>
     <p>
       Rules in one pattern compete like the arms of a match expression. Rules in
@@ -256,7 +257,7 @@ schematron -s rules.sch --phase '#ALL' data.xml`}</code></CodeBlock>
   </p>
 
   <CodeBlock label="Run the worked example"><code>{`git clone https://github.com/schematron-rust/schematron-rust
-cd schematron-rust
+cd schematron-rust/schematron
 cargo run -- -s examples/invoice.sch -p strict -v examples/invoice-bad.xml`}</code></CodeBlock>
 
   <p style="margin-top: 2rem;">

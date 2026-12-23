@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Alert, InsetText, WarningCallout, Separator, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
+  import { Alert, InsetText, WarningCallout, Separator, CallToAction, SectionHeading } from '@lilydesignsystem/svelte-headless';
+  import CodeBlock from '#lib/CodeBlock.svelte';
   import { REPO, specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -248,7 +249,7 @@ pattern totals
   rule 1 context invoice
     assert  number(total) >= $expected - 0.01 and number(total) <= $expected + 0.01`}</code></CodeBlock>
 
-  <WarningCallout label="The line that matters">
+  <WarningCallout role="note" label="The line that matters">
     <p>
       <code>(only fires on nodes no earlier rule claimed)</code> under
       <code>rule 2</code>. Here that is deliberate. When it appears under a rule
