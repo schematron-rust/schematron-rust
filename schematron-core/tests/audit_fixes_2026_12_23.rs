@@ -151,6 +151,109 @@ fn messages(body: &str, document: &str) -> Vec<String> {
 }
 
 #[test]
+fn e39_text_copied_by_abstractions_is_limited() {
+    let long = |bytes: usize| "x".repeat(bytes);
+    let user = "<pattern><rule context='a'><assert test='b'>b</assert></rule></pattern>";
+    let instances =
+        |count: usize, params: &str| format!("<pattern is-a='t'>{params}</pattern>").repeat(count);
+    let template = |attributes: &str, rule: &str| {
+        format!("<pattern abstract='true' id='t' {attributes}>{rule}</pattern>")
+    };
+    let rule = |attributes: &str, body: &str| {
+        format!("<rule context='a' {attributes}>{body}<assert test='b'>b</assert></rule>")
+    };
+    // Each is under 1 MB of schema, and would copy 20 MB or more.
+    let text = long(100_000);
+    let refused = [
+        template("", &rule("", &format!("<report test='c'>{text}</report>"))) + &instances(200, ""),
+        template("", &rule("", &format!("<report test='c'><emph>{text}</emph></report>")))
+            + &instances(200, ""),
+        template("", &rule("", &format!("<report test='c'><span class='{text}'/></report>")))
+            + &instances(200, ""),
+        template("", &rule("", &format!("<report test='c' see='{text}'/>"))) + &instances(200, ""),
+        template("", &rule("", &format!("<report test='c' diagnostics='{text}'/>")))
+            + &instances(200, ""),
+        template("", &rule("", &format!("<let name='v'>{text}</let>"))) + &instances(200, ""),
+        template("", &rule("", &format!("<p>{text}</p>"))) + &instances(200, ""),
+        template("", &rule(&format!("role='{text}'"), "")) + &instances(200, ""),
+        template(&format!("documents=\"'{text}'\""), &rule("", "")) + &instances(200, ""),
+        // One abstract rule, extended many times.
+        format!(
+            "<pattern><rule abstract='true' id='r'><assert test='b'>{text}</assert></rule>{}</pattern>",
+            "<rule context='a'><extends rule='r'/></rule>".repeat(200)
+        ),
+        // One label, inherited by many assertions.
+        format!(
+            "<pattern><rule abstract='true' id='r' role='{text}'>{}</rule>\
+             <rule context='a'><extends rule='r'/></rule></pattern>",
+            "<assert test='b'>b</assert>".repeat(200)
+        ),
+    ];
+    for body in refused {
+        assert!(body.len() < 1_000_000, "{}", body.len());
+        let error = schema(&format!("{user}{body}")).unwrap_err();
+        assert!(
+            error.contains("exceeds the limit of 16777216 bytes of text"),
+            "{error}"
+        );
+    }
+
+    // One parameter many times in one expression, and one long expression that
+    // is different in each copy.
+    let in_test = |test: &str| {
+        template(
+            "",
+            &rule("", &format!("<report test=\"'{test}'\">r</report>")),
+        )
+    };
+    let param = |value: &str| format!("<param name='p' value='{value}'/>");
+    for body in [
+        in_test(&"$p".repeat(500)) + &instances(1, &param(&long(10_000))),
+        in_test(&format!("$p{}", long(10_000))) + &instances(500, &param("v")),
+    ] {
+        let error = schema(&format!("{user}{body}")).unwrap_err();
+        assert!(
+            error.contains("limit of 4194304 bytes in expressions with a parameter"),
+            "{error}"
+        );
+    }
+
+    // What the author wrote out, and copies within the limit, are accepted.
+    let written = format!(
+        "<pattern><rule context='a'><assert test='b'>{}</assert></rule></pattern>",
+        long(17 << 20)
+    );
+    assert!(schema(&written).is_ok());
+    let within = template("", &rule("", &format!("<report test='c'>{text}</report>")));
+    assert!(schema(&(within + &instances(100, ""))).is_ok());
+}
+
+#[test]
+fn e39_text_copied_by_includes_is_limited() {
+    let with = |count: usize| {
+        let library = format!(
+            "<p xmlns='{NAMESPACE}' class='{}'>{}</p>",
+            "c".repeat(1 << 19),
+            "x".repeat(1 << 19)
+        );
+        let options = SchemaOptions::new()
+            .with_resolver(Arc::new(MemoryResolver::new().with("lib.sch", library)));
+        let source = format!(
+            "<schema xmlns='{NAMESPACE}'>{}<pattern><rule context='a'><assert test='b'>b</assert>\
+             </rule></pattern></schema>",
+            "<include href='lib.sch'/>".repeat(count)
+        );
+        Schema::from_str_with(&source, &options).map_err(|e| e.to_string())
+    };
+    assert!(with(64).is_ok());
+    let error = with(65).unwrap_err();
+    assert!(
+        error.contains("more than the limit of 67108864 bytes"),
+        "{error}"
+    );
+}
+
+#[test]
 fn e13_extends_reaches_an_abstract_rule_in_another_pattern() {
     let library = "<pattern id='lib'><rule abstract='true' id='dated'>\
         <assert test='@date'>date</assert></rule></pattern>";

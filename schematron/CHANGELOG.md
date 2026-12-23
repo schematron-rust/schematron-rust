@@ -34,7 +34,8 @@ only `xslt2` and `xslt3` schemas.
   `paragraphs` field.
 - The limit of 100,000 items copied from abstract rules now covers the whole
   schema, and counts copies of abstract patterns. It restarted for each rule,
-  so a schema of a few kilobytes could use close to a gigabyte.
+  so a schema of a few kilobytes could use close to a gigabyte. The text that
+  abstractions and includes copy is limited too, to 16 MiB and 64 MiB.
 - Validating many `pattern/@documents` targets, and parsing XML that declares
   the same namespaces at every level, take linear time instead of quadratic. A
   target named more than once is loaded once.

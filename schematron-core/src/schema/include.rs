@@ -31,6 +31,11 @@ use crate::xml::{Document, NodeId, NodeKind, MAX_DEPTH};
 /// includes whose branching factor multiplies across levels.
 const MAX_INCLUDED_NODES: usize = 100_000;
 
+/// Maximum bytes of text and attribute values that includes may add.
+///
+/// One long text node can be included many times within the limit on nodes.
+const MAX_INCLUDED_BYTES: usize = 64 * 1024 * 1024;
+
 /// Rebuilds `document` with every `include` replaced by its target.
 ///
 /// # Errors
@@ -59,6 +64,7 @@ pub(crate) fn resolve_includes(
         chain: &mut chain,
         order: 0,
         open_elements: 0,
+        included_bytes: 0,
     };
     for &child in document.children(document.root()) {
         context.copy(document, child, &mut output, root)?;
@@ -82,6 +88,8 @@ struct Context<'a> {
     /// Elements open around the node being copied, in the rebuilt tree. The
     /// parser's nesting limit covers one file, and includes multiply it.
     open_elements: usize,
+    /// Bytes of values copied so far from the targets of includes.
+    included_bytes: usize,
 }
 
 impl Context<'_> {
@@ -176,6 +184,21 @@ impl Context<'_> {
                 None,
                 format!("expanded schema nests elements deeper than the limit of {MAX_DEPTH}"),
             ));
+        }
+        if self.chain.len() > self.initial_depth {
+            let copied = source.attributes(node).iter().chain([&node]);
+            self.included_bytes = copied
+                .map(|&copied| source.value(copied).len())
+                .fold(self.included_bytes, usize::saturating_add);
+            if self.included_bytes > MAX_INCLUDED_BYTES {
+                return Err(Error::schema(
+                    "include",
+                    None,
+                    format!(
+                        "includes add more than the limit of {MAX_INCLUDED_BYTES} bytes of text"
+                    ),
+                ));
+            }
         }
         let id = self.push_copy(source, node, output, parent);
         output.nodes[parent.0].children.push(id);

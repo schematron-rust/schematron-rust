@@ -41,7 +41,7 @@ fails without the change, the specification matches the code, and the
 - [x] **E09 Regular expressions**: `\w` as XML Schema defines it, and an error for
   Rust-only syntax.
 - [x] **E10 Expansion cap** counted once for the whole schema, `is-a` included.
-- [ ] **E39 Expansion text** (found while fixing E10): cap the text that `is-a` and
+- [x] **E39 Expansion text** (found while fixing E10): cap the text that `is-a` and
   `extends` copy, not only the items. Substituting one long `param` many times in
   a 50 KB schema used 800 MB.
 - [x] **E11 `pattern/@documents`** in linear time, with a benchmark.

@@ -125,9 +125,12 @@ Number-to-string conversion follows XPath 1.0's format, not Rust's `Display`.
 |---|---|---|
 | Include depth | 64, configurable | Cycles and expansion blow-up |
 | Expanded schema XML nodes (`include` / `extends href`) | 100,000 | DAG expansion blow-up across branching includes |
+| Text that includes add to the schema | 64 MiB | One long text included many times |
 | Expanded schema element nesting | 1024 | Stack exhaustion; the limit on one file multiplies across includes |
 | `extends` chain depth | 64 | Cycles and expansion blow-up |
 | Items copied from abstract rules and patterns (`extends rule`, `is-a`), whole schema | 100,000 | DAG expansion blow-up across branching abstract rules, and many rules or patterns that each copy a large one |
+| Text of those copied items, whole schema | 16 MiB | One long message or label copied many times |
+| Expressions that `param` values were substituted in, whole schema | 4 MiB | One long parameter repeated in an expression; parsing takes up to 100 times the memory of the text |
 | XPath sub-expression nesting | 32 | Stack exhaustion on hostile input. The length of a chain of one operator (`a + b + c …`, `a or b or …`) is not nested depth and is not limited; a chain counts a constant number of levels plus the nesting inside its operands |
 | XPath 3.0 inline function call depth | 64 | Stack exhaustion from recursive closures |
 | XPath 3.0 closures capturing one another | 512 levels | Stack exhaustion when the last of a chain is dropped |
@@ -223,13 +226,9 @@ expression results. It does not measure agreement over entire schemas.
 
 ## Known defects
 
-Found by the 2026-12-22 audit and not yet fixed. These are defects, not
-decisions: each entry goes when its fix lands. The
-[task list](../../../tasks.md#audit-2026-12-22) has the acceptance checks.
-
-| ID | Until it is fixed |
-|---|---|
-| E39 | The limit on what `is-a` and `extends` copy counts items, not the length of their text, so a small schema can still use much memory. |
+None in the validator. The open work of the 2026-12-22 audit, on the command
+line, fake data, tests and project settings, is in the
+[task list](../../../tasks.md#audit-2026-12-22).
 
 ## Known divergences
 
