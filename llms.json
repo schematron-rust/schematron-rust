@@ -10,7 +10,10 @@
     "crates_io": "https://crates.io/crates/schematron",
     "docs_rs": "https://docs.rs/schematron",
     "install_library": "cargo add schematron",
-    "install_cli": "cargo install schematron"
+    "install_cli": "cargo install schematron",
+    "install_cli_homebrew": "brew install schematron-rust/tap/schematron",
+    "install_cli_winget": "winget install schematron",
+    "install_cli_winget_status": "Waiting for Microsoft's review: https://github.com/microsoft/winget-pkgs/pull/515173. Until that is done, use Cargo on Windows."
   },
   "sections": [
     {

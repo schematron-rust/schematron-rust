@@ -110,8 +110,10 @@ fails without the change, the specification matches the code, and the
   release workflow attaches to each GitHub release.
 - [ ] **winget package.** The release workflow builds Windows binaries, and
   `bin/winget-manifest` writes the manifest. `winget install` works once
-  `microsoft/winget-pkgs` accepts it; then add the command to the install
-  instructions.
+  [`microsoft/winget-pkgs#515173`](https://github.com/microsoft/winget-pkgs/pull/515173)
+  is merged. Then remove the note that says it is waiting from the install
+  directions: the three READMEs, the skill, `llms.txt` and `llms.json` (two
+  copies each) and the website's command line page.
 - [ ] **Debian package (deferred 2026-12-22 at the maintainer's request).** `bin/build-deb` and `bin/apt-repo` work (tested on
   Debian 12, arm64; not yet amd64). `apt install schematron` needs a hosted
   repository and a signing key, both the maintainer's to choose; users add the

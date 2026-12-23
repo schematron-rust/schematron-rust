@@ -6,10 +6,13 @@ documents that satisfy one.
 
 ```sh
 cargo install schematron          # or: cargo install schematron-cli
-brew install schematron-rust/tap/schematron
+brew install schematron-rust/tap/schematron   # macOS and Linux
+winget install schematron                     # Windows
 ```
 
-Either crate installs the same `schematron` command; install one of the two.
+Either crate installs the same `schematron` command; install one of the two. The
+winget package is waiting for [Microsoft's review](https://github.com/microsoft/winget-pkgs/pull/515173).
+
 ```sh
 schematron --schema rules.sch data.xml
 schematron -s rules.sch -p strict -f svrl -o report.svrl data.xml

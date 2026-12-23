@@ -116,14 +116,17 @@ for failure in report.failures() {
     <div>
       <h3>As a command line tool</h3>
       <CodeBlock label="Install the command line tool"><code>{`cargo install schematron
-# or
+# or, on macOS and Linux
 brew install schematron-rust/tap/schematron`}</code></CodeBlock>
       <CodeBlock label="Validate a document from the shell"><code>{`schematron --schema rules.sch data.xml
 schematron -s rules.sch -f svrl -o report.svrl data.xml
 schematron -s rules.sch --flag error docs/*.xml
 cat data.xml | schematron -s rules.sch -
 schematron fake -s rules.sch    # a document that satisfies it`}</code></CodeBlock>
-      <p><a href="/cli/">Every option and exit code &rarr;</a></p>
+      <p>
+        <a href="/cli/#install">Installing on Windows</a>, and
+        <a href="/cli/">every option and exit code &rarr;</a>
+      </p>
     </div>
   </div>
 </section>
