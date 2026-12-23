@@ -94,8 +94,9 @@ fails without the change, the specification matches the code, and the
   `union`, `intersect`, `except` and `idiv`, and white space.
 - [x] **E29** Schema details: repeated `param`, unused abstract rules, include files
   read once, `%20` in `href`, and the messages of `DirectoryResolver`.
-- [ ] **E30** error positions, **E32** documents that describe one crate, **E33**
-  website accessibility and the 404 page.
+- [x] **E30** XML errors reported at their own line and column, streamed or not.
+- [ ] **E32** documents that describe one crate, **E33** website accessibility and
+  the 404 page.
 - [ ] **E34** `id()`, `following::`, sibling axes and node-set comparison in
   linear time, each with a benchmark.
 

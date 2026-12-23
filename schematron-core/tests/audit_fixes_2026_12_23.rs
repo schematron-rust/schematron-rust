@@ -10,7 +10,7 @@ use schematron_core::schema::{
 use schematron_core::validate::ValidateOptions;
 use schematron_core::xml::NodeId;
 use schematron_core::xpath::check_regex;
-use schematron_core::{Document, LintKind, Schema};
+use schematron_core::{Document, Error, LintKind, Schema};
 
 const NAMESPACE: &str = "http://purl.oclc.org/dsdl/schematron";
 
@@ -1135,4 +1135,102 @@ fn e29_a_refusal_does_not_say_whether_a_file_exists() {
         assert_eq!(message("link/missing.sch"), refused);
     }
     std::fs::remove_dir_all(&outer).unwrap();
+}
+
+/// The line, column and message of the error for XML that is not well formed,
+/// which must be the same for a whole document and a streamed one.
+fn xml_error(source: &[u8]) -> (usize, usize, String) {
+    let position = |error: Error| match error {
+        Error::XmlParse {
+            line,
+            column,
+            message,
+        } => (line, column, message),
+        other => panic!("not a parse error: {other}"),
+    };
+    let whole = position(Document::from_bytes(source).unwrap_err());
+    let schema =
+        schema(r#"<pattern><rule context="b"><assert test="true()">m</assert></rule></pattern>"#)
+            .unwrap();
+    let streamed = position(
+        schema
+            .validate_streaming(source, &ValidateOptions::new())
+            .unwrap_err(),
+    );
+    assert_eq!(
+        (whole.0, whole.1),
+        (streamed.0, streamed.1),
+        "{whole:?} {streamed:?}"
+    );
+    whole
+}
+
+#[test]
+fn e30_an_xml_error_is_reported_where_it_is() {
+    for (source, line, column, message) in [
+        // An illegal character, in every construct.
+        ("<a>one\ntwo\nth\u{1}ree\n</a>", 3, 3, "U+0001"),
+        ("<a>\n<b\n x='1'\n y='a\u{1}'/></a>", 4, 6, "U+0001"),
+        ("<a>\n<b\n y='\u{1}'></b></a>", 3, 5, "U+0001"),
+        ("<a>\n<!-- x\n y \u{1} --></a>", 3, 4, "U+0001"),
+        ("<a>\n<!--\u{1}--></a>", 2, 5, "U+0001"),
+        ("<a><![CDATA[x\u{1}]]></a>", 1, 14, "U+0001"),
+        ("<a>\n<?p x\u{1}?></a>", 2, 6, "U+0001"),
+        ("<a>&\u{1};</a>", 1, 5, "U+0001"),
+        ("<a/>\n<!-- \u{1} -->", 2, 6, "U+0001"),
+        // quick-xml drops the white space here, so this is the start.
+        ("\n<!DOCTYPE  a \u{1}>\n<a/>", 2, 1, "U+0001"),
+        // A column counts characters, and CR LF ends one line.
+        ("<a>éé𝄞\u{1}</a>", 1, 7, "U+0001"),
+        ("<a>one\r\ntwo\u{1}</a>", 2, 4, "U+0001"),
+        ("\u{feff}<a>\u{1}</a>", 1, 4, "U+0001"),
+        // Other text.
+        ("<a>\nfoo\nbar ]]> x</a>", 3, 5, "]]>"),
+        ("<a/>\n\n  x", 3, 3, "outside the document element"),
+        ("<a>one &amp;\ntwo &zz; x</a>", 2, 5, "&zz;"),
+        // The attribute at fault, not the tag it is in.
+        ("<a>\n<b x='1'\n q:y='1'/></a>", 3, 2, "\"q\""),
+        ("<a>\n<b x='1'\n x='1'/></a>", 3, 2, "duplicate attribute x"),
+        ("<a>\n<b x='1'\n y='a<b'/></a>", 3, 2, "unescaped '<'"),
+        ("<a>\n<b x='1'\n y='&zz;'/></a>", 3, 2, "&zz;"),
+        ("<a>\n<b x='1'\n xmlns:q=''/></a>", 3, 2, "q"),
+        (
+            "<a xmlns:p='u' xmlns:q='u'\n p:x='1'\n q:x='1'/>",
+            3,
+            2,
+            "duplicate attribute q:x",
+        ),
+        // Structure.
+        ("<a>\n<b>\n</c></a>", 3, 1, "</c>"),
+        ("<a>\n<b>\n", 3, 1, "unclosed"),
+        ("<a/>\n<b/>", 2, 1, "more than one document element"),
+        ("\n", 1, 1, "no element"),
+    ] {
+        let (at_line, at_column, text) = xml_error(source.as_bytes());
+        assert_eq!((at_line, at_column), (line, column), "{source:?}: {text}");
+        assert!(text.contains(message), "{source:?}: {text}");
+    }
+
+    // Bytes that are not UTF-8, in text and in a tag.
+    for (source, line, column) in [
+        (&b"<a>\nfo\xC3\xA9\n\xFF more\n</a>"[..], 3, 1),
+        (&b"<a>\n<b\n x='\xFF'/></a>"[..], 3, 5),
+    ] {
+        let (at_line, at_column, text) = xml_error(source);
+        assert_eq!((at_line, at_column), (line, column), "{text}");
+        assert!(text.contains("utf-8"), "{text}");
+    }
+    // An unpaired surrogate in UTF-16, which streaming does not read.
+    let mut utf16 = vec![0xFF, 0xFE];
+    for unit in "<a>\néx".encode_utf16().chain([0xD800, 0x61]) {
+        utf16.extend(unit.to_le_bytes());
+    }
+    assert!(matches!(
+        Document::from_bytes(&utf16),
+        Err(Error::XmlParse {
+            line: 2,
+            column: 3,
+            ..
+        })
+    ));
 }

@@ -7,10 +7,8 @@
 
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
-use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
-use std::rc::Rc;
 
 use super::document::Document;
 use super::lexical::{
@@ -141,21 +139,78 @@ impl Scope {
     }
 }
 
-/// Where a [`Builder`] gets a byte position's line and column from.
-///
-/// Whole-document parsing keeps the complete source in memory, so
-/// [`line_column`] can scan it directly from a byte offset. Streaming
-/// parsing (`src/xml/streaming.rs`) never buffers the whole input — that is
-/// the point of it — so a `LineTrackingReader` there counts newlines
-/// incrementally as bytes are read instead, and shares that running count
-/// through this `Rc<Cell<_>>` rather than a byte offset to re-derive it
-/// from. `position: usize` on [`Builder::error`] is still accepted in the
-/// streaming case for call-site symmetry with the whole-document path, but
-/// is unused: the live count is always current by construction, since it is
-/// updated as part of every read that could produce an error.
-pub(crate) enum PositionSource<'a> {
+/// What a [`Builder`] is building from.
+#[derive(Clone, Copy)]
+pub(crate) enum Input<'a> {
     WholeDocument(&'a str),
-    Streaming(Rc<Cell<(usize, usize)>>),
+    /// The source is never all in memory. That is the point of streaming.
+    Streaming,
+}
+
+/// A line and a column, from 1. A column counts characters.
+pub(crate) type LineColumn = (usize, usize);
+
+/// Where the text read next starts.
+#[derive(Clone, Copy)]
+enum Start {
+    /// A byte offset in [`Input::WholeDocument`].
+    Offset(usize),
+    At(LineColumn),
+}
+
+/// A place in the source: a start, and the text between it and the place.
+///
+/// Its line and column take time to work out, and only an error needs them, so
+/// that waits for [`Builder::error`].
+#[derive(Clone, Copy)]
+pub(crate) struct Place<'t> {
+    start: Start,
+    /// The markup that opens the construct, such as `<!--`.
+    markup: &'static str,
+    before: &'t str,
+}
+
+impl<'t> Place<'t> {
+    pub(crate) const fn offset(offset: usize) -> Self {
+        Self::new(Start::Offset(offset))
+    }
+
+    pub(crate) const fn at(line_column: LineColumn) -> Self {
+        Self::new(Start::At(line_column))
+    }
+
+    const fn new(start: Start) -> Self {
+        Self {
+            start,
+            markup: "",
+            before: "",
+        }
+    }
+
+    /// The place after `before`, in the content that `markup` opens here.
+    pub(crate) const fn inside(self, markup: &'static str, before: &'t str) -> Self {
+        Self {
+            start: self.start,
+            markup,
+            before,
+        }
+    }
+
+    /// The place of `part`, a slice of `tag`, the start tag that begins here.
+    fn in_tag(self, tag: &'t str, part: &str) -> Self {
+        let offset = part.as_ptr().addr().wrapping_sub(tag.as_ptr().addr());
+        self.inside("<", tag.get(..offset).unwrap_or_default())
+    }
+}
+
+/// The line and column that `text` leads to from `start`.
+pub(crate) fn advance(start: LineColumn, text: &[u8]) -> LineColumn {
+    text.iter().fold(start, |(line, column), &byte| match byte {
+        b'\n' => (line.saturating_add(1), 1),
+        // The later bytes of a character that UTF-8 writes in several.
+        0x80..=0xBF => (line, column),
+        _ => (line, column.saturating_add(1)),
+    })
 }
 
 pub(crate) struct Builder<'a> {
@@ -164,7 +219,7 @@ pub(crate) struct Builder<'a> {
     scope: Scope,
     /// How many declarations were open before each open element's own.
     ns_marks: Vec<usize>,
-    source: PositionSource<'a>,
+    input: Input<'a>,
     /// Whether any event has been seen yet (XMLDecl must come first).
     prolog_started: bool,
     /// Whether a `<!DOCTYPE ...>` declaration has already been seen.
@@ -175,10 +230,10 @@ pub(crate) struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    pub(crate) fn new(source: PositionSource<'a>) -> Self {
-        let length = match &source {
-            PositionSource::WholeDocument(text) => text.len(),
-            PositionSource::Streaming(_) => 0,
+    pub(crate) fn new(input: Input<'a>) -> Self {
+        let length = match input {
+            Input::WholeDocument(text) => text.len(),
+            Input::Streaming => 0,
         };
         let namespace_limit = MAX_NAMESPACE_NODES.saturating_add(length);
         let mut scope = Scope::default();
@@ -191,7 +246,7 @@ impl<'a> Builder<'a> {
             order: 0,
             scope,
             ns_marks: Vec::new(),
-            source,
+            input,
             prolog_started: false,
             saw_doctype: false,
             namespace_nodes: 0,
@@ -223,7 +278,7 @@ impl<'a> Builder<'a> {
     }
 
     /// Splits `prefix:local` and resolves the prefix.
-    fn qname(&self, raw: &str, is_attribute: bool, position: usize) -> Result<QName> {
+    fn qname(&self, raw: &str, is_attribute: bool, position: Place<'_>) -> Result<QName> {
         if raw.is_empty() {
             return Err(self.error(position, "element or attribute name cannot be empty"));
         }
@@ -258,11 +313,15 @@ impl<'a> Builder<'a> {
         }
     }
 
-    pub(crate) fn error(&self, position: usize, message: impl Into<String>) -> Error {
-        let (line, column) = match &self.source {
-            PositionSource::WholeDocument(source) => line_column(source, position),
-            PositionSource::Streaming(live) => live.get(),
+    pub(crate) fn error(&self, place: Place<'_>, message: impl Into<String>) -> Error {
+        let start = match (place.start, self.input) {
+            (Start::At(start), _) => start,
+            (Start::Offset(offset), Input::WholeDocument(source)) => line_column(source, offset),
+            // Streaming has no source to find an offset in. The one it gives is 0.
+            (Start::Offset(_), Input::Streaming) => FIRST,
         };
+        let opened = advance(start, place.markup.as_bytes());
+        let (line, column) = advance(opened, place.before.as_bytes());
         Error::XmlParse {
             line,
             column,
@@ -272,7 +331,7 @@ impl<'a> Builder<'a> {
 
     /// Pushes the namespace declarations of a start tag, returning nothing;
     /// the caller has already recorded the stack mark.
-    fn declare_namespaces(&mut self, start: &BytesStart<'_>, position: usize) -> Result<()> {
+    fn declare_namespaces(&mut self, start: &BytesStart<'_>, position: Place<'_>) -> Result<()> {
         if !attributes_are_separated(start) {
             return Err(self.error(
                 position,
@@ -288,6 +347,7 @@ impl<'a> Builder<'a> {
             let attribute =
                 attribute.map_err(|e| self.error(position, format!("malformed attribute: {e}")))?;
             let key = attribute.key.0;
+            let position = position.in_tag(start, key);
             if !names.insert(key) {
                 return Err(self.error(
                     position,
@@ -323,7 +383,7 @@ impl<'a> Builder<'a> {
     ///
     /// XPath wants one node per *visible* binding: nearest declaration wins,
     /// and an undeclared prefix contributes nothing.
-    fn attach_namespace_nodes(&mut self, element: NodeId, position: usize) -> Result<()> {
+    fn attach_namespace_nodes(&mut self, element: NodeId, position: Place<'_>) -> Result<()> {
         let visible = self.scope.bindings();
         // Checked before any node is built.
         self.namespace_nodes = self.namespace_nodes.saturating_add(visible.len());
@@ -353,7 +413,7 @@ impl<'a> Builder<'a> {
         &mut self,
         element: NodeId,
         start: &BytesStart<'_>,
-        position: usize,
+        position: Place<'_>,
     ) -> Result<()> {
         // Built only past `LINEAR_LIMIT`; until then the nodes already attached
         // are compared directly, which clones nothing.
@@ -365,6 +425,7 @@ impl<'a> Builder<'a> {
             if key == "xmlns" || key.starts_with("xmlns:") {
                 continue;
             }
+            let position = position.in_tag(start, attribute.key.0);
             let name = self.qname(&key, true, position)?;
             // Namespaces in XML 1.0 section 6.3: two attributes with
             // different prefixes bound to the same URI are the same
@@ -574,18 +635,14 @@ fn resolve_entity(name: &str) -> std::result::Result<char, String> {
     }
 }
 
-fn line_column(source: &str, position: usize) -> (usize, usize) {
-    // quick-xml's own byte offset does not promise to land on a char
-    // boundary — a multi-byte character (anything above ASCII, not just
-    // an exotic one) straddling the position it reports would otherwise
-    // panic slicing `source` below. Rounding down to the nearest boundary
-    // is always safe: 0 always is one. `floor_char_boundary` also bounds the
-    // position by the length of `source`.
-    let position = source.floor_char_boundary(position);
-    let before = &source[..position];
-    let line = before.matches('\n').count() + 1;
-    let column = before.rfind('\n').map_or(position, |i| position - i - 1) + 1;
-    (line, column)
+/// The start of a document.
+pub(crate) const FIRST: LineColumn = (1, 1);
+
+fn line_column(source: &str, offset: usize) -> LineColumn {
+    // Bounded by the length too. An offset from quick-xml has been seen inside
+    // a character; it counts as the character's start.
+    let end = source.floor_char_boundary(offset);
+    advance(FIRST, &source.as_bytes()[..end])
 }
 
 impl Document {
@@ -674,10 +731,19 @@ fn leading_declaration(source: &str) -> Option<&str> {
 /// Only UTF-8 and UTF-16 are recognised, by byte order mark, and any leading
 /// `<?xml ... encoding="..."?>` declaration must match the detected encoding.
 pub(crate) fn decode_bytes(bytes: &[u8]) -> Result<String> {
-    let parse_error = |message: String| Error::XmlParse {
-        line: 1,
-        column: 1,
-        message,
+    let error_after = |valid: &[u8], message: String| {
+        let (line, column) = advance(FIRST, valid);
+        Error::XmlParse {
+            line,
+            column,
+            message,
+        }
+    };
+    let parse_error = |message: String| error_after(&[], message);
+    let decode_utf8 = |bytes: &[u8]| {
+        std::str::from_utf8(bytes)
+            .map(ToString::to_string)
+            .map_err(|e| error_after(&bytes[..e.valid_up_to()], format!("invalid UTF-8: {e}")))
     };
     let (decoded, detected) = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         let rest = &bytes[3..];
@@ -686,11 +752,7 @@ pub(crate) fn decode_bytes(bytes: &[u8]) -> Result<String> {
                 "document has a duplicate UTF-8 byte-order mark".to_string(),
             ));
         }
-        (
-            String::from_utf8(rest.to_vec())
-                .map_err(|e| parse_error(format!("invalid UTF-8: {e}")))?,
-            ExpectedEncoding::Utf8,
-        )
+        (decode_utf8(rest)?, ExpectedEncoding::Utf8)
     } else if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
         let big_endian = bytes[0] == 0xFE;
         let body = &bytes[2..];
@@ -717,15 +779,16 @@ pub(crate) fn decode_bytes(bytes: &[u8]) -> Result<String> {
             ExpectedEncoding::Utf16Le
         };
         (
-            String::from_utf16(&units).map_err(|e| parse_error(format!("invalid UTF-16: {e}")))?,
+            String::from_utf16(&units).map_err(|e| {
+                let valid: String = char::decode_utf16(units.iter().copied())
+                    .map_while(std::result::Result::ok)
+                    .collect();
+                error_after(valid.as_bytes(), format!("invalid UTF-16: {e}"))
+            })?,
             expected,
         )
     } else {
-        (
-            String::from_utf8(bytes.to_vec())
-                .map_err(|e| parse_error(format!("invalid UTF-8: {e}")))?,
-            ExpectedEncoding::Utf8,
-        )
+        (decode_utf8(bytes)?, ExpectedEncoding::Utf8)
     };
     // quick-xml strips a leading UTF-8 BOM from the transcoded string.
     // A second UTF-16 mark would otherwise hide the declaration below.
@@ -748,7 +811,7 @@ pub(crate) fn open_element(
     open: &mut Vec<NodeId>,
     parent: NodeId,
     start: &BytesStart<'_>,
-    position: usize,
+    position: Place<'_>,
     empty: bool,
 ) -> Result<()> {
     if open.len() > MAX_DEPTH {
@@ -770,7 +833,7 @@ fn start_element(
     builder: &mut Builder<'_>,
     parent: NodeId,
     start: &BytesStart<'_>,
-    position: usize,
+    position: Place<'_>,
 ) -> Result<NodeId> {
     builder.ns_marks.push(builder.scope.open.len());
     builder.declare_namespaces(start, position)?;
@@ -802,17 +865,33 @@ pub(crate) enum EventOutcome {
 
 /// Literal characters, in whatever construct they appear. References are
 /// checked where they are resolved.
-fn check_characters(builder: &Builder<'_>, literal: &str, position: usize) -> Result<()> {
-    match literal.chars().find(|&c| !is_xml_char(c)) {
-        Some(character) => Err(builder.error(
-            position,
-            format!(
-                "the character U+{:04X} is not allowed in XML",
-                u32::from(character)
-            ),
-        )),
-        None => Ok(()),
-    }
+fn check_characters(builder: &Builder<'_>, event: &Event<'_>, position: Place<'_>) -> Result<()> {
+    let content: &str = event;
+    let Some((index, character)) = content.char_indices().find(|&(_, c)| !is_xml_char(c)) else {
+        return Ok(());
+    };
+    let markup = match event {
+        Event::Start(_) | Event::Empty(_) => "<",
+        Event::CData(_) => "<![CDATA[",
+        Event::Comment(_) => "<!--",
+        Event::Decl(_) | Event::PI(_) => "<?",
+        Event::GeneralRef(_) => "&",
+        // An end tag's name matches a start tag's, which has been checked.
+        Event::Text(_) | Event::DocType(_) | Event::End(_) | Event::Eof => "",
+    };
+    let place = match event {
+        // quick-xml drops the white space after `<!DOCTYPE`, so only its start
+        // is known.
+        Event::DocType(_) => position,
+        _ => position.inside(markup, &content[..index]),
+    };
+    Err(builder.error(
+        place,
+        format!(
+            "the character U+{:04X} is not allowed in XML",
+            u32::from(character)
+        ),
+    ))
 }
 
 /// Handles one quick-xml event against `builder`'s tree, advancing `open`
@@ -827,7 +906,7 @@ pub(crate) fn handle_event(
     builder: &mut Builder<'_>,
     open: &mut Vec<NodeId>,
     saw_element: &mut bool,
-    position: usize,
+    position: Place<'_>,
     event: Event<'_>,
 ) -> Result<EventOutcome> {
     // The parent is always the innermost open element, or the root.
@@ -857,9 +936,9 @@ pub(crate) fn handle_event(
         Event::Decl(declaration) => {
             let declared =
                 check_declaration(&declaration).map_err(|m| builder.error(position, m))?;
-            let expected = match builder.source {
-                PositionSource::WholeDocument(_) => ExpectedEncoding::DecodedStr,
-                PositionSource::Streaming(_) => ExpectedEncoding::Utf8,
+            let expected = match builder.input {
+                Input::WholeDocument(_) => ExpectedEncoding::DecodedStr,
+                Input::Streaming => ExpectedEncoding::Utf8,
             };
             check_declared_encoding(declared, expected).map_err(|m| builder.error(position, m))?;
             builder.prolog_started = true;
@@ -889,17 +968,18 @@ pub(crate) fn handle_event(
 
         Event::Text(text) => {
             builder.prolog_started = true;
-            let raw = normalize_line_ends(text.as_ref());
-            if raw.contains("]]>") {
-                return Err(builder.error(position, "character data cannot contain ']]>'"));
+            let literal: &str = &text;
+            if let Some(index) = literal.find("]]>") {
+                let place = position.inside("", &literal[..index]);
+                return Err(builder.error(place, "character data cannot contain ']]>'"));
             }
+            let raw = normalize_line_ends(literal);
             let decoded = unescape(&raw).map_err(|m| builder.error(position, m))?;
             // Whitespace outside the document element is not a text node.
             if parent == builder.doc.root {
-                if !decoded.chars().all(super::is_xml_space) {
-                    return Err(
-                        builder.error(position, "character data outside the document element")
-                    );
+                if let Some(index) = literal.find(|c| !super::is_xml_space(c)) {
+                    let place = position.inside("", &literal[..index]);
+                    return Err(builder.error(place, "character data outside the document element"));
                 }
             } else {
                 builder.push_text(parent, &decoded);
@@ -952,7 +1032,7 @@ pub(crate) fn handle_event(
 fn push_processing_instruction(
     builder: &mut Builder<'_>,
     parent: NodeId,
-    position: usize,
+    position: Place<'_>,
     raw: &str,
 ) -> Result<()> {
     let (target, content) = match raw.find(super::is_xml_space) {
@@ -987,7 +1067,9 @@ fn parse(source: &str) -> Result<Document> {
     // worse than one that refuses.
     config.check_comments = true;
 
-    let mut builder = Builder::new(PositionSource::WholeDocument(source));
+    // quick-xml skips a byte order mark without counting it.
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let mut builder = Builder::new(Input::WholeDocument(source));
     let mut open: Vec<NodeId> = vec![builder.doc.root];
     let mut saw_element = false;
 
@@ -996,7 +1078,8 @@ fn parse(source: &str) -> Result<Document> {
         // already a usize, so this conversion cannot fail. Fallback: `usize::MAX`,
         // the end of the source — the position only locates an error, and
         // `line_column` bounds it by the source length.
-        let position = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
+        let position =
+            Place::offset(usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX));
         let event = reader
             .read_event()
             .map_err(|e| builder.error(position, e.to_string()))?;
@@ -1009,10 +1092,13 @@ fn parse(source: &str) -> Result<Document> {
     }
 
     if open.len() != 1 {
-        return Err(builder.error(source.len(), "unclosed element at end of input"));
+        return Err(builder.error(
+            Place::offset(source.len()),
+            "unclosed element at end of input",
+        ));
     }
     if !saw_element {
-        return Err(builder.error(0, "document has no element"));
+        return Err(builder.error(Place::offset(0), "document has no element"));
     }
     let mut document = builder.doc;
     document.finalize();
@@ -1300,10 +1386,12 @@ mod tests {
         assert!(Document::from_str("<a>before &amp</a>").is_err());
 
         let start = quick_xml::events::BytesStart::from_content("a broken", 1);
-        let mut builder = Builder::new(PositionSource::WholeDocument("<a broken/>"));
+        let mut builder = Builder::new(Input::WholeDocument("<a broken/>"));
         let root = builder.doc.root();
         let element = builder.push_node(NodeKind::Element, root);
-        assert!(builder.attach_attributes(element, &start, 0).is_err());
+        assert!(builder
+            .attach_attributes(element, &start, Place::offset(0))
+            .is_err());
 
         let mut open = vec![root];
         let mut saw_element = true;
@@ -1311,7 +1399,7 @@ mod tests {
             &mut builder,
             &mut open,
             &mut saw_element,
-            0,
+            Place::offset(0),
             quick_xml::events::Event::Text(quick_xml::events::BytesText::from_escaped(
                 "before &amp"
             )),
@@ -1372,10 +1460,9 @@ mod tests {
         source.push_str(&"</a>".repeat(MAX_DEPTH + 2));
         assert!(Document::from_str(&source).is_err());
 
-        let live = Rc::new(Cell::new((7, 11)));
-        let mut builder = Builder::new(PositionSource::Streaming(Rc::clone(&live)));
+        let mut builder = Builder::new(Input::Streaming);
         assert!(matches!(
-            builder.error(0, "x"),
+            builder.error(Place::at((7, 11)), "x"),
             Error::XmlParse {
                 line: 7,
                 column: 11,

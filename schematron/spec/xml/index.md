@@ -125,6 +125,11 @@ Handled:
   value becomes a space. A character reference such as `&#9;` keeps the
   character it names. [XML 1.0 §3.3.3](https://www.w3.org/TR/2008/REC-xml-20081126/#AVNormalize)
 
+An error carries a line and a column from 1, in characters. An illegal
+character, `]]>` and text outside the document element are located exactly, as
+is input that is not UTF-8 or UTF-16. An attribute's error is at its name, and
+any other error at the start of its construct. Streaming gives the same numbers.
+
 Deliberately not handled, and reported as errors rather than guessed at:
 
 - DTD internal subsets defining entities. A `<!DOCTYPE>` is skipped, but a

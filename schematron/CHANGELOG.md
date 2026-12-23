@@ -62,6 +62,10 @@ only `xslt2` and `xslt3` schemas.
   `/`, which it could not build a document for. The same seed gives a different
   document than before for some schemas.
 - An included library is read and parsed once, not once for each fragment.
+- An XML error is reported at its own line and column: an illegal character where
+  it stands, and an attribute's error at the attribute. Both were given the start
+  of the text or element around them, and `--stream` gave its end. Columns count
+  characters, not bytes, and text that is not valid UTF-8 has a position too.
 - `DirectoryResolver` gives one message for a missing file and a refused one. The
   two messages told which files exist outside its root.
 - Validation works on `wasm32-unknown-unknown`, WebAssembly in a browser. Every
