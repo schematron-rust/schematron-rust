@@ -1,0 +1,69 @@
+name: winget package
+
+# Writes the winget manifest for a release (bin/winget-manifest), then validates
+# and installs it the way a Windows user would. Runs after each release, by hand
+# for a tag, and against the latest release when the script or this file changes.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag, such as v1.2.3
+        required: true
+  push:
+    branches: ['**']
+    paths: [bin/winget-manifest, .github/workflows/winget.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test the winget package
+    runs-on: windows-latest
+    env:
+      # Never interpolated into a script; read from the environment instead.
+      INPUT_TAG: ${{ inputs.tag }}
+    steps:
+      # Otherwise the checkout gives the shell script Windows line endings.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Write the manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          tag=${INPUT_TAG:-$(gh release view --repo "$REPO" --json tagName -q .tagName)}
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          bin/winget-manifest "$tag" manifest
+          tail -n +1 manifest/*.yaml
+      # The runner's own winget can be older than the manifest format.
+      - name: Update winget
+        shell: pwsh
+        run: |
+          Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser
+          Repair-WinGetPackageManager -Latest -Force
+          winget --version
+      - name: Validate, install and run
+        shell: pwsh
+        run: |
+          winget validate --manifest manifest --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget validate: $LASTEXITCODE" }
+          winget settings --enable LocalManifestFiles
+          winget install --manifest manifest --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget install: $LASTEXITCODE" }
+          # A new shell would read the PATH that the install changed.
+          $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'User') + ';' + [Environment]::GetEnvironmentVariable('PATH', 'Machine')
+          (Get-Command schematron).Source
+          $version = schematron --version
+          if ($version -ne "schematron $($env:TAG.TrimStart('v'))") { throw "installed: $version" }
+          winget uninstall --manifest manifest --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget uninstall: $LASTEXITCODE" }

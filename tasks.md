@@ -76,8 +76,8 @@ fails without the change, the specification matches the code, and the
   required checks on `main`.
 - [ ] **E25 Toolchain on `PATH`**: the coverage and MSRV scripts work, or explain
   themselves, when Homebrew's `cargo` comes first.
-- [ ] **E31 Release workflow**: overwrite drafts only, compare the tag with the
-  crate version, and require a green commit.
+- [ ] **E31 Release workflow**: compare the tag with the crate version, and
+  require a green commit. It already overwrites drafts only.
 - [ ] **E36 Green CI**: a run on `main` passes without waiting for macOS runners
   that never arrive.
 - [ ] **E37 Codeberg mirror** (maintainer): restore it, or remove its push URL and
@@ -108,6 +108,10 @@ fails without the change, the specification matches the code, and the
 - [x] **Homebrew.** `brew install schematron-rust/tap/schematron`, from the
   formula `bin/homebrew-formula` writes. It installs the binaries that the
   release workflow attaches to each GitHub release.
+- [ ] **winget package.** The release workflow builds Windows binaries, and
+  `bin/winget-manifest` writes the manifest. `winget install` works once
+  `microsoft/winget-pkgs` accepts it; then add the command to the install
+  instructions.
 - [ ] **Debian package (deferred 2026-12-22 at the maintainer's request).** `bin/build-deb` and `bin/apt-repo` work (tested on
   Debian 12, arm64; not yet amd64). `apt install schematron` needs a hosted
   repository and a signing key, both the maintainer's to choose; users add the

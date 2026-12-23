@@ -304,9 +304,14 @@ checks it): `schematron-core`, `schematron-fake`, `schematron-cli`,
 6. For each crate in order: `cargo publish --dry-run`, then `cargo publish`.
    It is irreversible (crates.io allows yanking, not deletion).
 7. Tag `v<version>` and push the tag to `origin`. That runs
-   [`release.yml`](../../.github/workflows/release.yml), which attaches macOS
-   and Linux binaries to the GitHub release.
+   [`release.yml`](../../.github/workflows/release.yml), which attaches macOS,
+   Linux and Windows binaries to the GitHub release, then installs the Windows
+   one with winget as a test.
 8. Homebrew, once that run has succeeded: `bin/homebrew-formula v<version>` >
    `Formula/schematron.rb` in `schematron-rust/homebrew-tap`, then commit and
    push there.
-9. Website: `make publish`.
+9. winget, once that run has succeeded: `bin/winget-manifest v<version> OUT`,
+   then a pull request to `microsoft/winget-pkgs` that adds only those three
+   files, under `manifests/s/schematron-rust/schematron/<version>/`. Microsoft
+   reviews it.
+10. Website: `make publish`.
