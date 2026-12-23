@@ -15,8 +15,13 @@ This repository is a monorepo holding the `schematron` crates and the companion 
 
 ```sh
 cargo install schematron                            # Rust, any platform
-brew install schematron-rust/tap/schematron         # Homebrew
+brew install schematron-rust/tap/schematron         # Homebrew: macOS and Linux
+winget install schematron                           # winget: Windows
 ```
+
+The winget package is waiting for [Microsoft's review](https://github.com/microsoft/winget-pkgs/pull/515173).
+Until that is done, Windows users can use Cargo or download a zip from the
+[latest release](https://github.com/schematron-rust/schematron-rust/releases/latest).
 
 After `brew tap schematron-rust/tap` and
 `brew trust --formula schematron-rust/tap/schematron`, plain

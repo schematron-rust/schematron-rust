@@ -52,9 +52,18 @@
 
 <section class="section prose">
   <h2 id="install">Install</h2>
-  <CodeBlock label="Install with Cargo"><code>{`cargo install schematron`}</code></CodeBlock>
-  <CodeBlock label="Install with Homebrew"><code>{`brew install schematron-rust/tap/schematron`}</code></CodeBlock>
-
+  <CodeBlock label="Install with Cargo"><code>{`# Rust, any platform
+cargo install schematron`}</code></CodeBlock>
+  <CodeBlock label="Install with Homebrew on macOS or Linux"><code>{`# Homebrew, on macOS and Linux
+brew install schematron-rust/tap/schematron`}</code></CodeBlock>
+  <CodeBlock label="Install with winget on Windows"><code>{`# winget, on Windows
+winget install schematron`}</code></CodeBlock>
+  <p>
+    The winget package is waiting for
+    <a href="https://github.com/microsoft/winget-pkgs/pull/515173">Microsoft's review</a>. Until that
+    is done, Windows users can use Cargo or download a zip from the
+    <a href="https://github.com/schematron-rust/schematron-rust/releases/latest">latest release</a>.
+  </p>
 
   <CodeBlock label="Synopsis"><code>{`schematron [OPTIONS] --schema <SCHEMA> [DOCUMENT]...
 schematron fake [OPTIONS] --schema <SCHEMA>`}</code></CodeBlock>

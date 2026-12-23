@@ -19,6 +19,18 @@ disagree, that is a defect in one of them. `spec/` at the repository root is
 normative for the repository instead — governance, funding, publishing
 policy — not XPath semantics.
 
+Install the `schematron` command:
+
+```sh
+cargo install schematron                      # Rust, any platform
+brew install schematron-rust/tap/schematron   # Homebrew: macOS and Linux
+winget install schematron                     # winget: Windows
+```
+
+The winget package is waiting for [Microsoft's review](https://github.com/microsoft/winget-pkgs/pull/515173); until
+that is done, use Cargo on Windows. Add the library to a Rust project with
+`cargo add schematron`.
+
 ## Start here
 
 - [Repository map](https://github.com/schematron-rust/schematron-rust/blob/main/schematron/index.md): routes to the right document rather than repeating what it says
