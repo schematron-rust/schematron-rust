@@ -118,7 +118,7 @@ actually XPath 3.0 syntax to begin with. See `schematron/spec/xpath3/index.md`.
 ```sh
 cargo install schematron     # the `schematron` CLI, including `schematron fake`
 brew install schematron-rust/tap/schematron   # the same, with Homebrew
-cargo add schematron         # the library (version 0.22.0; MSRV 1.98)
+cargo add schematron         # the library (version 0.23.0; MSRV 1.98)
 ```
 
 Default features are `serde` (JSON reports) and `cli`; `fake` adds `schematron::fake`, and

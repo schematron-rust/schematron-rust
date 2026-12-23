@@ -3,7 +3,7 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
-## Unreleased
+## 0.23.0 - 2026-12-23
 
 Fixes from the 2026-12-22 audit. **Three of these can change the result of an
 existing schema.**
@@ -23,6 +23,7 @@ existing schema.**
   overflow the stack and abort the process.
 - A cast to `xs:boolean` no longer trims characters that are not XML white
   space, such as U+00A0.
+- The links in the README work on crates.io.
 
 ## 0.22.0 - 2026-12-22
 

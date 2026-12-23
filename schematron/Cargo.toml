@@ -1,6 +1,6 @@
 [package]
 name = "schematron"
-version = "0.22.0"
+version = "0.23.0"
 edition = "2021"
 autotests = false
 rust-version = "1.98"  # Policy: current stable minus two. See spec/rust-msrv-n-minus-2/index.md.
@@ -8,7 +8,7 @@ authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
 description = "Schematron: pure Rust implementation of ISO/IEC 19757-3 rule-based XML validation, with its own XML parser, XPath 1.0 engine, XPath 2.0 and 3.0 subsets, schema linting, and SVRL reporting. By SixArm.com."
 documentation = "https://docs.rs/schematron"
 homepage = "https://schematron-rust.github.io"
-repository = "https://github.com/schematron-rust/schematron-rust/tree/main/schematron"
+repository = "https://github.com/schematron-rust/schematron-rust"
 readme = "README.md"
 license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-SA-4.0"
 keywords = ["schematron", "xml", "xpath", "validation", "svrl"]
@@ -16,9 +16,9 @@ categories = ["parser-implementations", "data-structures", "text-processing"]
 exclude = ["target/*", "tests/*", ".vibe/*", ".config/*", ".cargo/*", "AGENTS.md", "deny.toml"]
 
 [dependencies]
-schematron-core = { version = "0.22.0", path = "../schematron-core", default-features = false }
-schematron-cli = { version = "0.22.0", path = "../schematron-cli", default-features = false, optional = true }
-schematron-fake = { version = "0.22.0", path = "../schematron-fake", optional = true }
+schematron-core = { version = "0.23.0", path = "../schematron-core", default-features = false }
+schematron-cli = { version = "0.23.0", path = "../schematron-cli", default-features = false, optional = true }
+schematron-fake = { version = "0.23.0", path = "../schematron-fake", optional = true }
 
 [features]
 # The same defaults as 0.21, so `cargo install schematron` still installs the command.

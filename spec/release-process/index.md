@@ -113,9 +113,8 @@ the bounds in §3.
   decided, an agent needs an explicit instruction for those two steps.
 - **E31.** The release workflow should overwrite only draft assets, compare the
   tag with the crate version, and require a commit whose CI run passed.
-- **E22, E23.** Before the next release, run the gate in `schematron-core/` as
-  well as `schematron/`, and correct the `repository` URL that breaks the
-  README links on crates.io.
+- **E22.** Run the gate in `schematron-core/` as well as `schematron/`: the
+  contributor documents still name only the second.
 
 ## History
 

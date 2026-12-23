@@ -70,7 +70,7 @@ fails without the change, the specification matches the code, and the
   features, and the archives of all four crates.
 - [ ] **E22 Contributor gate** runs where the code is, in `CONTRIBUTING.md`, the
   maintainer skill and `schematron/README.md`.
-- [ ] **E23 crates.io links**: set `repository` to the plain URL before the next
+- [x] **E23 crates.io links**: set `repository` to the plain URL before the next
   release.
 - [ ] **E24 GitHub settings** (maintainer): Dependabot alerts, secret scanning and
   required checks on `main`.

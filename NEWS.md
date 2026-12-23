@@ -6,6 +6,13 @@ crate's behavior. The crate's own release notes are
 everything else that is worth a reader noticing, starting from when this file
 was created.
 
+## 2026-12-23
+
+- **`schematron` 0.23.0** fixes checks that could pass bad data. Under `xslt2`
+  and `xslt3`, `@approved = true()` ignored the attribute's value. Upgrade, and
+  read the [changelog](schematron/CHANGELOG.md): some schemas will report
+  findings they missed before.
+
 ## 2026-12-22
 
 - **`schematron` 0.22.0**: `schematron fake`, and the project split into
