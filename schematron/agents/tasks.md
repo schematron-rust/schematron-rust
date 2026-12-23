@@ -301,8 +301,11 @@ checks it): `schematron-core`, `schematron-fake`, `schematron-cli`,
    `origin`. An agent working in this repository is authorized to run that
    push itself — see
    [`spec/release-process/`](../../spec/release-process/index.md).
-6. For each crate in order: `cargo publish --dry-run`, then `cargo publish`.
-   It is irreversible (crates.io allows yanking, not deletion).
+6. `bin/check-release v<version>`. It checks the four versions and waits for the
+   CI run on `main` to pass. If the run failed only because a macOS runner never
+   arrived, use `gh run rerun ID --failed`. Then, for each crate in order:
+   `cargo publish --dry-run`, then `cargo publish`. It is irreversible
+   (crates.io allows yanking, not deletion).
 7. Tag `v<version>` and push the tag to `origin`. That runs
    [`release.yml`](../../.github/workflows/release.yml), which attaches macOS,
    Linux and Windows binaries to the GitHub release, then installs the Windows

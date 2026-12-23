@@ -1,0 +1,65 @@
+#!/bin/sh
+# Check that a commit may be released as TAG: that all four crates have its
+# version, and that the commit passed CI on `main`.
+#
+#   bin/check-release TAG [COMMIT]
+#
+# COMMIT defaults to the tag's, or to HEAD when there is no such tag yet. Run it
+# before `cargo publish`, which cannot be undone.
+# .github/workflows/release.yml runs it before building.
+#
+# A CI run still in progress is waited for. One that failed only because a
+# hosted runner never arrived needs `gh run rerun ID --failed`.
+set -eu
+
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+  echo "usage: bin/check-release TAG [COMMIT]" >&2
+  exit 2
+fi
+
+fail() {
+  echo "check-release: $*" >&2
+  exit 1
+}
+
+tag=$1
+printf '%s\n' "$tag" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || fail "not a version tag: $tag"
+
+if tagged=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}"); then
+  default=$tagged
+else
+  tagged=
+  default=HEAD
+fi
+commit=$(git rev-parse --verify --quiet "${2:-$default}^{commit}") || fail "no such commit: ${2:-$default}"
+if [ -n "$tagged" ] && [ "$tagged" != "$commit" ]; then
+  fail "$tag is already the tag of $tagged, not of $commit"
+fi
+
+for crate in schematron-core schematron-fake schematron-cli schematron; do
+  manifest=$(git show "$commit:$crate/Cargo.toml") || fail "cannot read $crate/Cargo.toml in $commit"
+  version=$(printf '%s\n' "$manifest" | sed -n 's/^version = "\([^"]*\)".*/\1/p' | head -n 1)
+  [ "$version" = "${tag#v}" ] || fail "$crate is version '$version', not ${tag#v}"
+done
+
+repo=${REPO:-schematron-rust/schematron-rust}
+waits=0
+while :; do
+  # Pushes to `main` only: a pull request from a fork can have a branch that is
+  # called main too.
+  run=$(gh api --method GET "repos/$repo/actions/workflows/ci.yml/runs" \
+    -f head_sha="$commit" -f branch=main -f event=push \
+    --jq '.workflow_runs[0] // empty | "\(.status) \(.conclusion) \(.html_url)"') ||
+    fail "cannot read the CI runs of $commit"
+  case "$run" in
+    '') fail "no CI run on main for $commit; push it to main first" ;;
+    'completed success '*) break ;;
+    'completed '*) fail "CI did not pass for $commit: $run" ;;
+  esac
+  waits=$((waits + 1))
+  [ "$waits" -le 120 ] || fail "CI is still running after an hour: $run"
+  echo "waiting for CI: $run"
+  sleep "${CHECK_RELEASE_WAIT:-30}"
+done
+
+echo "$commit may be released as $tag"

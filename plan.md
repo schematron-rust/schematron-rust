@@ -33,8 +33,9 @@ each. The order is by consequence:
 2. **XPath 2.0 results and resource limits (E06–E12, E35).** Add the Saxon-HE
    comparison with each fix. Full coverage did not reveal these; comparison did.
 3. **ISO conformance and the command line (E13–E19, E26, E27).**
-4. **Tests, CI and project (E20–E25, E31, E36–E38).** Extend the coverage, feature and
-   package gates to all four crates. E22 to E24 are small and can go first.
+4. **Tests, CI and project (E20–E25, E31, E36–E38).** Open: the GitHub
+   settings (E24), the Codeberg mirror (E37), and whether CI on `main` is now
+   green without reruns (E36).
 5. **The rest (E28–E30, E32–E34).** Done.
 
 ## Next evidence to collect

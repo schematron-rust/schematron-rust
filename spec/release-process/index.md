@@ -37,6 +37,9 @@ and not duplicated here:
   (`SCHEMATRON_SKELETON` set).
 - `cargo bench` shows nothing that reads as a real regression rather than
   machine noise.
+- `bin/check-release v<version>` passes on the commit pushed to `main`: all four
+  crates have the version, and the commit's CI run on `main` succeeded. The
+  release workflow runs the same check and builds nothing without it.
 
 ## 2. Who may decide
 
@@ -96,8 +99,9 @@ checkable. Working through §§1–4 is not a formality on the way to §5; it
 
 Once §§1–4 hold, carrying out the release means, in order: commit the
 change (on its own branch, per this repository's standing workflow) and
-merge it into `main`; push `main` to `origin`; `cargo publish --dry-run`,
-then the real `cargo publish`; then tag `v<version>` and push the tag to
+merge it into `main`; push `main` to `origin`; `bin/check-release
+v<version>`, which waits for CI; `cargo publish --dry-run`, then the real
+`cargo publish`; then tag `v<version>` and push the tag to
 `origin`. These are the same commands a human maintainer would run by
 hand, in the same order — see
 [`schematron/agents/tasks.md`](../../schematron/agents/tasks.md#release)
@@ -112,9 +116,6 @@ the bounds in §3.
   Homebrew tap and the website repository, and opens a pull request to
   `microsoft/winget-pkgs`, none of which §3 names. Until that is decided, an
   agent needs an explicit instruction for those three steps.
-- **E31.** The release workflow replaces files on draft releases only. It should
-  also compare the tag with the crate version, and require a commit whose CI
-  run passed.
 - **E22.** Run the gate in `schematron-core/` as well as `schematron/`: the
   contributor documents still name only the second.
 

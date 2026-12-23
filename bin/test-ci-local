@@ -1,5 +1,6 @@
 #!/bin/sh
-# Self-tests for bin/ci-changes, bin/ci-local, bin/install-hooks, and .githooks/pre-push.
+# Self-tests for bin/ci-changes, bin/ci-local, bin/install-hooks, .githooks/pre-push,
+# and bin/check-release.
 set -eu
 
 export CI_LOCAL_IN_SELF_TEST=1
@@ -29,7 +30,7 @@ assert_contains() {
   esac
 }
 
-echo "[1/5] Testing bin/ci-changes classification..."
+echo "[1/6] Testing bin/ci-changes classification..."
 out_docs=$(printf 'README.md\nspec/index.md\nllms.txt\nllms.json\n' | "$repo_root/bin/ci-changes" --stdin --format=env)
 assert_contains "$out_docs" "rust=false" "docs-only rust"
 assert_contains "$out_docs" "docs=true" "docs-only docs"
@@ -51,7 +52,7 @@ out_human=$(printf 'spec/index.md\n' | "$repo_root/bin/ci-changes" --stdin --for
 assert_contains "$out_human" "Changed files (1):" "human format header"
 assert_contains "$out_human" "docs=true" "human format flags"
 
-echo "[2/5] Testing bin/ci-local --list and CARGO_NEXTEST=0 fallback..."
+echo "[2/6] Testing bin/ci-local --list and CARGO_NEXTEST=0 fallback..."
 list_smoke=$("$repo_root/bin/ci-local" --smoke --list)
 assert_contains "$list_smoke" "cargo fmt --check" "smoke list fmt"
 assert_contains "$list_smoke" "schematron-cli" "smoke list tool crates"
@@ -76,7 +77,7 @@ if "$repo_root/bin/ci-local" --smoke --fast --list >/dev/null 2>&1; then
   fail "expected conflicting modes (--smoke --fast) to fail"
 fi
 
-echo "[3/5] Testing docs-only zero-Cargo skip in isolated temp repo..."
+echo "[3/6] Testing docs-only zero-Cargo skip in isolated temp repo..."
 docs_repo="$tmpdir/docs-repo"
 docs_fake_bin="$tmpdir/docs-fake-bin"
 mkdir -p "$docs_repo/bin" "$docs_repo/spec/sample" "$docs_fake_bin"
@@ -144,7 +145,7 @@ assert_contains "$(cat "$tmpdir/docs-changed.out")" "0 Cargo invocations" "docs-
   rm bin/test-benchmarks
 )
 
-echo "[4/5] Testing kache/wrapper clean-room sanitization..."
+echo "[4/6] Testing kache/wrapper clean-room sanitization..."
 kache_repo="$tmpdir/kache-repo"
 kache_fake_bin="$tmpdir/kache-fake-bin"
 mkdir -p "$kache_repo/bin" "$kache_repo/schematron-core/src" "$kache_fake_bin"
@@ -192,7 +193,7 @@ if [ "$last_env" != "RUSTC_WRAPPER=kache|RUNNER=kache test-runner" ]; then
   fail "expected CI_KEEP_CACHE=1 to preserve wrappers, got: $last_env"
 fi
 
-echo "[5/5] Testing 4-mirror .githooks/pre-push stamp deduplication..."
+echo "[5/6] Testing 4-mirror .githooks/pre-push stamp deduplication..."
 hook_repo="$tmpdir/hook-repo"
 mkdir -p "$hook_repo/bin" "$hook_repo/.githooks"
 cp "$repo_root/.githooks/pre-push" "$hook_repo/.githooks/pre-push"
@@ -291,6 +292,73 @@ chmod +x "$hook_repo/bin/ci-local"
   printf 'refs/heads/main %s refs/heads/main %s\n' "$(git rev-parse HEAD)" "$zero" |
     GIT_DIR="$hook_repo/.git" ./.githooks/pre-push origin mirror >/dev/null
   [ "$(tail -n 1 "$hook_calls")" = "unset" ] || fail "expected GIT_DIR to be unset for ci-local"
+)
+
+echo "[6/6] Testing bin/check-release..."
+release_repo="$tmpdir/release-repo"
+release_fake_bin="$tmpdir/release-fake-bin"
+mkdir -p "$release_repo" "$release_fake_bin"
+
+# Answers with the next line of the file, and keeps repeating the last one.
+gh_answers="$tmpdir/gh-answers"
+gh_calls="$tmpdir/gh-calls.log"
+cat > "$release_fake_bin/gh" <<EOF
+#!/bin/sh
+echo "\$*" >> "$gh_calls"
+head -n 1 "$gh_answers"
+if [ "\$(wc -l < "$gh_answers")" -gt 1 ]; then
+  sed 1d "$gh_answers" > "$gh_answers.rest" && mv "$gh_answers.rest" "$gh_answers"
+fi
+EOF
+chmod +x "$release_fake_bin/gh"
+
+(
+  cd "$release_repo"
+  git init -q
+  git config user.email "test@example.invalid"
+  git config user.name "CI Test"
+  git config commit.gpgsign false
+  git config tag.gpgsign false
+  for crate in schematron-core schematron-fake schematron-cli schematron; do
+    mkdir "$crate"
+    printf '[package]\nname = "%s"\nversion = "1.2.3"\n\n[dependencies]\nother = { version = "9" }\n' "$crate" > "$crate/Cargo.toml"
+  done
+  git add schematron*/Cargo.toml
+  git commit -q -m "1.2.3"
+  released=$(git rev-parse HEAD)
+
+  # check EXPECTED_STATUS EXPECTED_TEXT ANSWERS ARGUMENT...
+  check() {
+    expected=$1 text=$2
+    printf "$3" > "$gh_answers"
+    shift 3
+    status=0
+    out=$(CHECK_RELEASE_WAIT=0 PATH="$release_fake_bin:$PATH" "$repo_root/bin/check-release" "$@" 2>&1) || status=$?
+    [ "$status" = "$expected" ] || fail "check-release $*: expected status $expected, got $status: $out"
+    assert_contains "$out" "$text" "check-release $*"
+  }
+  passed='completed success url\n'
+
+  check 0 "$released may be released as v1.2.3" "$passed" v1.2.3
+  assert_contains "$(tail -n 1 "$gh_calls")" "head_sha=$released -f branch=main -f event=push" "check-release query"
+  check 0 "waiting for CI" "queued null url\nin_progress null url\n$passed" v1.2.3
+  check 1 "CI did not pass" 'completed failure url\n' v1.2.3
+  check 1 "CI did not pass" 'in_progress null url\ncompleted cancelled url\n' v1.2.3
+  check 1 "still running after an hour" 'queued null url\n' v1.2.3
+  check 1 "no CI run on main" '\n' v1.2.3
+  check 1 "schematron-core is version '1.2.3', not 1.2.4" "$passed" v1.2.4
+  check 1 "not a version tag" "$passed" 1.2.3
+  check 1 "not a version tag" "$passed" 'v1.2.3;id'
+  check 1 "no such commit" "$passed" v1.2.3 no-such-commit
+  check 2 "usage" "$passed"
+
+  # The tag's commit is checked, not the one checked out, and it cannot move.
+  git tag v1.2.3
+  sed 's/1\.2\.3/1.2.4/' schematron-cli/Cargo.toml > new && mv new schematron-cli/Cargo.toml
+  git commit -q -am "one crate only"
+  check 0 "$released may be released as v1.2.3" "$passed" v1.2.3
+  check 1 "already the tag of $released" "$passed" v1.2.3 HEAD
+  check 1 "schematron-core is version '1.2.3'" "$passed" v1.2.4
 )
 
 echo "All ci-local self-tests passed."

@@ -5,7 +5,8 @@ name: Release binaries
 # (bin/homebrew-formula) and the winget package (bin/winget-manifest) install
 # these. Runs when a version tag is pushed, or by hand for a tag that already
 # exists. A file on a published release is never replaced, because both record
-# its checksum.
+# its checksum. Nothing is built unless the tag matches the crates' version and
+# its commit passed CI.
 
 on:
   push:
@@ -28,8 +29,28 @@ env:
   TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
+  check:
+    name: Check the version and CI
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # All tags, and the script from the commit this runs on: a tag given by hand
+      # can be older than the script.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the version and CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: bin/check-release "$TAG" "refs/tags/$TAG"
+
   release:
     name: Create the release
+    needs: check
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -39,7 +60,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a version tag: $TAG"; exit 1; }
           gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 ||
             gh release create "$TAG" --repo "$REPO" --verify-tag --draft \
               --title "schematron ${TAG#v}" \

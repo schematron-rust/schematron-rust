@@ -79,10 +79,10 @@ fails without the change, the specification matches the code, and the
   required checks on `main`.
 - [x] **E25 Toolchain on `PATH`**: the coverage and MSRV scripts work, or explain
   themselves, when Homebrew's `cargo` comes first.
-- [ ] **E31 Release workflow**: compare the tag with the crate version, and
-  require a green commit. It already overwrites drafts only.
-- [ ] **E36 Green CI**: a run on `main` passes without waiting for macOS runners
-  that never arrive.
+- [x] **E31 Release workflow**: `bin/check-release` compares the tag with the
+  crate versions and requires a green commit. Published files are never replaced.
+- [ ] **E36 Green CI**: a run needs one macOS runner, not four. Tick this when
+  runs on `main` pass without a rerun.
 - [ ] **E37 Codeberg mirror** (maintainer): restore it, or remove its push URL and
   correct the local CI specification.
 - [x] **E38 Self-tests and commit signing**: `bin/test-ci-local` passes when the
