@@ -56,12 +56,12 @@ fails without the change, the specification matches the code, and the
   pattern nothing uses is linted.
 - [x] **E16 Several documents**: findings are still reported when another file
   cannot be read; exit 4.
-- [ ] **E17 `fake`** recovers when a trial value makes an expression raise.
+- [x] **E17 `fake`** recovers when a trial value makes an expression raise.
 - [x] **E18 `--flag`** documentation covers assertions with no flag.
 - [ ] **E19 WebAssembly**: validation without a clock works, or the website claim
   is qualified.
-- [ ] **E26 Panics** in `fake` and on a closed stderr.
-- [ ] **E27 `fake` names and escapes**: EQNames, attribute contexts, line breaks
+- [x] **E26 Panics** in `fake` and on a closed stderr.
+- [x] **E27 `fake` names and escapes**: EQNames, attribute contexts, line breaks
   and the note for shadowed rules.
 
 ### Fourth: tests, CI and project

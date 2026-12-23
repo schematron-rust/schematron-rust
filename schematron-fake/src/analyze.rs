@@ -2,13 +2,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use schematron_core::schema::{Content, LetValue, Pattern, Rule};
+use schematron_core::schema::{Content, LetValue, Ns, Pattern, Rule};
 use schematron_core::xpath::{
-    parse, Axis, BinaryOp, Expr, NameTest, NodeTest, PathExpr, PathStart,
+    format_number, parse, Axis, BinaryOp, Expr, NameTest, NodeTest, PathExpr, PathStart, TypeOp,
 };
 
-/// An element name (`None` for text) and attribute name: where a value lives.
+/// An element name and attribute name (`None` for text): where a value lives.
+///
+/// The element is empty for the context `@x`, an attribute of any element.
 pub(crate) type Slot = (String, Option<String>);
+
+const NUMBERS: &[&str] = &["1", "7", "42"];
 
 #[derive(Default)]
 pub(crate) struct Element {
@@ -20,6 +24,9 @@ pub(crate) struct Element {
 pub(crate) struct Model {
     pub elements: BTreeMap<String, Element>,
     pub hints: BTreeMap<Slot, BTreeSet<String>>,
+    /// Values for a slot that some expression casts, or uses as a number, a
+    /// date or a boolean. Any other value there can make that expression raise.
+    pub typed: BTreeMap<Slot, BTreeSet<String>>,
     /// `line[@type='discount']`: an extra element with these attributes.
     pub variants: BTreeSet<(String, Vec<(String, String)>)>,
     /// Elements a context names first, which are candidates for the root.
@@ -28,9 +35,53 @@ pub(crate) struct Model {
     pub repeated: BTreeSet<String>,
     /// Elements an absolute context such as `/order` requires at the root.
     pub absolute: BTreeSet<String>,
+    /// Attributes that a context such as `@x` names without an element.
+    pub loose: BTreeSet<String>,
+    /// The namespaces to declare: the schema's own, and those that only a
+    /// `Q{uri}name` mentions.
+    pub namespaces: Vec<Ns>,
 }
 
 impl Model {
+    pub(crate) fn new(namespaces: &[Ns]) -> Self {
+        Self {
+            namespaces: namespaces.to_vec(),
+            ..Self::default()
+        }
+    }
+
+    /// `name` as the document writes it, with one prefix for each namespace
+    /// however the schema names it.
+    pub(crate) fn name(&mut self, name: &NameTest) -> String {
+        let declared = |prefix: &str| self.namespaces.iter().find(|ns| ns.prefix == prefix);
+        let uri = match (&name.uri, &name.prefix) {
+            (Some(uri), _) => uri.clone(),
+            (None, Some(prefix)) => match declared(prefix) {
+                Some(ns) => ns.uri.clone(),
+                // `xml`, which needs no declaration.
+                None => return name.to_string(),
+            },
+            (None, None) => String::new(),
+        };
+        if uri.is_empty() {
+            return name.local.clone();
+        }
+        if uri == "http://www.w3.org/XML/1998/namespace" {
+            return format!("xml:{}", name.local);
+        }
+        let known = self.namespaces.iter().find(|ns| ns.uri == uri);
+        if let Some(ns) = known {
+            return format!("{}:{}", ns.prefix, name.local);
+        }
+        let mut prefix = "ns".to_string();
+        while declared(&prefix).is_some() {
+            prefix.push('_');
+        }
+        let written = format!("{prefix}:{}", name.local);
+        self.namespaces.push(Ns { prefix, uri });
+        written
+    }
+
     fn element(&mut self, name: &str) -> &mut Element {
         self.elements.entry(name.to_string()).or_default()
     }
@@ -43,10 +94,15 @@ impl Model {
     }
 
     fn hint(&mut self, slot: &Slot, value: impl Into<String>) {
-        self.hints
-            .entry(slot.clone())
-            .or_default()
-            .insert(value.into());
+        let values = self.hints.entry(slot.clone()).or_default();
+        values.insert(value.into());
+    }
+
+    fn typed(&mut self, slot: &Slot, examples: &[&str]) {
+        if !examples.is_empty() {
+            let values = self.typed.entry(slot.clone()).or_default();
+            values.extend(examples.iter().map(ToString::to_string));
+        }
     }
 
     pub(crate) fn read_pattern(&mut self, pattern: &Pattern) {
@@ -59,32 +115,32 @@ impl Model {
         let Some(context) = rule.context.as_deref().and_then(|c| parse(c).ok()) else {
             return;
         };
-        for element in self.read_context(&context) {
-            let element = Some(element.as_str());
+        for matched in self.read_context(&context) {
+            let context = Some(&matched);
             for binding in &rule.lets {
                 if let LetValue::Expression(source) = &binding.value {
-                    self.read_source(source, element);
+                    self.read_source(source, context);
                 }
             }
             for assertion in rule.assertions() {
-                self.read_source(&assertion.test, element);
+                self.read_source(&assertion.test, context);
                 for content in &assertion.content {
                     if let Content::ValueOf { select } = content {
-                        self.read_source(select, element);
+                        self.read_source(select, context);
                     }
                 }
             }
         }
     }
 
-    fn read_source(&mut self, source: &str, element: Option<&str>) {
+    fn read_source(&mut self, source: &str, context: Option<&Slot>) {
         if let Ok(expression) = parse(source) {
-            self.walk(&expression, element);
+            self.walk(&expression, context);
         }
     }
 
-    /// Records a match pattern's nesting and returns the elements it matches.
-    fn read_context(&mut self, context: &Expr) -> Vec<String> {
+    /// Records a match pattern's nesting and returns the nodes it matches.
+    fn read_context(&mut self, context: &Expr) -> Vec<Slot> {
         match context {
             Expr::Binary(BinaryOp::Union, left, right) => {
                 let mut matched = self.read_context(left);
@@ -92,32 +148,51 @@ impl Model {
                 matched
             }
             Expr::Path(path) => {
-                let mut current: Option<String> = None;
+                let mut current: Option<Slot> = None;
                 for step in &path.steps {
-                    let (Axis::Child, NodeTest::Name(name)) = (step.axis, &step.node_test) else {
+                    let NodeTest::Name(name) = &step.node_test else {
                         continue;
                     };
-                    let name = name.to_string();
-                    if current.is_none() {
-                        self.tops.push(name.clone());
-                        // `//x` starts with another axis, so it is not one.
-                        let first = path.steps.first().is_some_and(|s| s == step);
-                        if first && matches!(path.start, PathStart::Root) {
-                            self.absolute.insert(name.clone());
+                    let name = self.name(name);
+                    let next = match (step.axis, current.take()) {
+                        (Axis::Child, None) => {
+                            self.tops.push(name.clone());
+                            // `//x` starts with another axis, so it is not one.
+                            let first = path.steps.first().is_some_and(|s| s == step);
+                            if first && matches!(path.start, PathStart::Root) {
+                                self.absolute.insert(name.clone());
+                            }
+                            self.child(None, &name);
+                            (name, None)
                         }
-                    }
-                    self.child(current.as_deref(), &name);
+                        (Axis::Child, Some((parent, None))) => {
+                            self.child(Some(&parent), &name);
+                            (name, None)
+                        }
+                        (Axis::Attribute, Some((owner, None))) => {
+                            self.element(&owner).attributes.insert(name.clone());
+                            (owner, Some(name))
+                        }
+                        (Axis::Attribute, None) => {
+                            self.loose.insert(name.clone());
+                            (String::new(), Some(name))
+                        }
+                        (_, other) => {
+                            current = other;
+                            continue;
+                        }
+                    };
                     let mut fixed = Vec::new();
                     for predicate in &step.predicates {
-                        match attribute_equals(predicate) {
-                            Some(pair) => fixed.push(pair),
-                            None => self.walk(predicate, Some(&name)),
+                        match self.attribute_equals(predicate) {
+                            Some(pair) if next.1.is_none() => fixed.push(pair),
+                            _ => self.walk(predicate, Some(&next)),
                         }
                     }
                     if !fixed.is_empty() {
-                        self.variants.insert((name.clone(), fixed));
+                        self.variants.insert((next.0.clone(), fixed));
                     }
-                    current = Some(name);
+                    current = Some(next);
                 }
                 current.into_iter().collect()
             }
@@ -125,97 +200,103 @@ impl Model {
         }
     }
 
-    /// Follows a path from `element`, recording what it names, and says where
+    /// The parent of an attribute, or an element that holds the element.
+    fn parent(&self, slot: Slot) -> Option<Slot> {
+        let (element, attribute) = slot;
+        if attribute.is_some() {
+            return (!element.is_empty()).then_some((element, None));
+        }
+        self.elements
+            .iter()
+            .find(|(_, shape)| shape.children.contains(&element))
+            .map(|(name, _)| (name.clone(), None))
+    }
+
+    /// Follows a path from `context`, recording what it names, and says where
     /// its value lives.
-    fn path(&mut self, path: &PathExpr, element: Option<&str>) -> Option<Slot> {
+    fn path(&mut self, path: &PathExpr, context: Option<&Slot>) -> Option<Slot> {
         let mut current = match &path.start {
-            PathStart::Context => element.map(str::to_string),
+            PathStart::Context => context.cloned(),
             PathStart::Root => None,
             PathStart::Expr(start, predicates) => {
-                self.walk(start, element);
+                self.walk(start, context);
                 for predicate in predicates {
-                    self.walk(predicate, element);
+                    self.walk(predicate, context);
                 }
                 return None;
             }
         };
-        let mut attribute = None;
         for step in &path.steps {
-            let name: Option<&NameTest> = match &step.node_test {
-                NodeTest::Name(name) => Some(name),
+            let name = match &step.node_test {
+                NodeTest::Name(name) => Some(self.name(name)),
                 _ => None,
             };
-            match (step.axis, name) {
-                (Axis::Child | Axis::Descendant, Some(name)) => {
-                    let name = name.to_string();
-                    self.child(current.as_deref(), &name);
-                    current = Some(name);
+            current = match (step.axis, name, current) {
+                // An attribute has neither children nor attributes.
+                (Axis::Child | Axis::Descendant | Axis::Attribute, Some(_), Some((_, Some(_)))) => {
+                    return None;
                 }
-                (Axis::Attribute, Some(name)) => {
-                    if let Some(owner) = &current {
-                        let name = name.to_string();
-                        self.element(owner).attributes.insert(name.clone());
-                        attribute = Some(name);
-                    }
+                (Axis::Child | Axis::Descendant, Some(name), parent) => {
+                    self.child(parent.as_ref().map(|(element, _)| element.as_str()), &name);
+                    Some((name, None))
                 }
-                _ => {}
-            }
+                (Axis::Attribute, Some(name), Some((owner, None))) => {
+                    self.element(&owner).attributes.insert(name.clone());
+                    Some((owner, Some(name)))
+                }
+                (Axis::Parent, _, Some(child)) => Some(self.parent(child)?),
+                (_, _, unchanged) => unchanged,
+            };
             for predicate in &step.predicates {
-                self.walk(predicate, current.as_deref());
+                self.walk(predicate, current.as_ref());
             }
         }
-        current.map(|element| (element, attribute))
+        current
     }
 
-    fn walk(&mut self, expression: &Expr, element: Option<&str>) {
+    fn walk(&mut self, expression: &Expr, context: Option<&Slot>) {
         match expression {
             Expr::Path(path) => {
-                self.path(path, element);
+                self.path(path, context);
             }
             Expr::Binary(op, left, right) => {
-                self.compare(*op, left, right, element);
-                self.compare(*op, right, left, element);
-                self.walk(left, element);
-                self.walk(right, element);
+                self.compare(*op, left, right, context);
+                self.compare(*op, right, left, context);
+                self.walk(left, context);
+                self.walk(right, context);
             }
             Expr::Chain(first, rest) => {
-                self.walk(first, element);
+                self.walk(first, context);
                 for (_, operand) in rest {
-                    self.walk(operand, element);
+                    self.walk(operand, context);
                 }
             }
             Expr::Function { name, args } => {
-                self.function(name, args, element);
+                self.function(name, args, context);
                 for argument in args {
-                    self.walk(argument, element);
+                    self.walk(argument, context);
                 }
             }
-            Expr::Negate(inner) | Expr::Arrow(inner) => self.walk(inner, element),
+            Expr::Negate(inner) | Expr::Arrow(inner) => self.walk(inner, context),
             Expr::TypeOp {
+                op,
                 value,
                 sequence_type,
-                ..
             } => {
-                if let Some(slot) = self.slot(value, element) {
-                    let written = sequence_type.as_written();
-                    let examples: &[&str] = if written.contains("dateTime") {
-                        &["2024-01-31T12:00:00Z"]
-                    } else if written.contains("date") {
-                        &["2024-01-31"]
-                    } else if written.contains("int") || written.contains("decimal") {
-                        &["7", "42"]
-                    } else {
-                        &[]
-                    };
+                if let Some(slot) = self.slot(value, context) {
+                    let examples = examples_of(&sequence_type.as_written());
+                    if matches!(op, TypeOp::CastAs | TypeOp::TreatAs) {
+                        self.typed(&slot, examples);
+                    }
                     for example in examples {
                         self.hint(&slot, *example);
                     }
                 }
-                self.walk(value, element);
+                self.walk(value, context);
             }
             Expr::Sequence(items) => {
                 for item in items {
-                    self.walk(item, element);
+                    self.walk(item, context);
                 }
             }
             Expr::If {
@@ -223,9 +304,9 @@ impl Model {
                 then_branch,
                 else_branch,
             } => {
-                self.walk(condition, element);
-                self.walk(then_branch, element);
-                self.walk(else_branch, element);
+                self.walk(condition, context);
+                self.walk(then_branch, context);
+                self.walk(else_branch, context);
             }
             Expr::Range(a, b)
             | Expr::For {
@@ -237,55 +318,95 @@ impl Model {
             | Expr::Quantified {
                 input: a, test: b, ..
             } => {
-                self.walk(a, element);
-                self.walk(b, element);
+                self.walk(a, context);
+                self.walk(b, context);
             }
             _ => {}
         }
     }
 
-    /// The slot an operand reads, looking through conversion functions.
-    fn slot(&mut self, expression: &Expr, element: Option<&str>) -> Option<Slot> {
-        self.path(target_path(expression)?, element)
+    /// The attribute and value of a predicate such as `[@type='x']`.
+    fn attribute_equals(&mut self, predicate: &Expr) -> Option<(String, String)> {
+        let Expr::Binary(BinaryOp::Equal | BinaryOp::ValueEqual, left, right) = predicate else {
+            return None;
+        };
+        let (Expr::Path(path), Expr::Literal(value)) = (left.as_ref(), right.as_ref()) else {
+            return None;
+        };
+        let [step] = path.steps.as_slice() else {
+            return None;
+        };
+        match (step.axis, &step.node_test) {
+            (Axis::Attribute, NodeTest::Name(name)) => Some((self.name(name), value.clone())),
+            _ => None,
+        }
     }
 
-    fn compare(&mut self, op: BinaryOp, side: &Expr, other: &Expr, element: Option<&str>) {
+    /// The slot an operand reads, looking through conversion functions.
+    fn slot(&mut self, expression: &Expr, context: Option<&Slot>) -> Option<Slot> {
+        self.path(target_path(expression)?, context)
+    }
+
+    fn compare(&mut self, op: BinaryOp, side: &Expr, other: &Expr, context: Option<&Slot>) {
         if matches!(op, BinaryOp::Or | BinaryOp::And | BinaryOp::Union) {
             return;
         }
-        let literal = match other {
-            Expr::Literal(text) => text.clone(),
-            Expr::Number(number, _) => schematron_core::xpath::format_number(*number),
-            _ => return,
+        // `@a = true()`, or a comparison with a date: `@a` has to be one too.
+        if let (Some(slot), Expr::Function { name, .. }) = (self.slot(side, context), other) {
+            let examples = match name.as_str() {
+                "true" | "false" => examples_of("xs:boolean"),
+                "current-date" => examples_of("xs:date"),
+                "current-dateTime" => examples_of("xs:dateTime"),
+                "current-time" => examples_of("xs:time"),
+                name => cast_examples(name),
+            };
+            self.typed(&slot, examples);
+        }
+        let Some(literal) = literal(other) else {
+            return;
         };
         if let Expr::Function { name, args } = side {
             if name == "string-length" {
                 if let (Some(slot), Ok(length)) = (
-                    args.first().and_then(|a| self.slot(a, element)),
+                    args.first().and_then(|a| self.slot(a, context)),
                     literal.parse::<usize>(),
                 ) {
-                    for length in [length, length + 1, length.saturating_sub(1)] {
+                    for length in [length, length.saturating_add(1), length.saturating_sub(1)] {
                         self.hint(&slot, "a".repeat(length.min(1000)));
                     }
                 }
                 return;
             }
         }
-        if let Some(slot) = self.slot(side, element) {
-            if let Ok(number) = literal.parse::<f64>() {
-                for near in [number + 1.0, number - 1.0] {
-                    self.hint(&slot, schematron_core::xpath::format_number(near));
-                }
+        if let Some(slot) = self.slot(side, context) {
+            let mut values = vec![literal];
+            if let Ok(number) = values[0].parse::<f64>() {
+                values.extend([number + 1.0, number - 1.0].map(format_number));
             }
-            self.hint(&slot, literal);
+            for value in values {
+                if is_cast(side) || is_cast(other) {
+                    self.typed(&slot, &[&value]);
+                }
+                self.hint(&slot, value);
+            }
         }
     }
 
-    fn function(&mut self, name: &str, args: &[Expr], element: Option<&str>) {
-        if matches!(name, "count" | "sum" | "avg" | "min" | "max") {
-            if let Some((counted, None)) = args.first().and_then(|a| self.slot(a, element)) {
-                self.repeated.insert(counted);
-            }
+    fn function(&mut self, name: &str, args: &[Expr], context: Option<&Slot>) {
+        let read = args.first().and_then(|a| self.slot(a, context));
+        let aggregate = matches!(name, "sum" | "avg" | "min" | "max");
+        if let Some(slot) = &read {
+            self.typed(
+                slot,
+                if aggregate {
+                    NUMBERS
+                } else {
+                    cast_examples(name)
+                },
+            );
+        }
+        if let (true, Some((counted, None))) = (aggregate || name == "count", read) {
+            self.repeated.insert(counted);
         }
         let (Some(first), Some(Expr::Literal(text))) = (args.first(), args.get(1)) else {
             return;
@@ -296,7 +417,7 @@ impl Model {
             "contains" => format!("a{text}b"),
             _ => return,
         };
-        if let Some(slot) = self.slot(first, element) {
+        if let Some(slot) = self.slot(first, context) {
             self.hint(&slot, value);
         }
     }
@@ -309,27 +430,76 @@ pub(crate) fn target_path(expression: &Expr) -> Option<&PathExpr> {
         Expr::Function { name, args }
             if matches!(
                 name.as_str(),
-                "number" | "string" | "normalize-space" | "xs:decimal" | "xs:integer" | "xs:date"
-            ) =>
+                "number" | "string" | "data" | "normalize-space"
+            ) || !cast_examples(name).is_empty() =>
         {
             args.first().and_then(target_path)
         }
+        Expr::TypeOp {
+            op: TypeOp::CastAs | TypeOp::TreatAs,
+            value,
+            ..
+        } => target_path(value),
         _ => None,
     }
 }
 
-fn attribute_equals(predicate: &Expr) -> Option<(String, String)> {
-    let Expr::Binary(BinaryOp::Equal | BinaryOp::ValueEqual, left, right) = predicate else {
-        return None;
-    };
-    let (Expr::Path(path), Expr::Literal(value)) = (left.as_ref(), right.as_ref()) else {
-        return None;
-    };
-    match path.steps.as_slice() {
-        [step] if step.axis == Axis::Attribute => match &step.node_test {
-            NodeTest::Name(name) => Some((name.to_string(), value.clone())),
-            _ => None,
-        },
+/// The text of a literal, or of one in a cast such as `xs:date('2024-01-31')`.
+fn literal(expression: &Expr) -> Option<String> {
+    match expression {
+        Expr::Literal(text) => Some(text.clone()),
+        Expr::Number(number, _) => Some(format_number(*number)),
+        Expr::Function { name, args } if !cast_examples(name).is_empty() => {
+            args.first().and_then(literal)
+        }
+        Expr::TypeOp {
+            op: TypeOp::CastAs,
+            value,
+            ..
+        } => literal(value),
         _ => None,
+    }
+}
+
+/// Whether `expression` is a cast, which raises on text of another type.
+fn is_cast(expression: &Expr) -> bool {
+    match expression {
+        Expr::Function { name, .. } => !cast_examples(name).is_empty(),
+        Expr::TypeOp { op, .. } => matches!(op, TypeOp::CastAs | TypeOp::TreatAs),
+        _ => false,
+    }
+}
+
+/// Values for the argument of the constructor function `name`. Empty when
+/// `name` is not one, or takes any text.
+fn cast_examples(name: &str) -> &'static [&'static str] {
+    if name.contains(':') {
+        examples_of(name)
+    } else {
+        &[]
+    }
+}
+
+/// Values of the atomic type `name`, written with any prefix and occurrence.
+fn examples_of(name: &str) -> &'static [&'static str] {
+    let name = name.rsplit(':').next().unwrap_or(name);
+    match name.trim_end_matches(['?', '*', '+']) {
+        "date" => &["1999-12-31", "2024-01-31", "2030-06-15"],
+        "dateTime" => &[
+            "1999-12-31T12:00:00Z",
+            "2024-01-31T12:00:00Z",
+            "2030-06-15T12:00:00Z",
+        ],
+        "time" => &["09:00:00", "17:30:00"],
+        "boolean" => &["true", "false"],
+        "dayTimeDuration" => &["PT12H", "P1D", "P30D"],
+        "yearMonthDuration" => &["P6M", "P1Y", "P10Y"],
+        "decimal" | "double" | "float" => &["0.5", "1", "7", "42"],
+        "int" | "long" | "short" | "byte" => NUMBERS,
+        "nonPositiveInteger" | "negativeInteger" => &["-1", "-7"],
+        name if name.starts_with("unsigned") || name.to_ascii_lowercase().ends_with("integer") => {
+            NUMBERS
+        }
+        _ => &[],
     }
 }

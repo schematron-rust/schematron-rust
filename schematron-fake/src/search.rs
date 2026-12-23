@@ -7,6 +7,7 @@ use schematron_core::xpath::{
     evaluate, parse, BinaryOp, EvalContext, Expr, PathExpr, PathStart, Variables,
 };
 use schematron_core::xpath::{Axis, NodeTest};
+use schematron_core::Error as CoreError;
 use schematron_core::{Document, PhaseSelection, Schema, ValidateOptions};
 
 use crate::analyze::{target_path, Model, Slot};
@@ -58,7 +59,7 @@ struct Search<'a> {
 
 pub(crate) fn search(schema: &Schema, options: &Options) -> Result<Fake, Error> {
     let active = active_patterns(schema, &options.phase);
-    let mut model = Model::default();
+    let mut model = Model::new(&schema.model().namespaces);
     for pattern in &active {
         model.read_pattern(pattern);
     }
@@ -72,15 +73,17 @@ pub(crate) fn search(schema: &Schema, options: &Options) -> Result<Fake, Error> 
         validate: ValidateOptions::new().with_phase(options.phase.clone()),
         rng: Rng::new(options.seed),
     };
+    let shadowed = shadowed_rules(&search.active);
     let root = search.root_name();
 
     let mut best: Option<(Node, Judged)> = None;
-    let mut current: Option<(Node, Judged)> = None;
+    // Where to climb from. Not judged when an expression raised on it.
+    let mut current: Option<(Node, Option<Judged>)> = None;
     let mut stalled = 0;
-    let mut error = None;
+    let mut raised = None;
     for _ in 0..options.attempts.max(1) {
         let candidate = match &current {
-            Some((tree, judged)) if stalled < STALL => search.mutate(tree, judged),
+            Some((tree, judged)) if stalled < STALL => search.mutate(tree, judged.as_ref()),
             _ => {
                 stalled = 0;
                 current = None;
@@ -89,12 +92,18 @@ pub(crate) fn search(schema: &Schema, options: &Options) -> Result<Fake, Error> 
         };
         let judged = match search.judge(&candidate) {
             Ok(judged) => judged,
-            Err(e) => {
-                // A bad value can make an expression raise, so try another.
-                error = Some(e);
+            // A bad value can make an expression raise. The next candidate
+            // changes something in this one, unless a better one is known.
+            Err(e @ (CoreError::XPathEval { .. } | CoreError::Resolve { .. })) => {
+                raised = Some(e);
                 stalled += 1;
+                if current.as_ref().is_none_or(|(_, judged)| judged.is_none()) {
+                    current = Some((candidate, None));
+                }
                 continue;
             }
+            // Anything else would happen to every candidate.
+            Err(e) => return Err(Error::Schematron(e)),
         };
         let score = judged.score();
         if score == (0, 0, 0) {
@@ -105,16 +114,19 @@ pub(crate) fn search(schema: &Schema, options: &Options) -> Result<Fake, Error> 
             best = Some((candidate.clone(), search.judge(&candidate)?));
         }
         match &current {
-            Some((_, c)) if judged.climb() > c.climb() => stalled += 1,
-            Some((_, c)) => {
+            Some((_, Some(c))) if judged.climb() > c.climb() => stalled += 1,
+            Some((_, Some(c))) => {
                 stalled = if judged.climb() < c.climb() {
                     0
                 } else {
                     stalled + 1
                 };
-                current = Some((candidate, judged));
+                current = Some((candidate, Some(judged)));
             }
-            None => current = Some((candidate, judged)),
+            _ => {
+                stalled = 0;
+                current = Some((candidate, Some(judged)));
+            }
         }
         // Valid already: stop looking for better coverage once it stops coming.
         if stalled >= STALL && best.as_ref().is_some_and(|(_, b)| b.failures.is_empty()) {
@@ -124,8 +136,14 @@ pub(crate) fn search(schema: &Schema, options: &Options) -> Result<Fake, Error> 
 
     match best {
         Some((tree, judged)) if judged.failures.is_empty() => Ok(Fake {
-            xml: tree.to_xml(&schema.model().namespaces),
-            unfired: judged.unfired,
+            xml: tree.to_xml(&search.model.namespaces),
+            unfired: judged
+                .unfired
+                .into_iter()
+                .chain(shadowed)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
         }),
         Some((_, judged)) => Err(Error::Unsatisfied {
             attempts: options.attempts,
@@ -137,8 +155,27 @@ pub(crate) fn search(schema: &Schema, options: &Options) -> Result<Fake, Error> 
                 .into_iter()
                 .collect(),
         }),
-        None => Err(error.map_or(Error::NoElements, Error::Schematron)),
+        // Every candidate made an expression raise.
+        None => Err(Error::Unsatisfied {
+            attempts: options.attempts,
+            failures: raised.iter().map(|e| format!("  {e}")).collect(),
+        }),
     }
+}
+
+/// Rules that an earlier rule of the same pattern, with the same context, keeps
+/// from ever firing. The search cannot do anything about these.
+fn shadowed_rules(active: &[&Pattern]) -> Vec<String> {
+    let mut shadowed = Vec::new();
+    for pattern in active {
+        let mut seen = BTreeSet::new();
+        for context in pattern.rules.iter().filter_map(|r| r.context.as_ref()) {
+            if !seen.insert(context) {
+                shadowed.push(context.clone());
+            }
+        }
+    }
+    shadowed
 }
 
 fn active_patterns<'a>(schema: &'a Schema, phase: &PhaseSelection) -> Vec<&'a Pattern> {
@@ -210,16 +247,31 @@ impl Search<'_> {
             }
             orphans.push(std::mem::replace(&mut root, wrapper));
         }
-        self.model
-            .elements
-            .entry(root.clone())
-            .or_default()
-            .children
-            .extend(orphans);
+        // The root takes the attributes that a context names on any element.
+        for values in [&mut self.model.hints, &mut self.model.typed] {
+            let loose: Vec<_> = values
+                .iter()
+                .filter(|((element, _), _)| element.is_empty())
+                .map(|((_, attribute), values)| (attribute.clone(), values.clone()))
+                .collect();
+            for (attribute, loose) in loose {
+                let slot = (root.clone(), attribute);
+                values.entry(slot).or_default().extend(loose);
+            }
+        }
+        let shape = self.model.elements.entry(root.clone()).or_default();
+        shape.children.extend(orphans);
+        shape.attributes.append(&mut self.model.loose);
         root
     }
 
     fn value(&mut self, slot: &Slot) -> String {
+        if let Some(typed) = self.model.typed.get(slot) {
+            let typed: Vec<&String> = typed.iter().collect();
+            if self.rng.below(10) < 9 {
+                return self.rng.pick(&typed).copied().cloned().unwrap_or_default();
+            }
+        }
         let hints: Vec<&String> = self.model.hints.get(slot).into_iter().flatten().collect();
         if !hints.is_empty() && self.rng.below(10) < 7 {
             return self.rng.pick(&hints).copied().cloned().unwrap_or_default();
@@ -309,7 +361,7 @@ impl Search<'_> {
     }
 
     fn judge(&self, tree: &Node) -> schematron_core::Result<Judged> {
-        let document = Document::from_str(&tree.to_xml(&self.schema.model().namespaces))?;
+        let document = Document::from_str(&tree.to_xml(&self.model.namespaces))?;
         let report = self.schema.validate_with(&document, &self.validate)?;
         let mut fired = BTreeSet::new();
         let mut failures = Vec::new();
@@ -341,8 +393,12 @@ impl Search<'_> {
         })
     }
 
-    fn mutate(&mut self, tree: &Node, judged: &Judged) -> Node {
+    fn mutate(&mut self, tree: &Node, judged: Option<&Judged>) -> Node {
         let mut next = tree.clone();
+        let Some(judged) = judged else {
+            self.disturb(&mut next);
+            return next;
+        };
         let failure = self.rng.pick(&judged.failures);
         let repaired = match failure {
             Some(failure) if self.rng.below(10) < 7 => self.repair(&mut next, judged, failure),
@@ -360,7 +416,7 @@ impl Search<'_> {
             return false;
         };
         let addresses = locations(tree, &judged.document);
-        let Some(context) = addresses.get(&failure.location) else {
+        let Some((context, attribute)) = addresses.get(&failure.location) else {
             return false;
         };
         let mut comparisons = Vec::new();
@@ -383,14 +439,14 @@ impl Search<'_> {
                     (Ok(n), 3) => schematron_core::xpath::format_number(n + 0.01),
                     _ => value,
                 };
-                return self.write_path(tree, context, path, Some(value));
+                return self.write_path(tree, context, attribute.as_ref(), path, Some(value));
             }
         }
         let count = paths.len();
         let Some(path) = paths.get(self.rng.below(count)) else {
             return false;
         };
-        self.write_path(tree, context, path, None)
+        self.write_path(tree, context, attribute.as_ref(), path, None)
     }
 
     /// Evaluates `expression` where a failing rule fired, with its variables.
@@ -424,25 +480,36 @@ impl Search<'_> {
         Some(value.to_xpath_string(document))
     }
 
-    /// Follows `path` from `context`, then writes `value` there. With no value,
+    /// Follows `path` from `context`, or from `attribute` of it, then writes `value` there. With no value,
     /// picks one, or adds or removes what the path names.
     fn write_path(
         &mut self,
         tree: &mut Node,
         context: &[usize],
+        attribute: Option<&String>,
         path: &PathExpr,
         value: Option<String>,
     ) -> bool {
         let mut address = context.to_vec();
+        let mut attribute = attribute.cloned();
         if matches!(path.start, PathStart::Root) {
             address.clear();
+            attribute = None;
         }
-        let mut attribute = None;
         for (index, step) in path.steps.iter().enumerate() {
+            if step.axis == Axis::Parent {
+                if attribute.take().is_none() && address.pop().is_none() {
+                    return false;
+                }
+                continue;
+            }
             let NodeTest::Name(name) = &step.node_test else {
                 continue;
             };
-            let name = name.to_string();
+            if attribute.is_some() {
+                return false;
+            }
+            let name = self.model.name(name);
             match step.axis {
                 Axis::Attribute => attribute = Some(name),
                 Axis::Child | Axis::Descendant => {
@@ -494,7 +561,7 @@ impl Search<'_> {
     }
 
     fn fresh(&mut self, slot: &Slot) -> String {
-        if self.rng.below(4) == 0 {
+        if !self.model.typed.contains_key(slot) && self.rng.below(4) == 0 {
             values::generic(&mut self.rng)
         } else {
             self.value(slot)
@@ -532,8 +599,11 @@ impl Search<'_> {
     }
 }
 
+/// An element's address in the tree, and the name of an attribute of it.
+type Address = (Vec<usize>, Option<String>);
+
 /// Maps the validator's location strings back to addresses in the tree.
-fn locations(tree: &Node, document: &Document) -> HashMap<String, Vec<usize>> {
+fn locations(tree: &Node, document: &Document) -> HashMap<String, Address> {
     let mut map = HashMap::new();
     let Some(root) = document.document_element() else {
         return map;
@@ -549,7 +619,11 @@ fn locations(tree: &Node, document: &Document) -> HashMap<String, Vec<usize>> {
             next.push(index);
             queue.push((child, child_id, next));
         }
-        map.insert(document.location(id), address);
+        for ((name, _), &attribute) in node.attributes.iter().zip(document.attributes(id)) {
+            let here = (address.clone(), Some(name.clone()));
+            map.insert(document.location(attribute), here);
+        }
+        map.insert(document.location(id), (address, None));
     }
     map
 }

@@ -110,3 +110,124 @@ fn a_schema_naming_no_element_is_an_error() {
         Err(Error::NoElements)
     ));
 }
+
+/// A schema of `rules`, each `(context, tests)`, in one pattern.
+fn schema(binding: &str, rules: &[(&str, &[&str])]) -> Schema {
+    use std::fmt::Write as _;
+
+    let mut body = String::new();
+    for (context, tests) in rules {
+        write!(body, r#"<rule context="{context}">"#).unwrap();
+        for test in *tests {
+            write!(body, r#"<assert test="{test}">m</assert>"#).unwrap();
+        }
+        body.push_str("</rule>");
+    }
+    Schema::from_str(&format!(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="{binding}">
+             <ns prefix="xs" uri="http://www.w3.org/2001/XMLSchema"/>
+             <ns prefix="p" uri="urn:p"/><pattern>{body}</pattern></schema>"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn e17_a_value_that_makes_an_expression_raise_is_replaced() {
+    let schema = schema(
+        "xslt2",
+        &[(
+            "order",
+            &[
+                "xs:date(@from) &lt; xs:date(@to)",
+                "xs:date(@from) ge xs:date('2024-01-31')",
+                "xs:dateTime(@sent) &lt; current-dateTime()",
+                "@closed = true()",
+                "(@size cast as xs:integer) &gt; 100",
+                "sum(line/@qty) &gt; 3",
+                "xs:dayTimeDuration(@wait) &gt; xs:dayTimeDuration('PT1H')",
+                // Nothing says that this has to be a number.
+                "round(@odd div 1) = 3 and string-length(string-join(for $i in 1 to @odd return 'x', '')) = 3",
+            ],
+        )],
+    );
+    for seed in 0..10 {
+        check(&schema, "#ALL", seed);
+    }
+}
+
+#[test]
+fn e17_a_schema_that_always_raises_is_unsatisfied() {
+    let raising = schema("xslt2", &[("a", &["xs:date('never') = xs:date(@d)"])]);
+    let error = generate(&raising, &Options::new().with_attempts(50)).unwrap_err();
+    assert!(matches!(error, Error::Unsatisfied { .. }), "{error}");
+    assert!(error.to_string().contains("never"), "{error}");
+
+    // An unknown phase is a mistake in the request, not in the candidates.
+    let options = Options::new().with_phase(PhaseSelection::from("none"));
+    let error = generate(&raising, &options).unwrap_err();
+    assert!(matches!(error, Error::Schematron(_)), "{error}");
+}
+
+#[test]
+fn e26_a_huge_length_is_not_a_panic() {
+    let huge = schema(
+        "xslt",
+        &[("a", &["string-length(@b) &lt; 18446744073709551615"])],
+    );
+    check(&huge, "#ALL", 1);
+}
+
+#[test]
+fn e27_names_with_a_uri_are_written_with_a_prefix() {
+    let schema = schema(
+        "xslt3",
+        &[(
+            "Q{urn:q}list/Q{urn:p}item",
+            &["@Q{urn:q}kind = 'k'", "Q{}plain = 'x'", "p:other = 'y'"],
+        )],
+    );
+    for seed in 0..5 {
+        let xml = check(&schema, "#ALL", seed);
+        assert!(xml.contains("<p:item"), "{xml}");
+        assert!(xml.contains(r#"xmlns:ns="urn:q""#), "{xml}");
+    }
+}
+
+#[test]
+fn e27_attribute_contexts_are_satisfied() {
+    let schema = schema(
+        "xslt",
+        &[
+            ("order/line/@qty", &[". &gt; 100", "../@unit = 'kg'"]),
+            ("@code", &["starts-with(., 'C-')"]),
+            ("order", &["line"]),
+        ],
+    );
+    for seed in 0..10 {
+        let xml = check(&schema, "#ALL", seed);
+        assert!(
+            xml.contains("qty=") && xml.contains("code=\"C-1\""),
+            "{xml}"
+        );
+    }
+}
+
+#[test]
+fn e27_white_space_in_an_attribute_survives() {
+    let schema = schema("xslt", &[("a", &["@b = 'x&#10;y&#9;z&#13;'"])]);
+    let xml = check(&schema, "#ALL", 1);
+    assert!(xml.contains("x&#10;y&#9;z&#13;"), "{xml}");
+}
+
+#[test]
+fn e27_a_rule_shadowed_by_one_with_its_context_is_named() {
+    let schema = schema("xslt", &[("a", &["@b"]), ("a", &["@c"])]);
+    let fake = generate(&schema, &Options::new()).unwrap();
+    assert_eq!(fake.unfired, ["a"]);
+
+    // Named once, also when no node can match either.
+    let never: (&str, &[&str]) = ("b[false()]", &["@b"]);
+    let schema = self::schema("xslt", &[("a", &["@b"]), never, never]);
+    let fake = generate(&schema, &Options::new()).unwrap();
+    assert_eq!(fake.unfired, ["b[false()]"]);
+}

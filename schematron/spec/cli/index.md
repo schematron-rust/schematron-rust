@@ -57,8 +57,11 @@ Schematron states constraints, not a grammar, so the generator searches.
 Element and attribute names come from rule contexts and tests; values are
 changed until nothing fails. When the search gives up, nothing is written for
 that document, the failing assertions are listed, and the exit code is 1.
-Documents already written by the same run remain. A rule that matched no node
-is named in a note on stderr. Constraints through `matches()`, `key()`, `id()`,
+Documents already written by the same run remain. A value that makes an
+expression raise, such as text in `xs:date(@d)`, is replaced like any other bad
+value; exit code 3 is for a schema that does not compile and a phase it does not
+have. A rule that matched no node is named in a note on stderr, and so is one
+that never can, because an earlier rule in its pattern has the same context. Constraints through `matches()`, `key()`, `id()`,
 `document()` or checksums are usually out of reach.
 
 ## Exit codes

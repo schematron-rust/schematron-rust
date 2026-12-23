@@ -41,6 +41,13 @@ only `xslt2` and `xslt3` schemas.
   schema, and counts copies of abstract patterns. It restarted for each rule,
   so a schema of a few kilobytes could use close to a gigabyte. The text that
   abstractions and includes copy is limited too, to 16 MiB and 64 MiB.
+- `schematron fake` satisfies more schemas: those that cast a value, as in
+  `xs:date(@d)`, which ended in exit code 3, and those with contexts such as
+  `line/@qty` and `Q{uri}name`. When every attempt raises an error, the exit
+  code is 1. The same seed gives a different document than before for some
+  schemas.
+- The command no longer panics when nothing reads its standard error, nor
+  `schematron fake` on a very large `string-length()` limit.
 - Validating many `pattern/@documents` targets, and parsing XML that declares
   the same namespaces at every level, take linear time instead of quadratic. A
   target named more than once is loaded once.

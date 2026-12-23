@@ -660,6 +660,24 @@ fn a_document_that_cannot_be_checked_does_not_hide_the_others() {
 }
 
 #[test]
+fn a_closed_standard_error_does_not_change_the_exit_code() {
+    let schema = schema_path();
+    for (args, expected) in [
+        (vec!["--schema", "/nonexistent/rules.sch", "data.xml"], 3),
+        (vec!["--schema", &schema, "/nonexistent/data.xml"], 4),
+    ] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let status = Command::new(binary())
+            .args(args)
+            .stderr(writer)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(expected));
+    }
+}
+
+#[test]
 fn flag_says_when_it_leaves_out_failures_that_have_no_flag() {
     let path = temp_schema(
         "unflagged",

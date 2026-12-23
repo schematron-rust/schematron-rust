@@ -220,10 +220,16 @@ pub fn run() -> ExitCode {
     match execute(&cli) {
         Ok(code) => ExitCode::from(code),
         Err(exit) => {
-            eprintln!("schematron: {}", exit.message);
+            warn(&exit.message);
             ExitCode::from(exit.code)
         }
     }
+}
+
+/// Writes a message to standard error, where `eprintln!` would panic if nobody
+/// reads it any more. The exit code still tells.
+fn warn(message: &str) {
+    let _ = writeln!(std::io::stderr(), "schematron: {message}");
 }
 
 /// A fatal error, paired with the exit code it should produce.
@@ -282,10 +288,10 @@ fn fake(args: &FakeArgs) -> Result<u8, Exit> {
             Exit::new(code, error.to_string())
         })?;
         if !document.unfired.is_empty() {
-            eprintln!(
-                "schematron: note: no node matched the rule context(s) {}",
+            warn(&format!(
+                "note: no node matched the rule context(s) {}",
                 document.unfired.join(", ")
-            );
+            ));
         }
         let path = match &args.output_dir {
             Some(directory) => {
@@ -416,7 +422,7 @@ fn execute(cli: &Cli) -> Result<u8, Exit> {
             // One document that cannot be checked must not hide what is wrong
             // with the others.
             Err(Unchecked::Document(exit)) => {
-                eprintln!("schematron: {}", exit.message);
+                warn(&exit.message);
                 code = code.max(exit.code);
                 continue;
             }
@@ -429,10 +435,10 @@ fn execute(cli: &Cli) -> Result<u8, Exit> {
                 .filter(|assertion| assertion.flag.is_none())
                 .count();
             if unflagged > 0 {
-                eprintln!(
-                    "schematron: note: {path}: --flag leaves out {unflagged} failed \
+                warn(&format!(
+                    "note: {path}: --flag leaves out {unflagged} failed \
                      assertion(s) that have no flag"
-                );
+                ));
             }
             retain_flags(&mut report, &cli.flag);
         }

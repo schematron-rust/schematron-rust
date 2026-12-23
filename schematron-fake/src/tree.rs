@@ -60,11 +60,15 @@ impl Node {
         out.push_str(&self.name);
         for ns in namespaces {
             if ns.prefix != "xml" {
-                out.push_str(&format!(" xmlns:{}=\"{}\"", ns.prefix, escape(&ns.uri)));
+                out.push_str(&format!(
+                    " xmlns:{}=\"{}\"",
+                    ns.prefix,
+                    escape_attribute(&ns.uri)
+                ));
             }
         }
         for (name, value) in &self.attributes {
-            out.push_str(&format!(" {name}=\"{}\"", escape(value)));
+            out.push_str(&format!(" {name}=\"{}\"", escape_attribute(value)));
         }
         if self.children.is_empty() && self.text.is_empty() {
             out.push_str("/>\n");
@@ -84,9 +88,15 @@ impl Node {
     }
 }
 
+/// Escapes white space too, which a parser would otherwise turn into spaces.
+fn escape_attribute(text: &str) -> String {
+    escape(text).replace('\n', "&#10;").replace('\t', "&#9;")
+}
+
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        .replace('\r', "&#13;")
 }
