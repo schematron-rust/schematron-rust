@@ -22,7 +22,9 @@ use quick_xml::Reader;
 
 use super::document::Document;
 use super::node::NodeId;
-use super::parser::{handle_event, Builder, EventOutcome, PositionSource};
+use super::parser::{
+    advance, handle_event, Builder, EventOutcome, Input, LineColumn, Place, FIRST,
+};
 use crate::error::{Error, Result};
 
 const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
@@ -82,17 +84,17 @@ fn strip_leading_bom<R: Read>(mut source: R) -> Result<std::io::Chain<Cursor<Vec
 ///
 /// Whole-document parsing scans the complete source for this
 /// (`super::parser::line_column`); a streaming source is never fully
-/// buffered, so this tracks the same information incrementally through the
+/// buffered, so this tracks where the next event starts through the
 /// standard `Read`/`BufRead` methods quick-xml already calls, rather than
 /// re-deriving it from a byte offset after the fact.
 struct LineTrackingReader<R> {
     inner: BufReader<R>,
-    position: Rc<Cell<(usize, usize)>>,
+    position: Rc<Cell<LineColumn>>,
 }
 
 impl<R: Read> LineTrackingReader<R> {
-    fn new(inner: R) -> (Self, Rc<Cell<(usize, usize)>>) {
-        let position = Rc::new(Cell::new((1, 1)));
+    fn new(inner: R) -> (Self, Rc<Cell<LineColumn>>) {
+        let position = Rc::new(Cell::new(FIRST));
         (
             Self {
                 inner: BufReader::new(inner),
@@ -102,17 +104,8 @@ impl<R: Read> LineTrackingReader<R> {
         )
     }
 
-    fn advance(position: &Cell<(usize, usize)>, bytes: &[u8]) {
-        let (mut line, mut column) = position.get();
-        for &b in bytes {
-            if b == b'\n' {
-                line += 1;
-                column = 1;
-            } else {
-                column += 1;
-            }
-        }
-        position.set((line, column));
+    fn advance(position: &Cell<LineColumn>, bytes: &[u8]) {
+        position.set(advance(position.get(), bytes));
     }
 }
 
@@ -155,6 +148,8 @@ pub(crate) struct StreamingReader<R: Read> {
     /// the caller owns, not from the original source.
     buf: Vec<u8>,
     builder: Builder<'static>,
+    /// Where the next event starts.
+    position: Rc<Cell<LineColumn>>,
     open: Vec<NodeId>,
     saw_element: bool,
     /// `builder.doc.nodes.len()` once the document element itself is open
@@ -190,19 +185,21 @@ impl<R: Read> StreamingReader<R> {
         config.check_end_names = true;
         config.check_comments = true;
 
-        let mut builder = Builder::new(PositionSource::Streaming(position));
+        let mut builder = Builder::new(Input::Streaming);
         let mut open: Vec<NodeId> = vec![builder.doc.root];
         let mut saw_element = false;
         let mut buf = Vec::new();
 
         loop {
             buf.clear();
-            let event = reader
-                .read_event_into(&mut buf)
-                .map_err(|e| read_error(&builder, e))?;
-            match handle_event(&mut builder, &mut open, &mut saw_element, 0, event)? {
+            let start = Place::at(position.get());
+            let event = match reader.read_event_into(&mut buf) {
+                Ok(event) => event,
+                Err(error) => return Err(read_error(&builder, start, &buf, error)),
+            };
+            match handle_event(&mut builder, &mut open, &mut saw_element, start, event)? {
                 EventOutcome::Eof => {
-                    return Err(builder.error(0, "document has no element"));
+                    return Err(builder.error(Place::offset(0), "document has no element"));
                 }
                 EventOutcome::Continue => {}
             }
@@ -225,6 +222,7 @@ impl<R: Read> StreamingReader<R> {
             reader,
             buf,
             builder,
+            position,
             open,
             saw_element,
             skeleton_len,
@@ -263,10 +261,11 @@ impl<R: Read> StreamingReader<R> {
         let mut record: Option<NodeId> = None;
         loop {
             self.buf.clear();
-            let event = self
-                .reader
-                .read_event_into(&mut self.buf)
-                .map_err(|e| read_error(&self.builder, e))?;
+            let start = Place::at(self.position.get());
+            let event = match self.reader.read_event_into(&mut self.buf) {
+                Ok(event) => event,
+                Err(error) => return Err(read_error(&self.builder, start, &self.buf, error)),
+            };
 
             // The very next `Start`/`Empty` seen while resting at the
             // document element's own depth is the next record — captured
@@ -283,11 +282,13 @@ impl<R: Read> StreamingReader<R> {
                 &mut self.builder,
                 &mut self.open,
                 &mut self.saw_element,
-                0,
+                start,
                 event,
             )? {
                 EventOutcome::Eof => {
-                    return Err(self.builder.error(0, "unclosed element at end of input"));
+                    return Err(self
+                        .builder
+                        .error(start, "unclosed element at end of input"));
                 }
                 EventOutcome::Continue => {}
             }
@@ -342,23 +343,25 @@ impl<R: Read> StreamingReader<R> {
     /// Call once [`StreamingReader::next_record`] has returned `None`.
     pub(crate) fn finish(&mut self) -> Result<()> {
         if self.open.len() != 1 {
-            return Err(self
-                .builder
-                .error(0, "record input must be consumed before the epilog"));
+            return Err(self.builder.error(
+                Place::offset(0),
+                "record input must be consumed before the epilog",
+            ));
         }
         let root = self.builder.doc.root;
         let root_children_len = self.builder.doc.nodes[root.0].children.len();
         loop {
             self.buf.clear();
-            let event = self
-                .reader
-                .read_event_into(&mut self.buf)
-                .map_err(|e| read_error(&self.builder, e))?;
+            let start = Place::at(self.position.get());
+            let event = match self.reader.read_event_into(&mut self.buf) {
+                Ok(event) => event,
+                Err(error) => return Err(read_error(&self.builder, start, &self.buf, error)),
+            };
             if let EventOutcome::Eof = handle_event(
                 &mut self.builder,
                 &mut self.open,
                 &mut self.saw_element,
-                0,
+                start,
                 event,
             )? {
                 break;
@@ -382,13 +385,28 @@ impl<R: Read> StreamingReader<R> {
     }
 }
 
-fn read_error(builder: &Builder<'_>, error: quick_xml::Error) -> crate::error::Error {
+/// The error for an event that could not be read. The event starts at `start`,
+/// and `buf` holds what was read of it.
+fn read_error(
+    builder: &Builder<'_>,
+    start: Place<'_>,
+    buf: &[u8],
+    error: quick_xml::Error,
+) -> Error {
     match error {
-        quick_xml::Error::Io(io) => crate::error::Error::Io {
+        quick_xml::Error::Io(io) => Error::Io {
             path: "<stream>".to_string(),
             source: std::io::Error::new(io.kind(), io.to_string()),
         },
-        other => builder.error(0, other.to_string()),
+        other => {
+            // Empty unless the event is not UTF-8.
+            let valid = buf
+                .utf8_chunks()
+                .next()
+                .filter(|chunk| !chunk.invalid().is_empty());
+            let before = valid.map_or("", |chunk| chunk.valid());
+            builder.error(start.inside("", before), other.to_string())
+        }
     }
 }
 

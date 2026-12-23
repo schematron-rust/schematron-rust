@@ -155,7 +155,7 @@
 <section class="section prose">
   <SectionHeading class="section-heading-start" eyebrow="Not planned" heading="Out of scope, on purpose" level={2} />
 
-  <WarningCallout label="Not planned">
+  <WarningCallout role="note" label="Not planned">
     <ul style="margin: 0;">
       <li>
         <strong>Compiling to XSLT.</strong> That is the reference

@@ -1,6 +1,12 @@
 //! The XML document tree: an arena of nodes with XPath 1.0 accessors.
 
-use super::node::{NodeData, NodeId, NodeKind, QName};
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use super::node::{NodeData, NodeId, NodeKind, QName, XML_NAMESPACE};
+
+/// The elements of one tree by the value of `id` or `xml:id`, in document order.
+type IdIndex = HashMap<String, Vec<NodeId>>;
 
 /// A parsed XML document, stored as an arena of nodes.
 ///
@@ -37,6 +43,18 @@ pub struct Document {
     /// Roots whose base URI differs from `base_uri`. Empty except while a
     /// `pattern/@documents` target shares the arena with the instance.
     root_bases: Vec<(NodeId, Option<String>)>,
+    /// The IDs in the primary tree, then in each of `extra_roots`, built when
+    /// `id()` first asks. A tree does not change once it is evaluated against,
+    /// except in streaming validation, which refuses `id()`.
+    ids: Vec<OnceLock<IdIndex>>,
+}
+
+/// The size of an arena at one moment, from [`Document::mark`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ArenaMark {
+    nodes: usize,
+    extra_roots: usize,
+    root_bases: usize,
 }
 
 /// The capacity hint of "no pre-sizing": a vector that grows on demand.
@@ -53,6 +71,7 @@ impl Document {
             base_uri: None,
             extra_roots: Vec::new(),
             root_bases: Vec::new(),
+            ids: vec![OnceLock::new()],
         }
     }
 
@@ -97,6 +116,42 @@ impl Document {
         current
     }
 
+    /// The elements, in the same tree as `node`, whose `id` or `xml:id` is
+    /// `value`, in document order.
+    ///
+    /// Looking through the tree on every call made a rule that follows
+    /// references quadratic, so the first call builds an index.
+    pub(crate) fn elements_by_id(&self, node: NodeId, value: &str) -> &[NodeId] {
+        let root = self.root_of(node);
+        // The primary tree's index comes first, and the others in order.
+        let mut trees = self.extra_roots.iter().zip(self.ids.iter().skip(1));
+        let index = trees
+            .find(|(&extra, _)| extra == root)
+            .map_or(&self.ids[0], |(_, index)| index);
+        index
+            .get_or_init(|| self.index_ids(root))
+            .get(value)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    fn index_ids(&self, root: NodeId) -> IdIndex {
+        let mut index = IdIndex::new();
+        for element in self.descendants_or_self(root) {
+            for &attribute in self.attributes(element) {
+                // With no DTD there is no attribute typed ID, so `id` and
+                // `xml:id` are what every DTD-less processor treats as one.
+                let is_id = self.name(attribute).is_some_and(|name| {
+                    name.local == "id" && matches!(name.uri.as_deref(), None | Some(XML_NAMESPACE))
+                });
+                if is_id {
+                    let value = self.value(attribute).to_string();
+                    index.entry(value).or_default().push(element);
+                }
+            }
+        }
+        index
+    }
+
     /// The roots of every document in this arena, primary first.
     #[must_use]
     pub fn roots(&self) -> Vec<NodeId> {
@@ -113,9 +168,13 @@ impl Document {
     /// XPath 1.0 leaves the relative order of nodes in different documents
     /// implementation-defined, requiring only that it be consistent.
     pub(crate) fn append_document(&mut self, other: &Document) -> NodeId {
-        let mut order = self.nodes.iter().map(|node| node.order).max().unwrap_or(0);
+        // Each tree's last order is on its root, so there is no need to read
+        // every node to number the next one.
+        let ends = self.roots().into_iter().map(|root| self.data(root));
+        let mut order = ends.map(|root| root.subtree_end).max().unwrap_or(0);
         let root = self.copy_from(other, other.root(), None, &mut order);
         self.extra_roots.push(root);
+        self.ids.push(OnceLock::new());
         // The copied tree needs its own subtree ranges and sibling positions.
         self.finalize_subtree(root);
         root
@@ -186,6 +245,23 @@ impl Document {
     /// Sets the base URI.
     pub fn set_base_uri(&mut self, uri: impl Into<String>) {
         self.base_uri = Some(uri.into());
+    }
+
+    /// Where this arena ends now, for [`Document::rewind`].
+    pub(crate) fn mark(&self) -> ArenaMark {
+        ArenaMark {
+            nodes: self.nodes.len(),
+            extra_roots: self.extra_roots.len(),
+            root_bases: self.root_bases.len(),
+        }
+    }
+
+    /// Removes every document appended since `mark`.
+    pub(crate) fn rewind(&mut self, mark: ArenaMark) {
+        self.nodes.truncate(mark.nodes);
+        self.extra_roots.truncate(mark.extra_roots);
+        self.ids.truncate(mark.extra_roots.saturating_add(1));
+        self.root_bases.truncate(mark.root_bases);
     }
 
     /// Gives the document rooted at `root` its own base URI.

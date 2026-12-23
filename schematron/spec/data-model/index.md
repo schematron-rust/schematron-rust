@@ -56,6 +56,9 @@ values of `@phase` are reserved:
   `defaultPhase` and the caller names no phase.
 - `#DEFAULT` — use the schema's `defaultPhase`, falling back to `#ALL`.
 
+An `active` may hold a note of text, `dir`, `emph` and `span`. It is checked, and
+is not kept in the model.
+
 Rust: `Phase { id, actives: Vec<String>, lets, paragraphs }` — each `actives`
 entry is the referenced pattern's `id`, not a wrapper type.
 
@@ -104,7 +107,7 @@ Rust: `Pattern { id, is_abstract, is_a, documents, title, lets, rules, params, p
 <param name="..." value="..."/>
 ```
 
-Both attributes required. Inside an instance pattern, every occurrence of
+Both attributes required, and each name once. Inside an instance pattern, every occurrence of
 `$name` in the abstract pattern's `@context`, `@test`, `@select`, `@value`,
 and `@subject` attributes is replaced by `value` textually. See
 [parsing/](../parsing/index.md) for the exact substitution rule.
@@ -115,7 +118,7 @@ Rust: `Param { name, value }`
 
 ```text
 <rule context? id? abstract? flag? role? subject?>
-  let*, (assert | report | extends)*
+  let*, (assert | report | extends | p)*
 </rule>
 ```
 
@@ -127,7 +130,9 @@ Rust: `Param { name, value }`
 | `role` | Free-form label describing the rule's role |
 | `subject` | XPath naming the node the rule is *about*, when that differs from the context node |
 
-Rust: `Rule { context, id, is_abstract, flag, role, subject, lets, assertions, extends }`
+Rust: `Rule { context, id, is_abstract, flag, role, subject, lets, body, paragraphs }`,
+where `body` holds the `RuleChild::{Assertion, Extends}` in document order. The
+paragraphs of an abstract rule are not copied into a rule that extends it.
 
 ## `assert` and `report` — the assertions
 
@@ -174,9 +179,10 @@ Binds an XPath variable visible to all expressions in the enclosing scope and
 below. Scopes, outermost first: `schema` → `phase` → `pattern` → `rule`. An
 inner binding shadows an outer one of the same name.
 
-Schema-level and phase-level `let` values are evaluated against the document
-root. Pattern-level and rule-level `let` values are evaluated against the
-context node of the firing rule.
+Schema-level, phase-level and pattern-level `let` values are evaluated once,
+against the document root; for a pattern with `@documents`, that is the root of
+each target document. Rule-level `let` values are evaluated against the context
+node of the firing rule. See [validation/](../validation/index.md#variable-scoping).
 
 Rust: `Let { name, value: LetValue::{Expression(String), Nodes(Vec<Content>)} }`
 

@@ -1,26 +1,30 @@
 ---
 name: schematron-rust-maintainer-skill
-description: Work on the schematron-rust repository itself — the schematron crate (pure Rust ISO/IEC 19757-3 Schematron validator) and its companion website. Covers the spec-first workflow, the four-command gate every change must pass, the invariants that must never break, task recipes for common changes (add an XPath function, add a lint, fix a fuzz crash, bump MSRV, release), and repository/testing conventions. Use when the user asks to implement a feature, fix a bug, add or change XPath/Schematron behavior, add a lint, review an invariant, or otherwise change code, tests, or spec/ in this repository.
+description: Work on the schematron-rust repository itself — the four crates of the pure Rust ISO/IEC 19757-3 Schematron validator, and the companion website. Covers the spec-first workflow, the four-command gate every change must pass, the invariants that must never break, task recipes for common changes (add an XPath function, add a lint, fix a fuzz crash, bump MSRV, release), and repository/testing conventions. Use when the user asks to implement a feature, fix a bug, add or change XPath/Schematron behavior, add a lint, review an invariant, or otherwise change code, tests, or spec/ in this repository.
 ---
 
 # Maintaining schematron-rust
 
-You're changing **this repository's own source** — the `schematron` crate,
-its website, or the repository-level `spec/`. If the user instead wants help
+You're changing **this repository's own source** — its four crates, its
+website, or the repository-level `spec/`. If the user instead wants help
 *using* Schematron or the crate as a dependency, use `schematron-skill`.
 
 ## Repository shape
 
-A monorepo of two peers, plus repository-level governance:
+A monorepo of four crates and a website, plus repository-level governance:
 
 | Path | What it is |
 |---|---|
-| `schematron/` | The crate: pure Rust ISO/IEC 19757-3 Schematron — own XML parser, own XPath engine, own validator. `#![forbid(unsafe_code)]`. No `libxml2`, no XSLT processor, no C toolchain, no FFI. |
+| `schematron-core/` | The code: pure Rust ISO/IEC 19757-3 Schematron — own XML parser, own XPath engine, own validator — with its `tests/`, `benches/` and `fuzz/`. `#![forbid(unsafe_code)]`. No `libxml2`, no XSLT processor, no C toolchain, no FFI. |
+| `schematron/` | The crate people install: a thin wrapper that selects features, with `spec/`, `agents/`, `examples/`, `CHANGELOG.md` and the documentation audit. |
+| `schematron-cli/` | The `schematron` command. |
+| `schematron-fake/` | Fake data generation, behind `schematron fake`. |
 | `schematron-rust.github.io/` | The public site, a SvelteKit project deployed to GitHub Pages; see its own `AGENTS.md`. |
 | `spec/` (repo root) | Normative for the **repository**: governance, funding, publishing policy — not XPath semantics. |
-| `schematron/spec/` | Normative for the **crate**: every behavior. If code and spec disagree, that's a defect in one of them — decide which, fix it, say which you changed. |
+| `schematron/spec/` | Normative for the **crates**: every behavior. If code and spec disagree, that's a defect in one of them — decide which, fix it, say which you changed. |
 
-Almost all work is in `schematron/`. Its own guide is authoritative and more
+Almost all code changes are in `schematron-core/`, with their specification in
+`schematron/spec/`. The guide in `schematron/` is authoritative and more
 specific than anything here or in the root `CONTRIBUTING.md`:
 **read `schematron/AGENTS.md` before changing code** (`schematron/CLAUDE.md`
 just points to it — don't duplicate it, and don't trust a copy of it that
@@ -29,9 +33,9 @@ disagree).
 
 ## Repo-level tooling
 
-There is no root Cargo workspace; `cargo` runs inside a crate directory (currently `0.23.0`, MSRV 1.98, all four alike). The code, `fuzz/` and `benches/` are in `schematron-core/`; `schematron/` is the feature-flag wrapper holding `spec/`, `examples/` and `CHANGELOG.md`; `schematron-cli/` and `schematron-fake/` sit on the core. Root `Makefile` targets: `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, `install-hooks`, `test-coverage`, `ci-minimum-supported-rust-version`,
+There is no root Cargo workspace; `cargo` runs inside a crate directory (currently `0.24.0`, MSRV 1.98, all four alike). The code, `fuzz/` and `benches/` are in `schematron-core/`; `schematron/` is the feature-flag wrapper holding `spec/`, `examples/` and `CHANGELOG.md`; `schematron-cli/` and `schematron-fake/` sit on the core. Root `Makefile` targets: `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, `install-hooks`, `test-coverage`, `ci-minimum-supported-rust-version`,
 `test-benchmarks`, `github-pages` / `publish` (push the site subtree). Scripts in `bin/`: `ci-local`, `ci-changes`, `install-hooks`, `test-ci-local`, `make-ci-minimum-supported-rust-version`,
-`make-github-pages`, `test-benchmarks`, `test-coverage`, `test-packaged-features`, plus `.githooks/pre-push` (4-mirror stamp deduplication). Repo-level `spec/` holds governance and policy
+`make-github-pages`, `test-benchmarks`, `test-coverage`, `test-packaged-features`, `test-wasm`, `check-release` (run before `cargo publish`), `homebrew-formula`, `winget-manifest`, plus `.githooks/pre-push` (4-mirror stamp deduplication). Repo-level `spec/` holds governance and policy
 (`release-process`, `trusted-publishing`, `rust-msrv-n-minus-2`, `rust-checked-arithmetic`, `dependabot`, `agent-skills`, `tests`, ...); CI is in
 `.github/workflows/`. Plan and backlog: `plan.md`, `tasks.md`. Governance/contribution: `MAINTAINERS.md`, `CONTRIBUTING.md`, `SECURITY.md`,
 `AI_STATEMENT.md`.
@@ -47,13 +51,12 @@ There is no root Cargo workspace; `cargo` runs inside a crate directory (current
 
 ## The gate — every change, no exceptions
 
-Run from `schematron/`:
+Run from the repository root, because the code is not in `schematron/`:
 
 ```sh
-cargo test --all-features                     # unit, integration, corpus, CLI, docs
-cargo clippy --all-targets --all-features -- -D warnings
-cargo doc --no-deps --all-features            # must be warning-free
-cargo +1.98 test --all-features               # the MSRV boundary
+bin/ci-local --fast                      # all four crates: format, lints, tests, docs
+make test-coverage                       # 100% of the core, 99% of lines of the rest
+make ci-minimum-supported-rust-version   # the MSRV boundary, Rust 1.98
 ```
 
 Do not report a change as done on a partial run. If a gate fails for a
@@ -62,8 +65,7 @@ as complete or work around it silently.
 
 All integration tests are one binary: a new `tests/*.rs` file needs a `mod`
 line in `tests/main.rs`. CI also type-checks the fuzz crate
-(`cargo check --locked --bins --manifest-path fuzz/Cargo.toml`) and enforces
-exact coverage with `cargo llvm-cov` (`make test-coverage`).
+(`cargo check --locked --bins --manifest-path fuzz/Cargo.toml`).
 
 Slower, run when relevant: `cargo bench` (criterion), `cargo +nightly fuzz
 run <target> -- -max_total_time=60`, and the differential suite against the
@@ -138,20 +140,20 @@ in an otherwise directed practice.
 
 `schematron/agents/testing.md` covers the layers and which to reach for.
 The one most contributors miss: a new Schematron **semantics** test is
-almost always a corpus case under `schematron/tests/corpus/` — one
+almost always a corpus case under `schematron-core/tests/corpus/` — one
 directory, three files (schema, document, expected report), no Rust — not a
 new `#[test]` function. Reach for Rust tests for engine internals (XPath
 evaluation, parsing, lexing) instead.
 
 ## Where facts live (don't duplicate a fact across two places)
 
-Enforced by `tests/docs.rs` and `tests/cli.rs` (run as `--test main`) — if you add a fact that
+Enforced by `schematron/tests/docs.rs` and `schematron-cli/tests/cli.rs` (run as `--test main`) — if you add a fact that
 exists in two places, add a test tying them together, the way these already
 are:
 
 | Fact | Lives in | Enforced by |
 |---|---|---|
-| MSRV | `Cargo.toml` | `the_msrv_spec_agrees_with_cargo_toml` |
+| MSRV | the four `Cargo.toml` files | `every_crate_has_the_same_version_and_msrv`, `the_msrv_spec_agrees_with_cargo_toml` |
 | CLI flags | `schematron-cli/src/lib.rs` | `every_cli_flag_is_documented_and_every_documented_flag_exists` |
 | Exit codes | `schematron-cli/src/lib.rs` | `every_documented_exit_code_is_described_consistently` |
 | XPath functions (1.0/2.0/3.0) | `schematron-core/src/xpath/functions.rs` | `the_xpath_function_list_in_the_spec_matches_the_engine` and its `_two_`/`_three_` counterparts |

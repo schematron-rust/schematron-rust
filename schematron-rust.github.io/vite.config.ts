@@ -10,9 +10,11 @@ export default defineConfig({
       adapter: adapter({
         pages: 'build',
         assets: 'build',
-        fallback: '404.html',
         strict: true
       }),
+      // src/routes/404/ is served at any address that does not exist, at any
+      // depth, so its links to scripts and styles must start at the root.
+      paths: { relative: false },
       // Every page is prerendered, so SvelteKit writes this policy into each
       // page as a <meta http-equiv> tag and adds a hash for the inline script
       // it emits to start the app. The theme bootstrap is a file

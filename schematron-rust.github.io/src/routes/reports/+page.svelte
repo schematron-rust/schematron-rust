@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Table, Alert, InsetText, InformationCallout, WarningCallout, Separator, CallToAction, SectionHeading, CodeBlock, TableHead, TableBody, TableRow, TableTH, TableTD } from '@lilydesignsystem/svelte-headless';
+  import { Table, ScrollArea, Alert, InsetText, InformationCallout, WarningCallout, Separator, CallToAction, SectionHeading, TableHead, TableBody, TableRow, TableTH, TableTD } from '@lilydesignsystem/svelte-headless';
+  import CodeBlock from '#lib/CodeBlock.svelte';
   import { specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -129,7 +130,7 @@ schematron -s rules.sch -f json data.xml`}</code></CodeBlock>
   </svrl:failed-assert>
 </svrl:schematron-output>`}</code></CodeBlock>
 
-    <WarningCallout label="SVRL is flat, not nested">
+    <WarningCallout role="note" label="SVRL is flat, not nested">
       <p>
         <code>active-pattern</code>, <code>fired-rule</code>,
         <code>failed-assert</code> and <code>successful-report</code> are all
@@ -148,7 +149,7 @@ schematron -s rules.sch -f json data.xml`}</code></CodeBlock>
     </WarningCallout>
   </div>
 
-  <div class="table-scroll">
+  <ScrollArea class="table-scroll" label="SVRL elements and when they are emitted, scrollable">
     <Table label="SVRL elements and when they are emitted">
       <TableHead>
         <TableRow>
@@ -165,7 +166,7 @@ schematron -s rules.sch -f json data.xml`}</code></CodeBlock>
         {/each}
       </TableBody>
     </Table>
-  </div>
+  </ScrollArea>
 
   <div class="prose prose-wide">
     <p>

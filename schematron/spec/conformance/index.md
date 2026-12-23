@@ -68,7 +68,7 @@ reporting an unknown function.
 | abstract rules (`rule/@abstract` + `extends`) | Full |
 | `title`, `p`, `emph`, `span`, `dir` | Full |
 | `value-of`, `name` | Full |
-| `extends rule="ID"` | Full, including transitive extension |
+| `extends rule="ID"` | Full, including transitive extension and an abstract rule in another pattern |
 | `extends href="URI"` | Full, including fragment identifiers |
 | `include`/`extends` `href="U#id"` | Full — `@id` or `@xml:id`, no DTD needed |
 | XPath `document(uri)` | Full, including cross-document node-sets — see [xpath/](../xpath/index.md) |
@@ -125,9 +125,12 @@ Number-to-string conversion follows XPath 1.0's format, not Rust's `Display`.
 |---|---|---|
 | Include depth | 64, configurable | Cycles and expansion blow-up |
 | Expanded schema XML nodes (`include` / `extends href`) | 100,000 | DAG expansion blow-up across branching includes |
+| Text that includes add to the schema | 64 MiB | One long text included many times |
 | Expanded schema element nesting | 1024 | Stack exhaustion; the limit on one file multiplies across includes |
 | `extends` chain depth | 64 | Cycles and expansion blow-up |
-| Expanded rule items (`extends rule`) | 100,000 | DAG expansion blow-up across branching abstract rules |
+| Items copied from abstract rules and patterns (`extends rule`, `is-a`), whole schema | 100,000 | DAG expansion blow-up across branching abstract rules, and many rules or patterns that each copy a large one |
+| Text of those copied items, whole schema | 16 MiB | One long message or label copied many times |
+| Expressions that `param` values were substituted in, whole schema | 4 MiB | One long parameter repeated in an expression; parsing takes up to 100 times the memory of the text |
 | XPath sub-expression nesting | 32 | Stack exhaustion on hostile input. The length of a chain of one operator (`a + b + c …`, `a or b or …`) is not nested depth and is not limited; a chain counts a constant number of levels plus the nesting inside its operands |
 | XPath 3.0 inline function call depth | 64 | Stack exhaustion from recursive closures |
 | XPath 3.0 closures capturing one another | 512 levels | Stack exhaustion when the last of a chain is dropped |
@@ -140,6 +143,10 @@ Number-to-string conversion follows XPath 1.0's format, not Rust's `Display`.
 | XML namespace nodes | 1,000,000, plus one per byte of the document | Declarations times elements, from a short document |
 | Include, `@documents`, and `document()` fetches | Resolver-controlled | Disk and network access is opt-in, never implicit |
 | `document()` loading passes | 8 | A schema deriving each URI from the document it just loaded |
+
+**Copied items** are rules, assertions, variables and `extends` elements, counted
+each time an abstract rule or pattern is copied. What the schema writes out in
+full is not counted.
 
 **String bytes** are counted each time a string is placed into a sequence, so a
 string kept by two nested constructs counts twice. A fold carries only its
@@ -219,18 +226,9 @@ expression results. It does not measure agreement over entire schemas.
 
 ## Known defects
 
-Found by the 2026-12-22 audit and not yet fixed. These are defects, not
-decisions: each entry goes when its fix lands. The
-[task list](../../../tasks.md#audit-2026-12-22) has the acceptance checks.
-
-| ID | Until it is fixed |
-|---|---|
-| E06–E08 | Under XPath 2.0 and 3.0, `data(@a) = 1` compares as strings, and some conversions, empty operands and aggregates give `NaN`. |
-| E09 | `\w` matches `_`, and some regular expression syntax outside XML Schema is accepted. |
-| E10–E12 | The cap on expanded rule items applies to each rule, not the schema. Many `pattern/@documents` targets, or deep namespace redeclaration, take quadratic time. |
-| E13 | `extends rule` finds an abstract rule only in the same pattern. |
-| E14 | `<p>` inside `<rule>`, and rich text inside `<active>`, are refused. |
-| E15 | A schema whose patterns are all abstract passes every document. |
+None in the validator. The open work of the 2026-12-22 audit, on the command
+line, fake data, tests and project settings, is in the
+[task list](../../../tasks.md#audit-2026-12-22).
 
 ## Known divergences
 

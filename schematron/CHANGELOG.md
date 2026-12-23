@@ -3,6 +3,84 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## 0.24.0 - 2026-12-23
+
+More fixes from the 2026-12-22 audit. **The first ten can change the result of
+an existing schema, or stop one from compiling.** The first seven of those affect
+only `xslt2` and `xslt3` schemas.
+
+- **`sum()`, `avg()`, `min()` and `max()` refuse a value that is not a number**,
+  such as an empty attribute, with an error that names it. They gave `NaN`. To
+  skip such values, write `sum(@qty[. castable as xs:double])`. `min()` and
+  `max()` now also work on strings, booleans, dates and times, and all four work
+  on durations.
+- **Arithmetic on a missing value gives nothing instead of `NaN`**, so
+  `(@missing + 1) != 5` is false. It was true. `-`, `abs()`, `floor()`,
+  `ceiling()` and `round()` do the same.
+- **Atomized values compare with numbers as numbers**: `data(@n) = 1` is true for
+  `n="1.0"`. `1e3`, `+5` and `INF` are read as numbers, and
+  `number(xs:boolean('true'))` is 1.
+- **`\w` no longer matches `_` in regular expressions**, and matches symbols
+  such as `+`, as XML Schema defines it. `\W` is the reverse. Write `[\w_]` to
+  accept an underscore.
+- **Regular expression syntax that only Rust defines is an error**: `(?i)`, named
+  groups, `\b`, `\x41`, `{,3}`, script names such as `\p{Greek}`, and escapes
+  XML Schema does not list, such as `\/`. `\p{IsGreek}` is refused too: it names
+  a block, and matched the script.
+- **Arithmetic on a date or a duration that has no meaning is an error**, as in
+  `xs:date(@d) * 2` or `round()` of a duration. It gave `NaN`.
+- **Seconds are decimals, and dates and times cast to each other.** `PT0.1S` plus
+  `PT0.2S` equals `PT0.3S`. A dateTime casts to a date or a time, and a date to a
+  dateTime, as in `xs:date(xs:dateTime(@t))`; `castable as` said they could not. A
+  no-break space around a date makes it invalid, and `element(p:*)` is a syntax
+  error instead of matching nothing.
+- **A schema whose patterns are all abstract is refused.** It checked nothing and
+  passed every document. `--lint` reports an abstract pattern that nothing uses.
+- **Two more mistakes in a schema are refused**: a `<param>` name given twice, of
+  which the last won, and a syntax error in an abstract rule that nothing extends.
+- **`href` is read as a URI reference**: `my%20rules.sch` is the file
+  `my rules.sch`. For a file whose name holds `%20` itself, write `%2520`. This
+  applies to `include`, `extends`, `pattern/@documents` and `document()`.
+- **With several documents, one that cannot be checked no longer stops the
+  command.** The others are still validated and reported, and the exit code is the
+  highest that applies: 4, then 3, then 1. Messages name the document.
+- `union`, `intersect`, `except` and `idiv` work under `xslt2` and `xslt3`.
+  They were syntax errors. `BinaryOp` has three new variants.
+- `--flag` says on standard error how many failed assertions it left out because
+  they have no flag. `--flag error` can exit 0 when one of those fails.
+- `<extends rule="…"/>` finds an abstract rule in another pattern. `<p>` is
+  allowed in a rule, and text in `<active>`. `schema::Rule` has a new
+  `paragraphs` field.
+- The limit of 100,000 items copied from abstract rules now covers the whole
+  schema, and counts copies of abstract patterns. It restarted for each rule,
+  so a schema of a few kilobytes could use close to a gigabyte. The text that
+  abstractions and includes copy is limited too, to 16 MiB and 64 MiB.
+- `schematron fake` satisfies more schemas: those that cast a value, as in
+  `xs:date(@d)`, which ended in exit code 3, and those with contexts such as
+  `line/@qty` and `Q{uri}name`. When every attempt raises an error, the exit
+  code is 1. It also follows `let` variables, `some` and `every`, and rules on
+  `/`, which it could not build a document for. The same seed gives a different
+  document than before for some schemas.
+- An included library is read and parsed once, not once for each fragment.
+- An XML error is reported at its own line and column: an illegal character where
+  it stands, and an attribute's error at the attribute. Both were given the start
+  of the text or element around them, and `--stream` gave its end. Columns count
+  characters, not bytes, and text that is not valid UTF-8 has a position too.
+- `DirectoryResolver` gives one message for a missing file and a refused one. The
+  two messages told which files exist outside its root.
+- Validation works on `wasm32-unknown-unknown`, WebAssembly in a browser. Every
+  run panicked there, because it read the system clock. `current-date()` and its
+  companions need `ValidateOptions::with_current_time` on that target.
+- The command no longer panics when nothing reads its standard error, nor
+  `schematron fake` on a very large `string-length()` limit.
+- Three kinds of XPath operation take linear time over a document instead of quadratic:
+  `id()`; a step with a number as its first predicate, such as
+  `following-sibling::*[1]`; and comparing two node-sets with `=`, `!=`, `<` or `>`.
+  Evaluating `id(@ref)` on each of 4,000 elements is over 200 times faster.
+- Validating many `pattern/@documents` targets, and parsing XML that declares
+  the same namespaces at every level, take linear time instead of quadratic. A
+  target named more than once is loaded once.
+
 ## 0.23.0 - 2026-12-23
 
 Fixes from the 2026-12-22 audit. **Three of these can change the result of an

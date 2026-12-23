@@ -393,14 +393,15 @@ cargo run --example xpath_engine         # the XPath engine on its own
 
 ## Development
 
+From the root of the repository, whose code is in `schematron-core`:
+
 ```sh
-cargo test --all-features                                   # everything
-cargo clippy --all-targets --all-features -- -D warnings    # pedantic, and clean
-cargo doc --no-deps --all-features                          # warning-free
-cargo +1.98 test --all-features                             # the MSRV boundary
+bin/ci-local --fast                      # all four crates: format, lints, tests, docs
+make test-coverage                       # 100% of the core, 99% of lines of the rest
+make ci-minimum-supported-rust-version   # the MSRV boundary, Rust 1.98
 ```
 
-Slower, run when relevant: `cargo bench`, and
+Slower, run in `schematron-core` when relevant: `cargo bench`, and
 `cargo +nightly fuzz run fuzz_validate` (needs `cargo-fuzz`).
 
 The conformance suite lives in `tests/corpus/`. Each case is a directory

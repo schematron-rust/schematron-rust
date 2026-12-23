@@ -11,6 +11,9 @@
 //! of each version is implemented and about where a schema still evaluates
 //! with an earlier version's semantics.
 
+use super::eval::parse_xsd_double;
+use super::value::parse_number;
+
 /// The XPath version an expression is evaluated as.
 ///
 /// Ordered: `V1 < V2 < V3`, because XPath 3.0 is a superset of 2.0 the way
@@ -52,6 +55,18 @@ impl XPathVersion {
     #[must_use]
     pub const fn is_v3(self) -> bool {
         matches!(self, XPathVersion::V3)
+    }
+
+    /// The number `text` is in this version, or `NaN`.
+    ///
+    /// XPath 1.0 has its own form. From 2.0 on it is the `xs:double` of XML
+    /// Schema, which also allows an exponent, a leading `+`, and `INF`.
+    pub(super) fn number(self, text: &str) -> f64 {
+        if self.is_v2() {
+            parse_xsd_double(text).unwrap_or(f64::NAN)
+        } else {
+            parse_number(text)
+        }
     }
 
     /// A human-readable name, for error messages.

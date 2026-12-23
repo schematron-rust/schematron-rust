@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::expand::expand;
+use super::expand::{expand, Expansion, LocatedRule};
 use super::include::resolve_includes;
 use super::model::{Assertion, Content, Let, LetValue, Pattern, QueryBinding, Rule, SchemaModel};
 use super::parse::parse_schema;
@@ -164,6 +164,8 @@ pub struct Schema {
     /// fail immediately, naming the reason, rather than partway through a
     /// large document. See `spec/streaming/`.
     pub(crate) streaming_ineligible_reason: Option<String>,
+    /// What the linter needs to know about the abstractions that are gone.
+    pub(crate) expansion: Expansion,
 }
 
 impl Schema {
@@ -232,7 +234,9 @@ impl Schema {
         }
 
         let version = model.query_binding.version();
-        expand(&mut model)?;
+        let has_parameters = model.patterns.iter().any(|pattern| pattern.is_abstract);
+        let mut expansion = expand(&mut model)?;
+        let unused_rules = std::mem::take(&mut expansion.unused_rules);
 
         let mut namespaces = Namespaces::new();
         for ns in &model.namespaces {
@@ -247,9 +251,11 @@ impl Schema {
             version,
             uses_document_function: false,
             streaming_ineligible_reason: None,
+            expansion,
         };
         schema.streaming_ineligible_reason = streaming_ineligibility_reason(&schema);
         schema.compile_expressions()?;
+        check_unused_rules(&unused_rules, has_parameters)?;
         schema.check_references()?;
         schema.uses_document_function = schema.expressions.values().any(calls_document_function);
         Ok(schema)
@@ -545,12 +551,11 @@ impl Schema {
     }
 
     fn compile_one(&self, source: &str, location: &str) -> Result<Expr> {
-        let (expr, used_doubled_quote) =
-            crate::xpath::parse_with_flags(source).map_err(|error| {
-                Error::xpath_syntax(location, source, error.position, error.message)
-            })?;
-        if used_doubled_quote {
-            self.require_v2("a doubled quote in a string literal", source, location)?;
+        let (expr, v2_spelling) = crate::xpath::parse_with_flags(source).map_err(|error| {
+            Error::xpath_syntax(location, source, error.position, error.message)
+        })?;
+        if let Some(spelling) = v2_spelling {
+            self.require_v2(spelling, source, location)?;
         }
         self.check_expression(&expr, source, location)?;
         Ok(expr)
@@ -844,6 +849,12 @@ impl Schema {
                 source,
                 location,
             )?;
+        }
+        if matches!(
+            op,
+            BinaryOp::IntegerDivide | BinaryOp::Intersect | BinaryOp::Except
+        ) {
+            self.require_v2(&format!("the `{}` operator", op.as_str()), source, location)?;
         }
         if op.is_string_concat() {
             self.require_v3("the `||` string concatenation operator", source, location)?;
@@ -1160,11 +1171,38 @@ fn collect_let(binding: &Let, location: &str, work: &mut Vec<(String, String, bo
     }
 }
 
-fn collect_pattern(pattern: &Pattern, index: usize, work: &mut Vec<(String, String, bool)>) {
-    let location = pattern.id.as_ref().map_or_else(
+/// Refuses a syntax error in an abstract rule that no rule extends.
+///
+/// Only syntax is checked. The variables, prefixes and functions such a rule
+/// names may belong to a schema that shares this library and does extend it.
+/// With `has_parameters`, a `$name` may be a parameter of an abstract pattern,
+/// which can stand for any text.
+fn check_unused_rules(rules: &[LocatedRule], has_parameters: bool) -> Result<()> {
+    let mut work = Vec::new();
+    for (location, rule) in rules {
+        collect_rule(rule, location, &mut work);
+    }
+    for (source, location, _) in work {
+        if has_parameters && source.contains('$') {
+            continue;
+        }
+        crate::xpath::parse(&source).map_err(|error| {
+            Error::xpath_syntax(&location, &source, error.position, error.message)
+        })?;
+    }
+    Ok(())
+}
+
+/// Where a pattern is, for a message.
+pub(super) fn pattern_location(pattern: &Pattern, index: usize) -> String {
+    pattern.id.as_ref().map_or_else(
         || format!("pattern[{}]", index + 1),
         |id| format!("pattern[@id='{id}']"),
-    );
+    )
+}
+
+fn collect_pattern(pattern: &Pattern, index: usize, work: &mut Vec<(String, String, bool)>) {
+    let location = pattern_location(pattern, index);
     if let Some(documents) = &pattern.documents {
         work.push((documents.clone(), format!("{location}/@documents"), false));
     }
@@ -1177,9 +1215,10 @@ fn collect_pattern(pattern: &Pattern, index: usize, work: &mut Vec<(String, Stri
 }
 
 fn collect_rule(rule: &Rule, pattern_location: &str, work: &mut Vec<(String, String, bool)>) {
-    let location = match &rule.context {
-        Some(context) => format!("{pattern_location}/rule[@context='{context}']"),
-        None => format!("{pattern_location}/rule"),
+    let location = match (&rule.context, &rule.id) {
+        (Some(context), _) => format!("{pattern_location}/rule[@context='{context}']"),
+        (None, Some(id)) => format!("{pattern_location}/rule[@id='{id}']"),
+        (None, None) => format!("{pattern_location}/rule"),
     };
     if let Some(context) = &rule.context {
         work.push((context.clone(), format!("{location}/@context"), true));

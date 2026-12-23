@@ -13,7 +13,7 @@ The code is in [`schematron-core/`](../../../schematron-core/): paths below that
 | Document tests | `tests/documents.rs` | `document()`, cross-document node-sets, and the loading passes |
 | Corpus tests | `tests/corpus/` | `.sch` + `.xml` + expected `.svrl` triples |
 | Doc tests | rustdoc examples | Every public item's example actually runs |
-| CLI tests | `tests/cli.rs` | Arguments, exit codes, output formats |
+| CLI tests | `../schematron-cli/tests/cli.rs` | Arguments, exit codes, output formats |
 | Fuzz targets | `fuzz/` | Crash and panic freedom on hostile input |
 | Differential | `tests/differential.rs` | Agreement with the ISO reference implementation |
 | XPath reference | `tests/xpath_reference.rs` | Selected XPath 2.0 and 3.0 expression results against Saxon-HE |
@@ -24,9 +24,11 @@ Assertions use the `assertables` crate, matching the house style of the
 sibling SixArm crates.
 
 Coverage is a regression gate, not a substitute for the semantic layers
-above. The complete all-feature suite must cover every function and every
-merged executable Rust source region. CI and `make test-coverage` both run
-`bin/test-coverage` and require exact (100%) source coverage. Tests added to
+above. The complete all-feature suite of `schematron-core` must cover every
+function and every merged executable Rust source region. The suites of
+`schematron-fake`, `schematron-cli` and `schematron` must cover 99% of their
+own crate's lines. CI and `make test-coverage` both run `bin/test-coverage`,
+which measures all four. Tests added to
 preserve the threshold must assert observable behaviour or an invariant
 rather than merely execute a line.
 
@@ -73,6 +75,7 @@ what each pins down follow.
 | `let-shadowing` | Innermost binding wins across all scopes |
 | `abstract-patterns` | `is-a` and `param`, including `$x` inside a string literal |
 | `abstract-rules` | `extends`, transitive, spliced at its own position |
+| `abstract-rules-elsewhere` | `extends` of an abstract rule in an earlier or a later pattern, and `p` in a rule |
 | `include-fragment` | `include href="…#id"` splices the element; `extends href` splices its children |
 | `node-set-boolean-comparison` | A node-set against a boolean converts rather than iterating, per XPath 1.0 section 3.4 |
 | `following-axis-from-attribute` | `following` taken from an attribute node — a documented divergence from the reference |
@@ -392,9 +395,9 @@ re-measure if a future change needs to ask the same question again.
 
 | File | Measures |
 |---|---|
-| `bench_xml_parse` | Parsing 10 / 1 000 / 100 000 elements; deep nesting; string values; document order |
-| `bench_xpath` | Compiling expressions, evaluating them, and each axis separately |
-| `bench_validate` | Schema compilation, end-to-end validation, compile-once-validate-many, fired-rule recording, and report rendering |
+| `bench_xml_parse` | Parsing 10 / 1 000 / 100 000 elements; deep nesting; namespaces declared again at every level; string values; document order |
+| `bench_xpath` | Compiling expressions, evaluating them, each axis separately, and operations that must stay linear when run on every node |
+| `bench_validate` | Schema compilation, end-to-end validation, compile-once-validate-many, fired-rule recording, report rendering, and many `pattern/@documents` targets |
 | `bench_streaming` | Streaming vs. full validation throughput over a growing record count; see below for what it does *not* measure |
 
 ```sh
@@ -475,17 +478,21 @@ Linux, macOS and Windows CI run the locked all-feature suite. The CLI file
 encoding test uses a Unicode directory with spaces and checks identical
 SVRL for UTF-8 and BOM-marked UTF-16 in either byte order.
 
-From the monorepo root, `python3 bin/test-packaged-features` builds the
-crate archive, extracts it, and validates a packaged example from a fresh
-downstream application. It checks default, minimal, serde-only and CLI-only
-features, plus the default and CLI-only binaries.
+From the monorepo root, `python3 bin/test-packaged-features` copies the files
+that each crate's package holds, and validates an example from a fresh
+downstream application of `schematron`. It checks no features, `serde`, `cli`,
+`fake`, and all three, and the command that `schematron` and `schematron-cli`
+install, with and without `serde`. Only `schematron-core` is archived for real:
+the archives of the others need a published version of the crates below them.
 
-Open work ([E20, E21](../../../tasks.md#audit-2026-12-22)): since the split into
-four crates, that script packages only `schematron-core`, so the CLI-only
-features and the binaries are not tested from an archive. The coverage gate also
-covers only `schematron-core`.
+`python3 bin/test-wasm` runs a validation on `wasm32-unknown-unknown` in Node.js,
+where there is neither a clock nor threads.
 
 ## Commands
+
+Run these in `schematron-core/`, which holds the code. The documentation audit is
+in `schematron/tests/` and the command's tests in `schematron-cli/tests/`;
+`bin/ci-local --fast`, from the repository root, covers all four crates.
 
 ```sh
 cargo test                        # unit + integration + corpus + doc tests
@@ -494,7 +501,7 @@ cargo clippy --all-targets -- -D warnings
 cargo doc --no-deps               # must be warning-free
 cargo bench
 cargo +nightly fuzz run fuzz_validate
-cargo +1.98 test --all-features   # the MSRV boundary; see rust-msrv-n-minus-2.md
+cargo +1.98 test --all-features   # the MSRV boundary; see ../rust-msrv-n-minus-2/
 ```
 
 The last one has to run on the boundary toolchain itself. Testing on a newer

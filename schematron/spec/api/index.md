@@ -89,7 +89,8 @@ against the including document, and refuses `http:` and `https:` URIs — the
 library never reaches the network on your behalf. `DirectoryResolver` reads
 local files confined to a single canonicalized root directory, refusing `../`
 traversal, absolute paths, and symlinks that escape that root (recommended for
-untrusted schemas or documents). `MemoryResolver` serves from a map, for
+untrusted schemas or documents). It gives one message for a missing file and a
+refused one, so a schema cannot ask which files exist outside the root. `MemoryResolver` serves from a map, for
 embedding a schema and its includes in a binary, and for tests. Implementing
 your own is one method.
 
@@ -107,8 +108,8 @@ byte order. Relative references retain their including file as the base.
 | `max_failures` | none | Stop after N failed assertions (must be at least 1; 0 is rejected as `Error::InvalidOption`) |
 | `failure_flags` | empty | When not empty, only failed assertions whose effective flag (the assertion's own, or else its rule's) is in the list count toward `max_failures`. Other findings are still reported. |
 | `record_fired_rules` | `true` | Set false to skip bookkeeping for rules that found nothing |
-| `parallel_patterns` | `false` | Evaluate patterns on separate threads; the report is unchanged. See [validation/](../validation/index.md) |
-| `current_time` | system clock, read once | The instant `current-date()` reports. Set it to make a run with date rules reproducible |
+| `parallel_patterns` | `false` | Evaluate patterns on separate threads; the report is unchanged. Ignored on `wasm32-unknown-unknown`, which has none. See [validation/](../validation/index.md) |
+| `current_time` | system clock, read once | The instant `current-date()` reports. Set it to make a run with date rules reproducible, and for date rules on `wasm32-unknown-unknown`, which has no clock |
 | `implicit_timezone` | UTC | The timezone a date with no offset is read as being in. See [xpath2/](../xpath2/index.md) |
 
 `PhaseSelection::from("#ALL")`, `from("#DEFAULT")`, and `from("my-phase")` all

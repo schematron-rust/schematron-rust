@@ -1,5 +1,9 @@
 //! Options controlling a validation run.
 
+/// Whether the standard library can read a clock and start a thread. On
+/// WebAssembly without an operating system, such as in a browser, both panic.
+const HAS_CLOCK_AND_THREADS: bool = !cfg!(all(target_family = "wasm", target_os = "unknown"));
+
 /// Which phase of the schema to run.
 ///
 /// # Examples
@@ -95,12 +99,14 @@ pub struct ValidateOptions {
     ///
     /// The ceiling is the number of active patterns, so a single-pattern
     /// schema gains nothing. Setting [`ValidateOptions::max_failures`] keeps
-    /// evaluation sequential; see `spec/validation/`.
+    /// evaluation sequential, as does a target without threads; see `spec/validation/`.
     pub parallel_patterns: bool,
     /// The instant `current-date()` and its companions report, in seconds
     /// since the Unix epoch.
     ///
-    /// `None` reads the system clock **once**, at the start of the run.
+    /// `None` reads the system clock **once**, at the start of the run. On
+    /// `wasm32-unknown-unknown`, which has no clock, those functions are then
+    /// an error.
     /// Supplying a value makes the run reproducible, which is how a test for
     /// a date rule should be written — a validator whose result depends on
     /// the wall clock cannot be tested, and its failures cannot be
@@ -229,13 +235,17 @@ impl ValidateOptions {
 
     /// The instant for this run, reading the system clock if none was given.
     ///
-    /// Called once per run, never per expression.
-    pub(crate) fn resolve_current_time(&self) -> f64 {
+    /// Called once per run, never per expression. `None` where there is no
+    /// system clock, which makes `current-date()` and its companions an error
+    /// and leaves every other expression working.
+    pub(crate) fn resolve_current_time(&self) -> Option<f64> {
         // RCA-IN-3: absent only — `current_time` documents that `None` reads the system clock.
-        self.current_time.unwrap_or_else(|| {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0.0, |elapsed| elapsed.as_secs_f64())
+        self.current_time.or_else(|| {
+            HAS_CLOCK_AND_THREADS.then(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0.0, |elapsed| elapsed.as_secs_f64())
+            })
         })
     }
 
@@ -245,7 +255,7 @@ impl ValidateOptions {
     /// not well defined while patterns are still running, and the crate
     /// values a reproducible report above the time threading would save.
     pub(crate) fn is_parallel(&self) -> bool {
-        self.parallel_patterns && self.max_failures.is_none()
+        self.parallel_patterns && self.max_failures.is_none() && HAS_CLOCK_AND_THREADS
     }
 }
 

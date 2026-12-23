@@ -31,9 +31,39 @@ const XPATH2: &[&str] = &[
     r"matches(' ', '^\s$')",
     "matches('a b', ' ^ [a b]+ $ ', 'x')",
     "upper-case('don''t')",
+    r"string-join(for $c in ('a', '7', '_', '-', '.', '+', '$', ' ') return string(matches($c, '^\w$')), ',')",
+    r"string-join(for $c in ('a', '_', '+') return string(matches($c, '^[^\w]$')), ',')",
+    r"replace('a_b-c d+e', '\W', '')",
+    r"tokenize('one_two', '\W')[2]",
+    r"matches('X', '^\p{Lu}$') and not(matches('x', '^[\p{Lu}\d]$'))",
     "xs:date('2024-01-31') + xs:yearMonthDuration('P1M')",
     "xs:time('12:00:00.0000001') lt xs:time('12:00:00.0000002')",
     "xs:dayTimeDuration('P1D') gt xs:dayTimeDuration('PT25H')",
+    // Seconds are decimals.
+    "xs:dayTimeDuration('PT0.1S') + xs:dayTimeDuration('PT0.2S') = xs:dayTimeDuration('PT0.3S')",
+    "xs:dayTimeDuration('PT0.1S') * 3",
+    "xs:dayTimeDuration('PT0.3S') div xs:dayTimeDuration('PT0.1S')",
+    "xs:dateTime('2024-01-31T12:00:00.1Z') - xs:dayTimeDuration('PT0.2S')",
+    "xs:dateTime('2024-01-31T12:01:00.1Z') - xs:dateTime('2024-01-31T12:00:00.3Z')",
+    "seconds-from-duration(xs:dayTimeDuration('PT1M0.3S'))",
+    // Casts between typed values.
+    "xs:date(xs:dateTime('2024-01-31T12:00:00+02:00'))",
+    "xs:dateTime('2024-01-31T24:00:00') cast as xs:date",
+    "xs:dateTime('2024-01-31T12:00:07.5Z') cast as xs:time",
+    "xs:dateTime(xs:date('2024-01-31Z'))",
+    "xs:date('2024-01-31') castable as xs:time",
+    "xs:time('12:00:00') castable as xs:dateTime",
+    "xs:yearMonthDuration('P1Y') cast as xs:dayTimeDuration",
+    // Integer division, and the operators on nodes.
+    "string-join(for $n in (7, -7, 7.5, xs:double('7.5')) return string($n idiv 2), ',')",
+    "string-join(for $n in (2, -2, 0.1) return string(7 idiv $n), ',')",
+    "2 * 7 idiv 4",
+    "(xs:double('7') idiv 2) instance of xs:integer",
+    "count(//line union //order)",
+    "count(//* intersect //line)",
+    "count(//* except //line)",
+    "count(//order | //line intersect //order)",
+    "count(//* except //line except //order)",
 ];
 
 const XPATH3: &[&str] = &[
@@ -70,6 +100,38 @@ const UNTYPED: &[&str] = &[
     "'18446744073709551615' castable as xs:unsignedLong",
     "'18446744073709551616' castable as xs:unsignedLong",
     "xs:yearMonthDuration('P1M') instance of xs:duration",
+    // Atomized values against numbers.
+    "data(@n) = 1",
+    "data(@n) != 1",
+    "(data(@n), 5) = 5",
+    "data(@m) = 1000",
+    "data(@big) < 1000",
+    // The lexical forms of xs:double.
+    "@m = 1000",
+    "@m + 1",
+    "number(@plus)",
+    "@inf > 5",
+    "number('Infinity')",
+    "number(xs:boolean('true'))",
+    "xs:double('INF') + 1 = xs:double('INF')",
+    // Empty operands.
+    "(@missing + 1) != 5",
+    "empty(1 - @missing)",
+    "empty(-@missing)",
+    "empty(round(@missing))",
+    "empty(xs:date('2024-01-01') + ())",
+    "empty(() * xs:dayTimeDuration('P1D'))",
+    "sum(@missing)",
+    // Aggregates of every ordered type.
+    "max(('a', 'c', 'b'))",
+    "max((@big, @one))",
+    "max(data(@big))",
+    "min((true(), false()))",
+    "max((xs:date('2024-01-01'), xs:date('2024-02-01')))",
+    "min((xs:yearMonthDuration('P1Y'), xs:yearMonthDuration('P11M')))",
+    "sum((xs:dayTimeDuration('P1D'), xs:dayTimeDuration('PT1H')))",
+    "avg((xs:yearMonthDuration('P1Y'), xs:yearMonthDuration('P2Y')))",
+    "max((1, xs:double('NaN')))",
 ];
 
 /// Send one stylesheet per binding over stdin, so parallel tests share no

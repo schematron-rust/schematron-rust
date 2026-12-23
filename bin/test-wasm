@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Validate a document in WebAssembly, where there is no clock and no threads."""
+
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from _toolchain import environment, repository
+
+TARGET = "wasm32-unknown-unknown"
+
+with tempfile.TemporaryDirectory(prefix="schematron-wasm-") as temporary:
+    root = Path(temporary)
+    (root / "src").mkdir()
+    # The versions this repository tests with.
+    shutil.copy(repository / "schematron-core" / "Cargo.lock", root / "Cargo.lock")
+    (root / "Cargo.toml").write_text(f"""
+[package]
+name = "schematron-wasm"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+schematron-core = {{ path = "{(repository / 'schematron-core').as_posix()}" }}
+""", encoding="utf-8")
+    # A failed assertion is a trap, which Node.js reports as an error.
+    (root / "src/main.rs").write_text('''
+use schematron_core::{Document, Schema, ValidateOptions};
+
+fn main() {
+    let schema = |test: &str| {
+        let pattern = format!("<pattern><rule context='a'><assert test='{test}'>m</assert></rule></pattern>");
+        Schema::from_str(&format!(
+            "<schema xmlns='http://purl.oclc.org/dsdl/schematron' queryBinding='xslt2'>{pattern}{pattern}</schema>"
+        )).unwrap()
+    };
+    let document = Document::from_str("<a n='2'/>").unwrap();
+
+    let failing = schema("@n = 3");
+    assert_eq!(failing.validate(&document).unwrap().count_failures(), 2);
+    let parallel = ValidateOptions::new().with_parallel_patterns(true);
+    assert_eq!(failing.validate_with(&document, &parallel).unwrap().count_failures(), 2);
+
+    let dated = schema("year-from-date(current-date()) = 1970");
+    let error = dated.validate(&document).unwrap_err().to_string();
+    assert!(error.contains("ValidateOptions::with_current_time"));
+    let epoch = ValidateOptions::new().with_current_time(0.0);
+    assert!(dated.validate_with(&document, &epoch).unwrap().is_valid());
+}
+''', encoding="utf-8")
+    subprocess.run(["cargo", "build", "--quiet", "--target", TARGET],
+                   cwd=root, env=environment(CARGO_TARGET_DIR=str(root / "target")), check=True)
+    (root / "run.mjs").write_text('''
+import { readFileSync } from "node:fs";
+const module = await WebAssembly.compile(readFileSync(process.argv[2]));
+const { exports } = await WebAssembly.instantiate(module, {});
+process.exitCode = exports.main(0, 0);
+''', encoding="utf-8")
+    binary = root / "target" / TARGET / "debug" / "schematron-wasm.wasm"
+    subprocess.run(["node", str(root / "run.mjs"), str(binary)], check=True)
+
+print("Validation works in WebAssembly without a clock or threads.")

@@ -1,7 +1,7 @@
 //! Evaluation context: variables, namespace bindings, and the context node.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 use super::value::NumericType;
@@ -235,6 +235,8 @@ impl Namespaces {
 pub struct Keys {
     /// key name -> key value -> the nodes indexed under it.
     indexes: HashMap<String, HashMap<String, Vec<NodeId>>>,
+    /// Indexes of the documents already in the arena, looked up as well.
+    others: Option<Arc<Keys>>,
 }
 
 impl Keys {
@@ -242,6 +244,14 @@ impl Keys {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// These indexes, with `others` looked up after them.
+    pub(crate) fn over(self, others: Arc<Self>) -> Self {
+        Self {
+            others: Some(others),
+            ..self
+        }
     }
 
     /// Declares a key with no entries yet.
@@ -265,11 +275,16 @@ impl Keys {
     /// The nodes indexed under `value`, or empty when there are none.
     #[must_use]
     pub fn lookup(&self, name: &str, value: &str) -> Vec<NodeId> {
-        self.indexes
+        let mut nodes = self
+            .indexes
             .get(name)
             .and_then(|index| index.get(value))
             .cloned()
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(others) = &self.others {
+            nodes.extend(others.lookup(name, value));
+        }
+        nodes
     }
 
     /// Whether a key of this name was declared.

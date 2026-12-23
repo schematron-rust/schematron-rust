@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Table, Alert, Separator, CallToAction, SectionHeading, CodeBlock, TableHead, TableBody, TableRow, TableTH, TableTD } from '@lilydesignsystem/svelte-headless';
+  import { Table, ScrollArea, Alert, Separator, CallToAction, SectionHeading, TableHead, TableBody, TableRow, TableTH, TableTD } from '@lilydesignsystem/svelte-headless';
+  import CodeBlock from '#lib/CodeBlock.svelte';
   import { specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -13,7 +14,7 @@
     { flag: '-p, --phase <NAME>', description: 'Phase to run. #ALL, #DEFAULT, or a phase id.' },
     { flag: '-f, --format <FMT>', description: 'text (default), svrl, or json.' },
     { flag: '-o, --output <PATH>', description: 'Write the report here instead of stdout.' },
-    { flag: '--flag <FLAG>', description: 'Report only assertions with this flag. Repeatable.' },
+    { flag: '--flag <FLAG>', description: 'Report only assertions with this flag. Repeatable. Assertions with no flag are left out.' },
     { flag: '--max-failures <N>', description: 'Stop after N failed assertions. With --flag, only failed assertions carrying one of those flags count. Evaluation is then sequential, so the run stops as early as it can.' },
     { flag: '--parallel', description: 'Evaluate patterns on separate threads. The report is unchanged. Ignored when --max-failures is given.' },
     { flag: '--stream', description: 'Validate one repeating record at a time, in bounded memory. Refused, naming why, unless the schema and document qualify. Cannot combine with --parallel.' },
@@ -72,7 +73,7 @@ schematron fake [OPTIONS] --schema <SCHEMA>`}</code></CodeBlock>
 <section class="section">
   <SectionHeading class="section-heading-start" eyebrow="Reference" heading="Options" level={2} />
 
-  <div class="table-scroll">
+  <ScrollArea class="table-scroll" label="Command line options, scrollable">
     <Table label="Command line options">
       <TableHead>
         <TableRow>
@@ -89,7 +90,7 @@ schematron fake [OPTIONS] --schema <SCHEMA>`}</code></CodeBlock>
         {/each}
       </TableBody>
     </Table>
-  </div>
+  </ScrollArea>
 
   <div class="prose">
     <Alert type="info" role="status" heading="There is no network flag.">
@@ -105,7 +106,7 @@ schematron fake [OPTIONS] --schema <SCHEMA>`}</code></CodeBlock>
 <section class="section">
   <SectionHeading class="section-heading-start" eyebrow="Reference" heading="Exit codes" level={2} />
 
-  <div class="table-scroll">
+  <ScrollArea class="table-scroll" label="Exit codes, scrollable">
     <Table label="Exit codes">
       <TableHead>
         <TableRow>
@@ -122,14 +123,19 @@ schematron fake [OPTIONS] --schema <SCHEMA>`}</code></CodeBlock>
         {/each}
       </TableBody>
     </Table>
-  </div>
+  </ScrollArea>
 
   <div class="prose">
     <p>
       Successful reports never affect the exit code by themselves.
       <code>--flag</code> filters what is <em>reported</em>, and therefore also
-      what is counted for the exit code, so <code>--flag error</code> gives
-      "fail only on errors, show warnings elsewhere".
+      what is counted for the exit code, so <code>--flag error</code> fails only
+      on errors. It leaves out assertions that have no flag, and says how many of
+      those failed.
+    </p>
+    <p>
+      With several documents, one that cannot be checked does not stop the run.
+      The exit code is the highest that applies.
     </p>
   </div>
 </section>
@@ -189,7 +195,7 @@ schematron --schema rules.sch data.xml
 # SVRL to a file, one phase only
 schematron -s rules.sch -p strict -f svrl -o report.svrl data.xml
 
-# Many documents; fail the build on errors but still show warnings
+# Many documents; report and fail only on assertions flagged "error"
 schematron -s rules.sch --flag error docs/*.xml
 
 # Pipe from another tool

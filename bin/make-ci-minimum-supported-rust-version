@@ -10,8 +10,16 @@ if [[ ! "${msrv}" =~ ^1\.([0-9]+)$ ]]; then
   exit 2
 fi
 previous="1.$(( BASH_REMATCH[1] + 1 ))"
-host="$(rustc -vV | sed -n 's/^host: //p')"
+host="$(rustup show | sed -n 's/^Default host: //p')"
 installed="$(rustup toolchain list)"
+
+# `rustup run`, and not `cargo +toolchain`: another cargo, such as Homebrew's,
+# may come first on PATH and does not know that form.
+cargo_on() {
+  local toolchain="$1"
+  shift
+  rustup run "${toolchain}" cargo "$@"
+}
 
 failed=0
 for minor in "${msrv}" "${previous}"; do
@@ -30,10 +38,10 @@ for minor in "${msrv}" "${previous}"; do
     continue
   fi
   echo "==> ${toolchain}"
-  cargo "+${toolchain}" check --locked --all-targets --all-features &&
-    cargo "+${toolchain}" test --locked --all-features || failed=1
+  cargo_on "${toolchain}" check --locked --all-targets --all-features &&
+    cargo_on "${toolchain}" test --locked --all-features || failed=1
   for tool in schematron-fake schematron-cli schematron; do
-    cargo "+${toolchain}" test --locked --manifest-path "../${tool}/Cargo.toml" || failed=1
+    cargo_on "${toolchain}" test --locked --manifest-path "../${tool}/Cargo.toml" || failed=1
   done
 done
 exit "${failed}"

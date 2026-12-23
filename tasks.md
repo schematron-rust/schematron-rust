@@ -34,52 +34,55 @@ fails without the change, the specification matches the code, and the
 
 ### Second: XPath 2.0 results and resource limits
 
-- [ ] **E06 Atomized values** compare with numbers numerically.
-- [ ] **E07 Number conversion** of one-item sequences, infinities and exponents.
-- [ ] **E08 Empty operands and aggregates**: empty in, empty out; no silent `NaN`
+- [x] **E06 Atomized values** compare with numbers numerically.
+- [x] **E07 Number conversion** of one-item sequences, infinities and exponents.
+- [x] **E08 Empty operands and aggregates**: empty in, empty out; no silent `NaN`
   from `min`, `max` or `sum` over values that are not numbers.
-- [ ] **E09 Regular expressions**: `\w` as XML Schema defines it, and an error for
+- [x] **E09 Regular expressions**: `\w` as XML Schema defines it, and an error for
   Rust-only syntax.
-- [ ] **E10 Expansion cap** counted once for the whole schema, `is-a` included.
-- [ ] **E11 `pattern/@documents`** in linear time, with a benchmark.
-- [ ] **E12 Namespace scoping** in linear time, with a benchmark.
-- [ ] **E35 Saxon-HE comparisons** for each of E01 and E06 to E09.
+- [x] **E10 Expansion cap** counted once for the whole schema, `is-a` included.
+- [x] **E39 Expansion text** (found while fixing E10): cap the text that `is-a` and
+  `extends` copy, not only the items. Substituting one long `param` many times in
+  a 50 KB schema used 800 MB.
+- [x] **E11 `pattern/@documents`** in linear time, with a benchmark.
+- [x] **E12 Namespace scoping** in linear time, with a benchmark.
+- [x] **E35 Saxon-HE comparisons** for each of E01 and E06 to E09.
 
 ### Third: ISO conformance and the command line
 
-- [ ] **E13 `extends rule`** finds an abstract rule in another pattern.
-- [ ] **E14 `<p>` in `<rule>`** and rich text in `<active>` are accepted and kept.
-- [ ] **E15 Schemas with only abstract patterns** are refused, and an abstract
+- [x] **E13 `extends rule`** finds an abstract rule in another pattern.
+- [x] **E14 `<p>` in `<rule>`** and rich text in `<active>` are accepted.
+- [x] **E15 Schemas with only abstract patterns** are refused, and an abstract
   pattern nothing uses is linted.
-- [ ] **E16 Several documents**: findings are still reported when another file
+- [x] **E16 Several documents**: findings are still reported when another file
   cannot be read; exit 4.
-- [ ] **E17 `fake`** recovers when a trial value makes an expression raise.
-- [ ] **E18 `--flag`** documentation covers assertions with no flag.
-- [ ] **E19 WebAssembly**: validation without a clock works, or the website claim
+- [x] **E17 `fake`** recovers when a trial value makes an expression raise.
+- [x] **E18 `--flag`** documentation covers assertions with no flag.
+- [x] **E19 WebAssembly**: validation without a clock works, or the website claim
   is qualified.
-- [ ] **E26 Panics** in `fake` and on a closed stderr.
-- [ ] **E27 `fake` names and escapes**: EQNames, attribute contexts, line breaks
+- [x] **E26 Panics** in `fake` and on a closed stderr.
+- [x] **E27 `fake` names and escapes**: EQNames, attribute contexts, line breaks
   and the note for shadowed rules.
 
 ### Fourth: tests, CI and project
 
-- [ ] **E20 Coverage** of at least 99% for `schematron-cli`, `schematron-fake` and
+- [x] **E20 Coverage** of at least 99% for `schematron-cli`, `schematron-fake` and
   the `schematron` binary, held by CI. They were at 98.91%, 89.43% and 0% of
   lines.
-- [ ] **E21 Feature and package tests**: `schematron` with `fake`, no default
+- [x] **E21 Feature and package tests**: `schematron` with `fake`, no default
   features, and the archives of all four crates.
-- [ ] **E22 Contributor gate** runs where the code is, in `CONTRIBUTING.md`, the
+- [x] **E22 Contributor gate** runs where the code is, in `CONTRIBUTING.md`, the
   maintainer skill and `schematron/README.md`.
 - [x] **E23 crates.io links**: set `repository` to the plain URL before the next
   release.
 - [ ] **E24 GitHub settings** (maintainer): Dependabot alerts, secret scanning and
   required checks on `main`.
-- [ ] **E25 Toolchain on `PATH`**: the coverage and MSRV scripts work, or explain
+- [x] **E25 Toolchain on `PATH`**: the coverage and MSRV scripts work, or explain
   themselves, when Homebrew's `cargo` comes first.
-- [ ] **E31 Release workflow**: compare the tag with the crate version, and
-  require a green commit. It already overwrites drafts only.
-- [ ] **E36 Green CI**: a run on `main` passes without waiting for macOS runners
-  that never arrive.
+- [x] **E31 Release workflow**: `bin/check-release` compares the tag with the
+  crate versions and requires a green commit. Published files are never replaced.
+- [ ] **E36 Green CI**: a run needs one macOS runner, not four. Tick this when
+  runs on `main` pass without a rerun.
 - [ ] **E37 Codeberg mirror** (maintainer): restore it, or remove its push URL and
   correct the local CI specification.
 - [x] **E38 Self-tests and commit signing**: `bin/test-ci-local` passes when the
@@ -87,10 +90,16 @@ fails without the change, the specification matches the code, and the
 
 ### When next in the area
 
-- [ ] **E28** XPath 2.0 details, **E29** schema details, **E30** error positions,
-  **E32** documents that describe one crate, **E33** website accessibility and
-  the 404 page.
-- [ ] **E34** `id()`, `following::`, sibling axes and node-set comparison in
+- [x] **E28** XPath 2.0 details: decimal seconds, casts between dates and times,
+  `union`, `intersect`, `except` and `idiv`, and white space.
+- [x] **E29** Schema details: repeated `param`, unused abstract rules, include files
+  read once, `%20` in `href`, and the messages of `DirectoryResolver`.
+- [x] **E30** XML errors reported at their own line and column, streamed or not.
+- [x] **E32** Documents that described one crate, and two specifications that
+  disagreed with the code. A test checks that the paths documents name exist.
+- [x] **E33** Website: the tutorial's last command, a 404 page that works without
+  JavaScript, keyboard focus for what scrolls, and callouts that are not alerts.
+- [x] **E34** `id()`, `following::`, sibling axes and node-set comparison in
   linear time, each with a benchmark.
 
 ### Decisions for the maintainer

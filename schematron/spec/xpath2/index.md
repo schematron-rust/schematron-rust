@@ -73,28 +73,17 @@ Each pair of exact numbers compares at decimal precision, so
 `deep-equal(9007199254740992, 9007199254740993)` is false. Date and time
 items use the validation run's implicit timezone when an offset is absent.
 
-**Phase 8** adds **`resolve-uri()`**: RFC 3986 URI-reference resolution, a
-small self-contained implementation rather than a dependency (verified
-against the RFC's own worked examples in `src/xpath/uri.rs`'s tests). The
+**Phase 8** adds **`resolve-uri()`**: RFC 3986 URI-reference resolution. The
 one-argument form falls back to the document's own base URI — this crate
 has no other notion of a query's static base URI — and is an error, naming
 what's missing, when the document doesn't have one. `resolve-uri(())` is
 `()`, matching every other function that takes `xs:string?`.
 
 **Phase 9** adds **`adjust-date-to-timezone()`, `adjust-dateTime-to-timezone()`,
-and `adjust-time-to-timezone()`**. `spec/xpath2/` used to record these as
-needing "a timezone-bearing cast, which nothing in the crate currently
-produces" — that turned out to already exist: `Temporal` has carried
-`offset_minutes: Option<i32>` since phase 2b, tracking whether a value's
-timezone was written at all. What was missing was the arithmetic, not the
-representation: one function,
+and `adjust-time-to-timezone()`**. One function,
 [`temporal::adjust_to_timezone`](../../../schematron-core/src/xpath/temporal.rs), serves all
-three, because a `Date`'s time-of-day is already fixed at midnight and a
-`Time`'s date is already fixed at the reference day `1972-12-31` — exactly
-the "combine with 00:00:00" / "combine with 1972-12-31" recipe the F&O
-spec describes for those two forms, needing no special case here. Verified
-against the F&O reference material's own worked examples, including the
-one where converting a date's timezone rolls it to the adjacent day.
+three: a `Date` is held at midnight and a `Time` on the reference day
+`1972-12-31`, which is how the F&O spec defines the adjustment.
 
 An explicit adjustment offset must be a whole number of minutes in the
 inclusive range −14:00 to +14:00. A duration such as `PT30S` raises
@@ -171,6 +160,8 @@ cannot accidentally acquire 2.0 behaviour.
 | `E treat as T` | Passes the value through, or raises an error |
 | `E is E` | Whether two expressions select the *same node* |
 | `E << E`, `E >> E` | Whether one node precedes or follows another in document order |
+| `E union E`, `E intersect E`, `E except E` | The nodes in either (the same as `\|`), in both, or only in the first |
+| `E idiv E` | Division rounded toward zero, giving an `xs:integer` |
 
 A general comparison with a boolean casts a node's value to `xs:boolean`, so
 `@a = true()` is true for `a="true"` and `a="1"`, false for `a="false"` and
@@ -195,7 +186,7 @@ other side's duration subtype) raises `XPTY0004`.
 | `upper-case(string)`, `lower-case(string)` | |
 | `ends-with(string, string)` | The counterpart of 1.0's `starts-with` |
 | `abs(number)` | |
-| `min(node-set)`, `max(node-set)`, `avg(node-set)` | Numeric, over a node-set; of nothing, the empty sequence |
+| `min(sequence)`, `max(sequence)`, `avg(sequence)`, `sum(sequence)` | See [Aggregates](#aggregates) |
 | `exists(node-set)`, `empty(node-set)` | |
 | `string-join(sequence, separator)` | Joins the string values, in order |
 | `tokenize(input, pattern)` | Splits on a regular expression, yielding a sequence |
@@ -215,7 +206,7 @@ other side's duration subtype) raises `XPTY0004`.
 | `deep-equal(sequence, sequence)` | Structural equality: same length, and each pair of items deep-equal — never an error, unlike `eq`; `NaN` deep-equals `NaN`; a node never deep-equals an atomic value |
 | `resolve-uri(relative)` | Resolves against the document's base URI; an error if it has none |
 | `resolve-uri(relative, base)` | Resolves against an explicit base, per RFC 3986 §5.2 |
-| `count`, `exists`, `empty`, `min`, `max`, `avg`, `sum` | Accept a sequence as well as a node-set |
+| `count`, `exists`, `empty` | Accept a sequence as well as a node-set |
 | `current-date()`, `current-dateTime()`, `current-time()` | Stable for a whole validation run; see below |
 | `year-from-date`, `month-from-date`, `day-from-date` | Components of a date |
 | `year-from-dateTime`, `month-from-dateTime`, `day-from-dateTime` | Components of a dateTime |
@@ -278,7 +269,11 @@ Scaling a year-month duration rounds the result to whole months with
 `round()`. For example, dividing `-P3M` by two gives `-P1M`.
 
 Mixing the two duration types in one operation is a **type error**, for the
-same reason the types are separate.
+same reason the types are separate. So is any other arithmetic, and `abs()` or
+`round()`, on a date or a duration.
+
+Seconds add, subtract and scale as decimals: `PT0.1S` plus `PT0.2S` equals
+`PT0.3S`.
 
 ## Type operators
 
@@ -327,7 +322,7 @@ kind tests also work as **node tests inside a path**:
 | Written | Selects |
 |---|---|
 | `element()` | every element, on whatever axis the step uses |
-| `element(b)`, `element(*)` | an element of that name; `*` means any |
+| `element(b)`, `element(*)` | an element of that name; `*` means any, and `p:*` is a syntax error |
 | `attribute()`, `attribute(id)` | an attribute, named or not |
 | `document-node()` | the root node |
 
@@ -364,7 +359,11 @@ looking at:
 | `'x' castable as xs:double` | false |
 
 An empty operand is `false` for `castable as`, and the empty sequence for
-`cast as`.
+`cast as`. Only XML white space around a value is ignored.
+
+A typed value casts by its type. A dateTime casts to its date or its time, and
+a date to a dateTime at midnight, keeping the timezone; a date and a time do not
+cast to each other. One duration type casts to the other as zero.
 
 The types derived from `xs:integer` are cast targets with their ranges checked:
 `xs:long`, `xs:int`, `xs:short`, `xs:byte`, their `unsigned` counterparts,
@@ -409,6 +408,49 @@ section carried before phase 4: it used to claim real XPath 2.0 also answers
 that happened to be a harmless-looking default. It isn't — `1` is an
 `IntegerLiteral`, typed `xs:integer`, which does not derive from `xs:double`
 — so real XPath 2.0 says `false`, and the crate now agrees.
+
+### Text as a number
+
+Under XPath 2.0 and 3.0, text becomes a number by the rules of `xs:double`:
+`1e3`, `+5`, `INF` and `-INF` are numbers, as well as `1000` and `-1.5`. This
+holds in `number()`, in arithmetic, in comparisons with a number, and in every
+function that takes a number. Under XPath 1.0 those four are `NaN`, as XPath 1.0
+requires. Text that is not a number is `NaN` under every version, except in an
+[aggregate](#aggregates).
+
+A one-item sequence converts as its item does, so
+`number(xs:boolean('true'))` is 1.
+
+### Empty operands
+
+Under XPath 2.0 and 3.0, arithmetic with an empty operand gives the empty
+sequence, as do unary minus, `abs()`, `floor()`, `ceiling()` and `round()` of
+nothing. So `(@missing + 1) != 5` is false, and `<value-of select="@missing + 1"/>`
+prints nothing. Date and duration arithmetic is the same. `number(())` is `NaN`,
+as XPath 2.0 defines it. Under XPath 1.0 an empty node-set is `NaN`, so the
+comparison is true.
+
+### Aggregates
+
+| Items | `sum()`, `avg()` | `min()`, `max()` |
+|---|---|---|
+| None | `sum()` is 0, `avg()` is empty | Empty |
+| Numbers | A number | A number |
+| Nodes | Cast to `xs:double` | Cast to `xs:double` |
+| Strings | Cast to `xs:double` | As numbers when all are numbers, otherwise as text by code point |
+| Durations of one subtype | A duration | A duration |
+| Booleans, dates, dateTimes or times | Error `FORG0006` | A value of that type |
+| Different types | Error | Error `FORG0006` |
+
+Nodes, strings and numbers may be mixed, and are then all numbers. A node or a
+string that has to be a number and is not, an empty one included, is the error
+`FORG0001`, which names the text. To leave such values out, select them away:
+`sum(line/@qty[. castable as xs:double])`.
+
+XPath 2.0 always compares strings as text and refuses to add them up. This crate
+does not tell the untyped result of `data(@n)` from a string, so it reads
+strings that are numbers as numbers: `max(('10', '9'))` is 10, where XPath 2.0
+gives `'9'`.
 
 ### Exact decimal arithmetic
 
@@ -634,9 +676,9 @@ let options = ValidateOptions::new().with_current_time(fixed_instant);
 ```
 
 With no instant supplied, the system clock is read once at the start of the
-run. The same instant is used on every loading pass when `document()`
-fetches additional documents. Supplying an instant makes date rules
-reproducible across separate validation runs.
+run, and used on every loading pass when `document()` fetches more documents.
+`wasm32-unknown-unknown` (WebAssembly in a browser) has no clock: these three
+functions are an error there until an instant is supplied.
 
 ## What is not implemented
 
@@ -666,11 +708,15 @@ every case. They do not agree here:
 | `'x' div 2` | `NaN` | Type error |
 | `string(a)` where `a` selects several nodes | The first node's string value | Type error |
 | `a = b` on node-sets | Existential over string values | Existential over atomized values |
-| Untyped comparison | Always via string or number | Depends on the static type |
+| `'1' = 1` | Compared as numbers, because the crate does not tell a string from an atomized node such as `data(@n)` | Type error |
+| `@a = 1` where `@a` is not a number | False | Error |
+| `max(('10', '9'))`, `sum(('1', '2'))` | Strings that are numbers are read as numbers | `'9'`, and a type error |
 | `string(@a) = true()` | Casts the string to `xs:boolean`; one that is not a boolean is an error | Type error |
 
-The pattern is consistent: **where XPath 2.0 raises a type error, this crate
-produces `NaN` or picks the first node.** A schema that depends on a type
+The pattern: **where XPath 2.0 raises a type error, this crate mostly
+produces `NaN` or picks the first node.** Aggregates, comparisons with a
+boolean or a date, and arithmetic on a date or a duration are the exceptions, and
+raise an error. A schema that depends on a type
 error to fail an assertion will pass here instead.
 
 That is a real difference and it is why this document exists rather than a
@@ -684,14 +730,30 @@ but not identical with the XML Schema regular expressions XPath 2.0
 specifies.
 
 Supported: character classes (including XML Schema character-class subtraction
-such as `[a-z-[aeiou]]`), quantifiers, alternation, groups, anchors, `\d \w \s`
-and their negations (`\s` and `\S` match/exclude only the four XML whitespace
-characters `#x20`, `#x09`, `#x0A`, and `#x0D`), and Unicode categories via
-`\p{…}`.
+such as `[a-z-[aeiou]]`), quantifiers, alternation, groups (`(…)`, and `(?:…)`
+under either binding), anchors, `\d \w \s` and their negations, the
+single-character escapes of XML Schema and `\$`, and the general categories of
+Unicode via `\p{…}` and `\P{…}`.
 
-Not supported, and an error rather than a wrong match: backreferences and
-lookaround, neither of which XML Schema regular expressions have either, and
-the XML Schema shorthands `\i` and `\c`, which fail to compile as patterns.
+- `\s` and `\S` match or exclude only the four XML whitespace characters `#x20`,
+  `#x09`, `#x0A`, and `#x0D`.
+- `\w` is every character except punctuation, separators and "other"
+  (`\p{P}`, `\p{Z}`, `\p{C}`), as XML Schema defines it. So it does **not** match
+  `_`, which most other languages include, and it does match symbols such as `+`.
+  Write `[\w_]` to accept an underscore.
+
+Not supported, and an error rather than a wrong match:
+
+- backreferences (`\1`), which XPath has and the `regex` crate does not;
+- the XML Schema shorthands `\i` and `\c`;
+- Unicode blocks such as `\p{IsGreek}`. Rust would match the *script* of that
+  name instead;
+- anything only Rust defines: inline flags `(?i)`, named groups, `\b`, `\A`, `\z`,
+  `\x41`, a quantifier with no minimum such as `{,3}`, script names in `\p{…}`, and
+  an escape XML Schema does not list, such as `\/`.
+
+An unescaped `]` or `}` outside a character class is accepted as itself, which
+XML Schema does not allow.
 
 A **literal** pattern that does not compile is an error when the schema loads,
 naming the pattern — the schema fails before it touches a document. A pattern

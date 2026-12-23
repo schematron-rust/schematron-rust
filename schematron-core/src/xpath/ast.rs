@@ -339,8 +339,14 @@ pub enum BinaryOp {
     Divide,
     /// `mod`
     Modulo,
-    /// `|`
+    /// `idiv` — XPath 2.0's integer division, rounding toward zero.
+    IntegerDivide,
+    /// `|`, which XPath 2.0 also spells `union`.
     Union,
+    /// `intersect` — XPath 2.0: the nodes that both operands select.
+    Intersect,
+    /// `except` — XPath 2.0: the nodes that only the left operand selects.
+    Except,
     /// `eq` — XPath 2.0 value comparison: exactly one item each, no coercion.
     ValueEqual,
     /// `ne`
@@ -424,7 +430,10 @@ impl BinaryOp {
             BinaryOp::Multiply => "*",
             BinaryOp::Divide => "div",
             BinaryOp::Modulo => "mod",
+            BinaryOp::IntegerDivide => "idiv",
             BinaryOp::Union => "|",
+            BinaryOp::Intersect => "intersect",
+            BinaryOp::Except => "except",
             BinaryOp::ValueEqual => "eq",
             BinaryOp::ValueNotEqual => "ne",
             BinaryOp::ValueLess => "lt",
@@ -774,6 +783,9 @@ mod tests {
             (BinaryOp::Divide, "div"),
             (BinaryOp::Modulo, "mod"),
             (BinaryOp::Union, "|"),
+            (BinaryOp::IntegerDivide, "idiv"),
+            (BinaryOp::Intersect, "intersect"),
+            (BinaryOp::Except, "except"),
             (BinaryOp::ValueEqual, "eq"),
             (BinaryOp::ValueNotEqual, "ne"),
             (BinaryOp::ValueLess, "lt"),

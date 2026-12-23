@@ -12,6 +12,7 @@
 //! - the XPath function list in the spec matches the engine's
 //! - every runnable example is referenced from the documentation
 //! - no documentation file exceeds its size budget
+//! - every repository path a document names exists
 //!
 //! The principle throughout is **single source of truth**: a fact lives in
 //! one place, and anywhere it is repeated, a test ties the copies together.
@@ -280,8 +281,8 @@ fn agent_skills_agree_with_cargo_toml() {
         "schematron-rust-maintainer-skill/SKILL.md should name version {version} and MSRV {msrv}"
     );
     assert!(
-        maintainer_skill.contains(&format!("cargo +{msrv} test")),
-        "schematron-rust-maintainer-skill/SKILL.md does not list `cargo +{msrv} test`"
+        maintainer_skill.contains(&format!("the MSRV boundary, Rust {msrv}\n")),
+        "schematron-rust-maintainer-skill/SKILL.md does not give {msrv} as the MSRV boundary"
     );
 }
 
@@ -364,23 +365,23 @@ fn every_documented_toolchain_pin_is_the_declared_msrv() {
     for file in documentation_files() {
         let source = fs::read_to_string(&file).expect("documentation should be readable");
         for (index, line) in source.lines().enumerate() {
-            // Find `cargo +<version>` and check the version, ignoring
-            // `+nightly` and `+stable`, which are not pins.
-            let mut rest = line;
-            while let Some(at) = rest.find("cargo +") {
-                let after = &rest[at + "cargo +".len()..];
-                let end = after
-                    .find(|c: char| !c.is_ascii_digit() && c != '.')
-                    .unwrap_or(after.len());
-                let version = &after[..end];
-                if !version.is_empty() && version != msrv {
-                    stale.push(format!(
-                        "{}:{}: pins {version}, but Cargo.toml declares {msrv}",
-                        file.display(),
-                        index + 1
-                    ));
+            // Find `cargo +<version>`, or the words that describe the MSRV
+            // script, and check the version, ignoring `+nightly` and
+            // `+stable`, which are not pins.
+            for marker in ["cargo +", "MSRV boundary, Rust "] {
+                for after in line.split(marker).skip(1) {
+                    let end = after
+                        .find(|c: char| !c.is_ascii_digit() && c != '.')
+                        .unwrap_or(after.len());
+                    let version = &after[..end];
+                    if !version.is_empty() && version != msrv {
+                        stale.push(format!(
+                            "{}:{}: pins {version}, but Cargo.toml declares {msrv}",
+                            file.display(),
+                            index + 1
+                        ));
+                    }
                 }
-                rest = &after[end..];
             }
         }
     }
@@ -1038,6 +1039,60 @@ fn workflow_actions_are_pinned_to_full_commits() {
             }
         }
     }
+}
+
+/// Splitting the crate left documents naming files at their old paths, which no
+/// link check sees. `tasks.md`, `NEWS.md` and the audits describe the past.
+#[test]
+fn every_repository_path_a_document_names_exists() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    if !root.join("spec/index.md").is_file() {
+        return; // Published crate archives hold one crate.
+    }
+    let mut files = documentation_files();
+    for name in [
+        "AGENTS.md",
+        "AI_STATEMENT.md",
+        "CONTRIBUTING.md",
+        "README.md",
+    ] {
+        files.push(root.join(name));
+    }
+    for name in [
+        "spec",
+        "schematron-skill",
+        "schematron-rust-maintainer-skill",
+    ] {
+        collect_markdown(&root.join(name), &mut files);
+    }
+    let mut missing = Vec::new();
+    for file in files {
+        let source = fs::read_to_string(&file).expect("documentation should be readable");
+        for (index, line) in source.lines().enumerate() {
+            for path in line.split('`').skip(1).step_by(2) {
+                let in_repository = [
+                    "schematron/",
+                    "schematron-core/",
+                    "schematron-cli/",
+                    "schematron-fake/",
+                    "bin/",
+                ]
+                .iter()
+                .any(|top| path.starts_with(top));
+                // The first word is the path, as in `bin/ci-local --fast`.
+                let path = path.split([' ', '#']).next().unwrap_or(path);
+                let path = path.split("::").next().unwrap_or(path);
+                if in_repository && !path.contains(['*', '{', '<']) && !root.join(path).exists() {
+                    missing.push(format!("{}:{}: {path}", file.display(), index + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "document(s) naming a path that does not exist:\n  {}",
+        missing.join("\n  ")
+    );
 }
 
 /// The crates are released together, and each names the others by path and

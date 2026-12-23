@@ -355,6 +355,9 @@ come from `cargo bench`.)
 
 - Bench: `benches/bench_validate.rs::bench_validate`, reported under
   `validate/1000` and `validate/10000`. The ratio must stay roughly linear.
+- Bench: `benches/bench_xpath.rs::bench_scaling`, reported under `xpath_scaling`:
+  `id()`, `[1]` on each long axis, and comparing two node-sets. 4 000 nodes must
+  take about four times as long as 1 000.
 
 ### `Schema` is `Send + Sync`
 
@@ -371,7 +374,7 @@ Every schema in the docs compiles; every CLI flag is documented and every
 documented flag exists; the MSRV in the spec matches `Cargo.toml`; every
 relative link resolves.
 
-- Tests: `tests/docs.rs`, and the two documentation tests in `tests/cli.rs`
+- Tests: `tests/docs.rs`, and the two documentation tests in `../schematron-cli/tests/cli.rs`
 
 ### Absolute paths are per-document
 

@@ -70,6 +70,10 @@
     { href: '/about/', label: 'About' }
   ];
 
+  // Served at any address that does not exist, so it has no address of its own.
+  // Not `page.route.id`: in the browser that comes from the address, so it is null.
+  const isNotFound = $derived(page.data.notFound === true);
+
   function isCurrent(href: string): boolean {
     return page.url.pathname === href;
   }
@@ -83,15 +87,17 @@
     <meta name="description" content={page.data.description} />
     <meta property="og:description" content={page.data.description} />
   {/if}
-  <meta property="og:url" content={`${SITE}${page.url.pathname}`} />
-  <link rel="canonical" href={`${SITE}${page.url.pathname}`} />
-  {@html serializeJsonLd(
-    buildSiteJsonLd({
-      pathname: page.url.pathname,
-      title: page.data.title,
-      description: page.data.description
-    })
-  )}
+  {#if !isNotFound}
+    <meta property="og:url" content={`${SITE}${page.url.pathname}`} />
+    <link rel="canonical" href={`${SITE}${page.url.pathname}`} />
+    {@html serializeJsonLd(
+      buildSiteJsonLd({
+        pathname: page.url.pathname,
+        title: page.data.title,
+        description: page.data.description
+      })
+    )}
+  {/if}
 </svelte:head>
 
 <SkipLink href="#main" label="Skip to main content" />

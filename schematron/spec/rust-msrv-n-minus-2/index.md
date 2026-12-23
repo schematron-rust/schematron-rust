@@ -3,7 +3,9 @@
 The Minimum Supported Rust Version is **current stable minus two**.
 
 If the current stable release is `1.N`, then this crate supports `1.N-2` and
-everything newer. The MSRV is declared in `Cargo.toml`:
+everything newer. The MSRV is declared in `Cargo.toml`, with the same value in
+each of the four crates (`schematron`, `schematron-core`, `schematron-cli` and
+`schematron-fake`); a test fails if they differ:
 
 ```toml
 [package]
@@ -74,8 +76,11 @@ exact toolchain, not with a newer one:
 
 ```sh
 rustup toolchain install 1.98 --profile minimal
-cargo +1.98 test --all-features
+cargo +1.98 test --all-features   # in schematron-core/, then in each other crate
 ```
+
+`make ci-minimum-supported-rust-version`, from the repository root, does this for
+all four crates, on 1.98 and on the release after it.
 
 Testing on a *newer* toolchain proves nothing about the MSRV, because newer
 compilers accept strictly more. The check has to run on the boundary version
@@ -91,10 +96,10 @@ class of problem by reading `rust-version`.
 When Rust `1.101` ships, the MSRV becomes `1.99`. Writing `NEW` for the new
 value, so that nothing below can be copied as if it were a live command:
 
-1. Set `rust-version` to `NEW` in `Cargo.toml`.
+1. Set `rust-version` to `NEW` in all four `Cargo.toml` files.
 2. Update the **Current value** table above.
 3. `rustup toolchain install NEW --profile minimal`
-4. `cargo +NEW test --all-features`
+4. `cargo +NEW test --all-features` in each crate
 5. If it fails, fix the code — do not lower the MSRV. The policy is the
    policy; a failure here means a dependency or a language feature needs
    attention, which is exactly what the policy is meant to surface.

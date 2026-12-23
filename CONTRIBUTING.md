@@ -25,16 +25,18 @@ them — fix it and say which side you changed.
 
 ## Quick start
 
+From the repository root:
+
 ```sh
-cd schematron
-cargo test --all-features
-cargo clippy --all-targets --all-features -- -D warnings
-cargo doc --no-deps --all-features
-cargo +1.98 test --all-features   # the MSRV boundary
+bin/ci-local --fast                      # all four crates: format, lints, tests, docs
+make test-coverage                       # every crate has a coverage threshold
+make ci-minimum-supported-rust-version   # the MSRV boundary, Rust 1.98
 ```
 
-All four must pass before a change is done. CI also runs `cargo fmt --check`
-and `cargo deny check`. See
+All three must pass before a change is done. The code is in `schematron-core`,
+`schematron-fake` and `schematron-cli`; the tests in `schematron` check mostly the
+documentation, so running only those is not enough. CI also runs
+`cargo deny check`. See
 [`schematron/AGENTS.md`](schematron/AGENTS.md) for the full gate, and
 [`schematron-rust.github.io/README.md`](schematron-rust.github.io/README.md)
 for the site's own `pnpm` commands.

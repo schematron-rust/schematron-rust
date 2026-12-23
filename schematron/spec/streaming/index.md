@@ -138,9 +138,8 @@ touching the implementation (`src/xml/streaming.rs`, `src/validate/engine.rs`):
   validation. Streaming accepts an optional UTF-8 byte-order mark even when it
   is split across reads, and rejects a duplicate UTF-8 BOM or a non-UTF-8
   `encoding` declaration.
-- **Parse errors report a byte-tracked line and column, computed
-  incrementally** rather than by scanning a buffered whole source, since
-  streaming never has one; the numbers mean the same thing either way.
+- **Parse errors report the same line and column as ordinary validation.**
+  Streaming counts them as it reads, since it never has the whole source.
 - **`--parallel` is refused together with `--stream`.** Parallelising
   *within* one record's own pattern set, across records, or both, is a
   possible future optimisation this phase does not attempt.

@@ -125,6 +125,11 @@ Handled:
   value becomes a space. A character reference such as `&#9;` keeps the
   character it names. [XML 1.0 §3.3.3](https://www.w3.org/TR/2008/REC-xml-20081126/#AVNormalize)
 
+An error carries a line and a column from 1, in characters. An illegal
+character, `]]>` and text outside the document element are located exactly, as
+is input that is not UTF-8 or UTF-16. An attribute's error is at its name, and
+any other error at the start of its construct. Streaming gives the same numbers.
+
 Deliberately not handled, and reported as errors rather than guessed at:
 
 - DTD internal subsets defining entities. A `<!DOCTYPE>` is skipped, but a
@@ -153,8 +158,7 @@ They exist because the obvious implementations are quadratic, and this crate's
 whole job is to visit every node of a document:
 
 - "is `x` a descendant of `y`" becomes an integer range check rather than a
-  membership test against a collected set, which is what keeps the `following`
-  and `preceding` axes linear.
+  membership test against a collected set.
 - Generating an SVRL `@location` becomes O(depth) rather than O(siblings),
   which matters because a location is generated for every finding, and a
   document with ten thousand siblings is exactly the shape Schematron gets
@@ -162,6 +166,20 @@ whole job is to visit every node of a document:
 
 The benchmark that caught the second one is `bench_validate`; fixing it made
 validating a 10 000-element document fourteen times faster.
+
+Three more costs are kept linear, for a rule that runs on every one of many
+nodes. `bench_xpath` measures each under `xpath_scaling`:
+
+- A step whose first predicate is a number, such as `following-sibling::*[1]` or
+  `preceding::x[1]`, walks its axis only as far as the node it selects. A
+  node's place among its siblings is found by binary search.
+- `id()` looks values up in an index of the document, built on the first call.
+  Each document that `document()` or `pattern/@documents` loads has its own.
+- Comparing two node-sets does not try every pair. `=` and `!=` hash one side,
+  and `<`, `<=`, `>` and `>=` compare only the least and greatest numbers.
+
+A step that must read its whole axis, such as `count(preceding-sibling::*)`, still
+costs the length of that axis for each node.
 
 ## Escaping
 

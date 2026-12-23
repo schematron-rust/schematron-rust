@@ -14,7 +14,7 @@ How to prove a change works. The reference for what exists is
 | Unit | `#[cfg(test)]` in each module | One function's behaviour, especially an edge case |
 | Integration | `tests/validation.rs`, `tests/schema.rs` | Behaviour through the public API |
 | Corpus | `tests/corpus/<case>/` | **Any Schematron semantics** — prefer this |
-| CLI | `tests/cli.rs` | Arguments, exit codes, output selection |
+| CLI | `../schematron-cli/tests/cli.rs` | Arguments, exit codes, output selection |
 | Docs | `tests/docs.rs` | A documented claim that could rot |
 | Doc examples | rustdoc | Anything a caller reaches for |
 | Fuzz | `fuzz/fuzz_targets/` | Panic freedom on hostile input |
@@ -64,7 +64,7 @@ cargo test --test main docs             # the documentation audit
 cargo test --lib xpath                  # one module
 ```
 
-`tests/cli.rs` spawns the built binary per test, so it is measurably slower
+`../schematron-cli/tests/cli.rs` spawns the built binary per test, so it is measurably slower
 than the rest of the suite — time `cargo test --test main cli` yourself if the
 number matters, rather than trusting a number written here (see
 [`conventions.md`](conventions.md) on volatile numbers). It is worth its

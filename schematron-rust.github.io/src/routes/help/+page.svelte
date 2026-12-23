@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Details, Alert, WarningCallout, Separator, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
+  import { Details, Alert, WarningCallout, Separator, CallToAction, SectionHeading } from '@lilydesignsystem/svelte-headless';
+  import CodeBlock from '#lib/CodeBlock.svelte';
   import { REPO, specUrl } from '#lib/site.js';
   import { HELP_FAQ_ITEMS, buildFaqJsonLd, serializeJsonLd } from '#lib/schema-org.js';
   import type { PageData } from './$types';
@@ -28,7 +29,7 @@
     level={2}
   />
 
-  <WarningCallout label="Two causes account for nearly all of them">
+  <WarningCallout role="note" label="Two causes account for nearly all of them">
     <p>
       A missing <code>ns</code> prefix, or an earlier rule in the same pattern
       that claimed the nodes. The tool can tell them apart, and

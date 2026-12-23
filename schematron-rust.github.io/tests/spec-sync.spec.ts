@@ -38,6 +38,21 @@ test('the advertised version, MSRV, and license match the crate manifest', () =>
   expect(LICENSE).toBe(license);
 });
 
+test('the tutorial runs its last command where the command is', () => {
+  test.skip(!existsSync(CRATE_MANIFEST), 'crate not present; running outside the monorepo');
+  const tutorial = readFileSync(
+    new URL('../src/routes/tutorial/+page.svelte', import.meta.url),
+    'utf8'
+  );
+  // The clone is named schematron-rust, so what follows is a path in it.
+  const [, directory, schema, document] =
+    tutorial.match(/^cd schematron-rust(\S*)\ncargo run -- -s (\S+) .* (\S+\.xml)/m) ?? [];
+  expect(schema, 'the command in the tutorial').toBeDefined();
+  const root = fileURLToPath(new URL(`../..${directory}/`, import.meta.url));
+  expect(readFileSync(`${root}Cargo.toml`, 'utf8')).toContain('[[bin]]');
+  for (const path of [schema, document]) expect(existsSync(root + path), path).toBe(true);
+});
+
 // llms.txt and llms.json exist twice: repo-relative at the monorepo root, and
 // with absolute links in static/ for the site (spec/llms-json-and-llms-txt/).
 // That is four hand-kept files saying one thing, so check that they do.

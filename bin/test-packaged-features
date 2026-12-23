@@ -1,46 +1,22 @@
 #!/usr/bin/env python3
-"""Exercise the distributable crate from a downstream Rust application."""
+"""Use the crates as downstream projects get them: from their packages."""
 
 import json
-import os
 from pathlib import Path
+import shutil
 import subprocess
 import tarfile
 import tempfile
 
-repository = Path(__file__).resolve().parents[1]
-crate = repository / "schematron-core"
-examples = repository / "schematron" / "examples"
-metadata = json.loads(subprocess.check_output(
-    ["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=crate,
-))
-package = metadata["packages"][0]
-archive_name = f"{package['name']}-{package['version']}"
-target = Path(metadata["target_directory"])
+from _toolchain import environment, repository
 
-subprocess.run(["cargo", "package", "--locked", "--allow-dirty", "--no-verify"],
-               cwd=crate, check=True)
-with tempfile.TemporaryDirectory(prefix="schematron-consumer-") as temporary:
-    root = Path(temporary)
-    with tarfile.open(target / "package" / f"{archive_name}.crate") as archive:
-        archive.extractall(root, filter="data")
-    consumer = root / "consumer"
-    (consumer / "src").mkdir(parents=True)
-    (consumer / "Cargo.toml").write_text(f"""
-[package]
-name = "schematron-consumer"
-version = "0.0.0"
-edition = "2021"
-
-[dependencies]
-schematron-core = {{ path = "../{archive_name}", default-features = false }}
-
-[features]
-default = ["schematron-core/default", "serde"]
-serde = ["schematron-core/serde"]
-""", encoding="utf-8")
-    (consumer / "src/main.rs").write_text('''
-use schematron_core::{Document, Schema};
+CRATES = ["schematron-core", "schematron-fake", "schematron-cli", "schematron"]
+LICENSES = [
+    "mit", "apache-2.0", "bsd-3-clause", "gpl-2.0-only",
+    "gpl-3.0-only", "ogl-uk-3.0", "cc-by-sa-4.0",
+]
+MAIN = '''
+use schematron::{Document, Schema};
 fn main() {
     let schema = Schema::from_path(std::env::args_os().nth(1).unwrap()).unwrap();
     let document = Document::from_path(std::env::args_os().nth(2).unwrap()).unwrap();
@@ -49,24 +25,82 @@ fn main() {
     println!("{}", report.to_svrl());
     #[cfg(feature = "serde")]
     assert!(report.to_json().unwrap().contains("FailedAssert"));
+    #[cfg(feature = "fake")]
+    assert!(schematron::fake::generate(&schema, &Default::default()).unwrap().xml.contains("<invoice"));
 }
-''', encoding="utf-8")
-    shipped = root / archive_name
-    for license_name in [
-        "mit", "apache-2.0", "bsd-3-clause", "gpl-2.0-only",
-        "gpl-3.0-only", "ogl-uk-3.0", "cc-by-sa-4.0",
-    ]:
-        if not (shipped / "LICENSES" / license_name / "index.md").is_file():
-            raise SystemExit(f"Published crate is missing LICENSES/{license_name}/index.md")
-    inputs = [examples / "invoice.sch", examples / "invoice-bad.xml"]
-    env = dict(os.environ, CARGO_TARGET_DIR=str(target / "consumer"))
-    baseline = None
-    for features in [[], ["--no-default-features"], ["--no-default-features", "--features", "serde"]]:
-        result = subprocess.check_output(["cargo", "run", "--quiet", *features, "--", *inputs],
-                                         cwd=consumer, env=env)
-        if baseline is None:
-            baseline = result
-        elif result != baseline:
-            raise SystemExit(f"Packaged feature combination {features} changed the SVRL report")
+'''
 
-    print("Packaged library passed in three feature configurations.")
+examples = repository / "schematron" / "examples"
+inputs = [examples / "invoice.sch", examples / "invoice-bad.xml"]
+
+with tempfile.TemporaryDirectory(prefix="schematron-consumer-") as temporary:
+    root = Path(temporary)
+    env = environment(CARGO_TARGET_DIR=str(root / "target"))
+
+    def cargo(*arguments, cwd):
+        subprocess.run(["cargo", *arguments], cwd=cwd, env=env, check=True)
+
+    shipped = {}
+    for crate in CRATES:
+        # `package` looks up the other three crates on crates.io, where this
+        # version may not be yet. `--list` does not, and names the same files.
+        files = subprocess.check_output(
+            ["cargo", "package", "--list", "--allow-dirty"], cwd=repository / crate, env=env, text=True,
+        ).splitlines()
+        shipped[crate] = root / crate
+        for file in files:
+            source = repository / crate / file
+            if source.is_file():
+                (shipped[crate] / file).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(source, shipped[crate] / file)
+        for name in LICENSES:
+            if not (shipped[crate] / "LICENSES" / name / "index.md").is_file():
+                raise SystemExit(f"The {crate} package is missing LICENSES/{name}/index.md")
+
+    # The crate with no others below it can be packaged for real.
+    cargo("package", "--locked", "--allow-dirty", "--no-verify", cwd=repository / "schematron-core")
+    archive, = (root / "target" / "package").glob("schematron-core-*.crate")
+    with tarfile.open(archive) as opened:
+        packed = {str(Path(*Path(name).parts[1:])) for name in opened.getnames()}
+    missing = {str(p.relative_to(shipped["schematron-core"])) for p in shipped["schematron-core"].rglob("*") if p.is_file()} - packed
+    if missing:
+        raise SystemExit(f"The schematron-core package lacks files that it lists: {sorted(missing)}")
+
+    consumer = root / "consumer"
+    (consumer / "src").mkdir(parents=True)
+    (consumer / "Cargo.toml").write_text("""
+[package]
+name = "schematron-consumer"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+schematron = { path = "../schematron", default-features = false }
+
+[features]
+serde = ["schematron/serde"]
+cli = ["schematron/cli"]
+fake = ["schematron/fake"]
+""", encoding="utf-8")
+    (consumer / "src" / "main.rs").write_text(MAIN, encoding="utf-8")
+    baseline = None
+    for features in ["", "serde", "cli", "fake", "serde,cli,fake"]:
+        report = subprocess.check_output(
+            ["cargo", "run", "--quiet", "--features", features, "--", *inputs], cwd=consumer, env=env,
+        )
+        baseline = baseline or report
+        if report != baseline:
+            raise SystemExit(f"Features [{features}] changed the SVRL report")
+
+    # The two crates that install the command, with and without JSON output.
+    for crate in ["schematron", "schematron-cli"]:
+        for features in [[], ["--no-default-features", "--features", "cli"]]:
+            if crate == "schematron-cli" and features:
+                features = ["--no-default-features"]
+            cargo("build", "--quiet", "--bin", "schematron", *features, cwd=shipped[crate])
+            command = root / "target" / "debug" / "schematron"
+            run = subprocess.run([command, "--schema", *inputs], capture_output=True, text=True)
+            if run.returncode != 1:
+                raise SystemExit(f"The {crate} command {features} exited {run.returncode}: {run.stderr}")
+
+print("Packaged crates passed: five feature sets of the library, and four builds of the command.")

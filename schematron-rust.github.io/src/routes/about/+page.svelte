@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { SummaryList, SummaryListItem, InformationCallout, Separator, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
+  import { SummaryList, SummaryListItem, InformationCallout, Separator, CallToAction, SectionHeading } from '@lilydesignsystem/svelte-headless';
+  import CodeBlock from '#lib/CodeBlock.svelte';
   import { VERSION, MSRV, REPO, CRATES_IO, DOCS_RS, LICENSE } from '#lib/site.js';
   import type { PageData } from './$types';
 

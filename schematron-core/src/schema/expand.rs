@@ -6,22 +6,183 @@
 //! how the standard defines it, and it is why `$parent` can stand for an
 //! element name rather than only for a value.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use super::compile::pattern_location;
 use super::model::{Assertion, Content, Let, LetValue, Pattern, Rule, RuleChild, SchemaModel};
 use crate::error::{Error, Result};
 
 /// The maximum depth of `extends` chains, as a runaway guard.
 const MAX_EXTENDS_DEPTH: usize = 64;
 
-/// The maximum total assertions and variables a single rule expansion may produce.
+/// How many rules, assertions, variables and `extends` elements a whole schema
+/// may copy out of its abstract rules and patterns.
 ///
 /// Bounding depth alone does not stop a DAG of abstract rules whose repeated
-/// `<extends rule="..."/>` references multiply exponentially.
+/// `<extends rule="..."/>` references multiply exponentially, and a bound on
+/// each rule alone does not stop many rules from each reaching it. What the
+/// author wrote out in full is not counted.
 const MAX_EXPANDED_ITEMS: usize = 100_000;
 
+/// How many bytes of text those copies may hold. One long message can be copied
+/// many times within the limit on items.
+const MAX_EXPANDED_BYTES: usize = 16 * 1024 * 1024;
+
+/// How many bytes the expressions may hold that parameters were substituted in.
+///
+/// Lower than [`MAX_EXPANDED_BYTES`], because a parsed expression can take 100
+/// times the memory of its text. Expressions without a parameter are left out:
+/// their copies are the same, and are parsed once.
+const MAX_SUBSTITUTED_BYTES: usize = 4 * 1024 * 1024;
+
+/// What a schema has copied out of its abstract rules and patterns so far.
+#[derive(Debug, Default)]
+struct Budget {
+    items: usize,
+    bytes: usize,
+    substituted: usize,
+}
+
+impl Budget {
+    /// Counts `bytes` about to go into an expression that has parameters, and
+    /// says whether they fit.
+    fn take_substituted(&mut self, bytes: usize) -> bool {
+        self.substituted = self.substituted.saturating_add(bytes);
+        self.substituted <= MAX_SUBSTITUTED_BYTES
+    }
+
+    /// Counts `bytes` of text about to be copied, and says whether they fit.
+    fn take(&mut self, bytes: usize) -> bool {
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.bytes <= MAX_EXPANDED_BYTES
+    }
+
+    /// Accounts for a copy of `rules` and `lets`, before it is made.
+    fn take_copy(&mut self, rules: &[Rule], lets: &[Let]) {
+        let items = rules.iter().fold(lets.len(), |total, rule| {
+            total
+                .saturating_add(1)
+                .saturating_add(rule.body.len())
+                .saturating_add(rule.lets.len())
+                .saturating_add(rule.paragraphs.len())
+        });
+        self.items = self.items.saturating_add(items);
+        self.take(total(rules.iter().map(rule_bytes)).saturating_add(lets_bytes(lets)));
+    }
+
+    /// An error once either limit is passed.
+    fn check(&self, element: &str, id: Option<&String>) -> Result<()> {
+        let limit = if self.items > MAX_EXPANDED_ITEMS {
+            format!("{MAX_EXPANDED_ITEMS} items")
+        } else if self.bytes > MAX_EXPANDED_BYTES {
+            format!("{MAX_EXPANDED_BYTES} bytes of text")
+        } else if self.substituted > MAX_SUBSTITUTED_BYTES {
+            format!("{MAX_SUBSTITUTED_BYTES} bytes in expressions with a parameter")
+        } else {
+            return Ok(());
+        };
+        Err(Error::schema(
+            element,
+            id.cloned(),
+            format!(
+                "expanding the schema's abstract rules and patterns exceeds the limit of {limit}"
+            ),
+        ))
+    }
+}
+
+fn total(sizes: impl Iterator<Item = usize>) -> usize {
+    sizes.fold(0, usize::saturating_add)
+}
+
+/// The bytes of text in those of `texts` that are present.
+fn bytes_of(texts: &[&Option<String>]) -> usize {
+    total(texts.iter().copied().flatten().map(String::len))
+}
+
+fn rule_bytes(rule: &Rule) -> usize {
+    let body = rule.body.iter().map(|child| match child {
+        RuleChild::Assertion(assertion) => assertion_bytes(assertion),
+        RuleChild::Extends(target) => target.len(),
+    });
+    let paragraphs = rule
+        .paragraphs
+        .iter()
+        .map(|p| bytes_of(&[&p.id, &p.class, &p.icon]).saturating_add(content_bytes(&p.content)));
+    let own = [
+        &rule.context,
+        &rule.id,
+        &rule.flag,
+        &rule.role,
+        &rule.subject,
+    ];
+    let rest = [bytes_of(&own), lets_bytes(&rule.lets)];
+    total(body.chain(paragraphs).chain(rest))
+}
+
+fn assertion_bytes(assertion: &Assertion) -> usize {
+    let own = [
+        &assertion.id,
+        &assertion.flag,
+        &assertion.role,
+        &assertion.subject,
+        &assertion.see,
+        &assertion.icon,
+        &assertion.fpi,
+    ];
+    let references = assertion.diagnostics.iter().chain(&assertion.properties);
+    let rest = [
+        assertion.test.len(),
+        bytes_of(&own),
+        content_bytes(&assertion.content),
+    ];
+    total(references.map(String::len).chain(rest))
+}
+
+fn lets_bytes(lets: &[Let]) -> usize {
+    total(lets.iter().map(|binding| {
+        let value = match &binding.value {
+            LetValue::Expression(expression) => expression.len(),
+            LetValue::Content(content) => content_bytes(content),
+        };
+        value.saturating_add(binding.name.len())
+    }))
+}
+
+fn content_bytes(content: &[Content]) -> usize {
+    total(content.iter().map(|fragment| match fragment {
+        Content::Text(text) => text.len(),
+        Content::ValueOf { select } => select.len(),
+        Content::Name { path } => bytes_of(&[path]),
+        Content::Emph(inner) => content_bytes(inner),
+        Content::Span {
+            class: own,
+            content,
+        }
+        | Content::Dir {
+            value: own,
+            content,
+        } => bytes_of(&[own]).saturating_add(content_bytes(content)),
+    }))
+}
+
+/// An abstract rule, with the location of the pattern it is written in.
+pub(crate) type LocatedRule = (String, Rule);
+
+/// What expansion removed from the model and the linter still asks about.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Expansion {
+    /// The ids of the abstract patterns that no `is-a` names.
+    pub(crate) unused_patterns: Vec<String>,
+    /// The positions, in the expanded model, of the patterns left without a
+    /// rule because they only hold abstract rules that other patterns extend.
+    pub(crate) rule_libraries: Vec<usize>,
+    /// The abstract rules that no rule extends.
+    pub(crate) unused_rules: Vec<LocatedRule>,
+}
+
 /// Expands abstract rules and abstract patterns, leaving only runnable ones.
-pub(crate) fn expand(model: &mut SchemaModel) -> Result<()> {
+pub(crate) fn expand(model: &mut SchemaModel) -> Result<Expansion> {
     // Checked on the source model: collecting into a map below would keep
     // only the last declaration and silently drop the others' checks.
     unique_abstract_ids(
@@ -42,9 +203,33 @@ pub(crate) fn expand(model: &mut SchemaModel) -> Result<()> {
                 .filter_map(|rule| rule.id.as_deref()),
         )?;
     }
-    expand_rules(model)?;
-    expand_patterns(model)?;
-    Ok(())
+    let mut budget = Budget::default();
+    let (extended_elsewhere, unused_rules) = expand_rules(model, &mut budget)?;
+    let rule_libraries = model
+        .patterns
+        .iter()
+        .enumerate()
+        .filter(|(_, pattern)| !pattern.is_abstract)
+        .enumerate()
+        .filter(|(_, (index, pattern))| {
+            pattern.rules.is_empty() && extended_elsewhere.contains(index)
+        })
+        .map(|(position, _)| position)
+        .collect();
+    let unused_patterns = expand_patterns(model, &extended_elsewhere, &mut budget)?;
+    if model.patterns.is_empty() {
+        return Err(Error::schema(
+            "schema",
+            None,
+            "every <pattern> in this schema is abstract, so it would check nothing; \
+             add a <pattern is-a=\"...\"> that uses one",
+        ));
+    }
+    Ok(Expansion {
+        unused_patterns,
+        rule_libraries,
+        unused_rules,
+    })
 }
 
 /// Refuses two abstract declarations that a reference could not tell apart.
@@ -62,69 +247,149 @@ fn unique_abstract_ids<'a>(element: &str, ids: impl Iterator<Item = &'a str>) ->
     Ok(())
 }
 
-/// Splices each `<extends rule="ID"/>` into the rule that references it.
+/// The abstract rules of a schema, by the pattern each is written in.
+struct AbstractRules {
+    by_pattern: Vec<HashMap<String, Rule>>,
+    /// The one pattern that declares each id, or `None` where several do.
+    declared_in: HashMap<String, Option<usize>>,
+}
+
+impl AbstractRules {
+    /// Takes the abstract rules out of the model. They exist only to be
+    /// spliced, and never fire.
+    fn take_from(model: &mut SchemaModel) -> Self {
+        let mut declared_in = HashMap::new();
+        let mut by_pattern = Vec::with_capacity(model.patterns.len());
+        for (index, pattern) in model.patterns.iter_mut().enumerate() {
+            let (abstracts, concrete): (Vec<Rule>, Vec<Rule>) = std::mem::take(&mut pattern.rules)
+                .into_iter()
+                .partition(|rule| rule.is_abstract);
+            pattern.rules = concrete;
+            let abstracts: HashMap<String, Rule> = abstracts
+                .into_iter()
+                .filter_map(|rule| rule.id.clone().map(|id| (id, rule)))
+                .collect();
+            for id in abstracts.keys() {
+                declared_in
+                    .entry(id.clone())
+                    .and_modify(|owner| *owner = None)
+                    .or_insert(Some(index));
+            }
+            by_pattern.push(abstracts);
+        }
+        Self {
+            by_pattern,
+            declared_in,
+        }
+    }
+
+    /// The rules that nothing extended, in a fixed order, each with the location
+    /// of its pattern. Those in an abstract pattern are left out: their
+    /// expressions are incomplete until its parameters are substituted.
+    fn unused(self, patterns: &[Pattern], extended: &HashSet<(usize, String)>) -> Vec<LocatedRule> {
+        let mut unused = Vec::new();
+        for (index, (rules, pattern)) in self.by_pattern.into_iter().zip(patterns).enumerate() {
+            if pattern.is_abstract {
+                continue;
+            }
+            let location = pattern_location(pattern, index);
+            let first = unused.len();
+            unused.extend(
+                rules
+                    .into_iter()
+                    .filter(|(id, _)| !extended.contains(&(index, id.clone())))
+                    .map(|(_, rule)| (location.clone(), rule)),
+            );
+            unused[first..].sort_by(|(_, a), (_, b)| a.id.cmp(&b.id));
+        }
+        unused
+    }
+
+    /// The rule that `target` names in an `extends` written in pattern
+    /// `from`, and the pattern that holds it: a rule of the same pattern, or
+    /// else the only one in the schema.
+    fn find(
+        &self,
+        target: &str,
+        from: usize,
+        extending: Option<&String>,
+    ) -> Result<(usize, &Rule)> {
+        let owner = if self.by_pattern[from].contains_key(target) {
+            Some(from)
+        } else {
+            let declared = self.declared_in.get(target).ok_or_else(|| {
+                Error::schema(
+                    "extends",
+                    extending.cloned(),
+                    format!("no abstract rule with @id={target:?} in this schema"),
+                )
+            })?;
+            *declared
+        };
+        owner
+            .map(|owner| (owner, &self.by_pattern[owner][target]))
+            .ok_or_else(|| {
+                Error::schema(
+                    "extends",
+                    extending.cloned(),
+                    format!(
+                        "several patterns declare an abstract rule with @id={target:?}, and \
+                         this pattern is not one of them; give each rule its own @id"
+                    ),
+                )
+            })
+    }
+}
+
+/// The state of splicing abstract rules into the rules that extend them.
+struct Splicing<'a> {
+    /// The abstract rules being spliced, outermost first, for finding a cycle.
+    /// An id alone does not identify one: two patterns may use the same id.
+    chain: Vec<(usize, String)>,
+    budget: &'a mut Budget,
+    /// The patterns whose abstract rules were extended from another pattern.
+    extended_elsewhere: HashSet<usize>,
+    /// Every abstract rule that was extended.
+    extended: HashSet<(usize, String)>,
+}
+
+/// Splices each `<extends rule="ID"/>` into the rule that references it, and
+/// returns the patterns whose abstract rules another pattern used, and the
+/// abstract rules that nothing used.
 ///
 /// The splice happens at the position of the `extends` element, so report
 /// order matches document order in the schema.
-fn expand_rules(model: &mut SchemaModel) -> Result<()> {
-    for pattern in &mut model.patterns {
-        let abstracts: HashMap<String, Rule> = pattern
-            .rules
-            .iter()
-            .filter(|rule| rule.is_abstract)
-            .filter_map(|rule| rule.id.clone().map(|id| (id, rule.clone())))
-            .collect();
-
-        for index in 0..pattern.rules.len() {
-            if pattern.rules[index].is_abstract {
-                continue;
-            }
-            let mut chain = Vec::new();
-            let mut count = 0_usize;
-            let rule = pattern.rules[index].clone();
-            pattern.rules[index] = splice(rule, &abstracts, &mut chain, &mut count)?;
+fn expand_rules(
+    model: &mut SchemaModel,
+    budget: &mut Budget,
+) -> Result<(HashSet<usize>, Vec<LocatedRule>)> {
+    let abstracts = AbstractRules::take_from(model);
+    let mut splicing = Splicing {
+        chain: Vec::new(),
+        budget,
+        extended_elsewhere: HashSet::new(),
+        extended: HashSet::new(),
+    };
+    for (index, pattern) in model.patterns.iter_mut().enumerate() {
+        for rule in &mut pattern.rules {
+            let (lets, assertions) = splice_parts(rule, index, &abstracts, &mut splicing)?;
+            rule.lets = lets;
+            rule.body = assertions.into_iter().map(RuleChild::Assertion).collect();
         }
-
-        // Abstract rules exist only to be spliced; they never fire.
-        pattern.rules.retain(|rule| !rule.is_abstract);
     }
-    Ok(())
+    let unused = abstracts.unused(&model.patterns, &splicing.extended);
+    Ok((splicing.extended_elsewhere, unused))
 }
 
-/// Accounts for `added` expanded items, refusing exponential DAG blow-up.
-fn charge_expanded(count: &mut usize, added: usize, id: Option<&str>) -> Result<()> {
-    *count = count.saturating_add(added);
-    if *count > MAX_EXPANDED_ITEMS {
-        return Err(Error::schema(
-            "extends",
-            id.map(ToString::to_string),
-            format!("expanded rule exceeds the limit of {MAX_EXPANDED_ITEMS} items"),
-        ));
-    }
-    Ok(())
-}
-
-/// Replaces every `Extends` in a rule's body with the target's body.
-fn splice(
-    mut rule: Rule,
-    abstracts: &HashMap<String, Rule>,
-    chain: &mut Vec<String>,
-    count: &mut usize,
-) -> Result<Rule> {
-    let (lets, assertions) = splice_parts(&mut rule, abstracts, chain, count)?;
-    rule.lets = lets;
-    rule.body = assertions.into_iter().map(RuleChild::Assertion).collect();
-    Ok(rule)
-}
-
-/// Recursively expands `rule`'s body into concrete `(lets, assertions)`.
+/// Recursively expands the body of `rule`, which is written in pattern
+/// `written_in`, into concrete `(lets, assertions)`.
 fn splice_parts(
     rule: &mut Rule,
-    abstracts: &HashMap<String, Rule>,
-    chain: &mut Vec<String>,
-    count: &mut usize,
+    written_in: usize,
+    abstracts: &AbstractRules,
+    splicing: &mut Splicing<'_>,
 ) -> Result<(Vec<Let>, Vec<Assertion>)> {
-    if chain.len() > MAX_EXTENDS_DEPTH {
+    if splicing.chain.len() > MAX_EXTENDS_DEPTH {
         return Err(Error::schema(
             "extends",
             rule.id.clone(),
@@ -138,35 +403,33 @@ fn splice_parts(
     for child in std::mem::take(&mut rule.body) {
         match child {
             RuleChild::Assertion(assertion) => {
-                charge_expanded(count, 1, rule.id.as_deref())?;
                 assertions.push(assertion);
             }
             RuleChild::Extends(target) => {
-                if chain.iter().any(|seen| seen == &target) {
-                    let mut chain = chain.clone();
-                    chain.push(target);
+                let (owner, base) = abstracts.find(&target, written_in, rule.id.as_ref())?;
+                let link = (owner, target);
+                if splicing.chain.contains(&link) {
+                    let mut ids: Vec<&str> =
+                        splicing.chain.iter().map(|(_, id)| id.as_str()).collect();
+                    ids.push(&link.1);
                     return Err(Error::schema(
                         "extends",
                         rule.id.clone(),
-                        format!("extends cycle: {}", chain.join(" -> ")),
+                        format!("extends cycle: {}", ids.join(" -> ")),
                     ));
                 }
-                let mut base = abstracts.get(&target).cloned().ok_or_else(|| {
-                    Error::schema(
-                        "extends",
-                        rule.id.clone(),
-                        format!(
-                            "no abstract rule with @id={target:?} in this pattern; \
-                             an abstract rule must be in the same pattern as the rule \
-                             that extends it"
-                        ),
-                    )
-                })?;
+                splicing.extended.insert(link.clone());
+                if owner != written_in {
+                    splicing.extended_elsewhere.insert(owner);
+                }
+                splicing.budget.take_copy(std::slice::from_ref(base), &[]);
+                splicing.budget.check("extends", rule.id.as_ref())?;
+                let mut base = base.clone();
 
-                chain.push(target);
+                splicing.chain.push(link);
                 let (base_lets, base_assertions) =
-                    splice_parts(&mut base, abstracts, chain, count)?;
-                chain.pop();
+                    splice_parts(&mut base, owner, abstracts, splicing)?;
+                splicing.chain.pop();
 
                 // The extended rule's own variables come first, so the
                 // extending rule can shadow them. Assertions spliced from an
@@ -174,29 +437,34 @@ fn splice_parts(
                 // that abstract rule when they do not set their own.
                 lets.extend(base_lets);
                 for mut assertion in base_assertions {
-                    if assertion.flag.is_none() {
-                        assertion.flag.clone_from(&base.flag);
-                    }
-                    if assertion.role.is_none() {
-                        assertion.role.clone_from(&base.role);
-                    }
-                    if assertion.subject.is_none() {
-                        assertion.subject.clone_from(&base.subject);
+                    for (own, inherited) in [
+                        (&mut assertion.flag, &base.flag),
+                        (&mut assertion.role, &base.role),
+                        (&mut assertion.subject, &base.subject),
+                    ] {
+                        if own.is_none() && splicing.budget.take(bytes_of(&[inherited])) {
+                            own.clone_from(inherited);
+                        }
                     }
                     assertions.push(assertion);
                 }
+                splicing.budget.check("extends", rule.id.as_ref())?;
             }
         }
     }
 
-    charge_expanded(count, rule.lets.len(), rule.id.as_deref())?;
     lets.extend(std::mem::take(&mut rule.lets));
     Ok((lets, assertions))
 }
 
 /// Replaces each `is-a` pattern with a copy of its abstract pattern's rules,
-/// with `$param` placeholders substituted.
-fn expand_patterns(model: &mut SchemaModel) -> Result<()> {
+/// with `$param` placeholders substituted. Returns the ids of the abstract
+/// patterns that nothing used, neither whole nor for one of their rules.
+fn expand_patterns(
+    model: &mut SchemaModel,
+    extended_elsewhere: &HashSet<usize>,
+    budget: &mut Budget,
+) -> Result<Vec<String>> {
     let abstracts: HashMap<String, Pattern> = model
         .patterns
         .iter()
@@ -216,6 +484,10 @@ fn expand_patterns(model: &mut SchemaModel) -> Result<()> {
             )
         })?;
 
+        budget.take_copy(&base.rules, &base.lets);
+        budget.take(bytes_of(&[&base.title, &base.documents]));
+        budget.check("pattern", model.patterns[index].id.as_ref())?;
+
         let parameters: HashMap<String, String> = model.patterns[index]
             .params
             .iter()
@@ -227,13 +499,13 @@ fn expand_patterns(model: &mut SchemaModel) -> Result<()> {
             .rules
             .iter()
             .cloned()
-            .map(|rule| substitute_rule(rule, &parameters))
+            .map(|rule| substitute_rule(rule, &parameters, budget))
             .collect();
         let mut combined_lets: Vec<Let> = base
             .lets
             .iter()
             .cloned()
-            .map(|binding| substitute_let(binding, &parameters))
+            .map(|binding| substitute_let(binding, &parameters, budget))
             .collect();
         combined_lets.extend(std::mem::take(&mut instance.lets));
         instance.lets = combined_lets;
@@ -241,29 +513,51 @@ fn expand_patterns(model: &mut SchemaModel) -> Result<()> {
             instance.title.clone_from(&base.title);
         }
         if instance.documents.is_none() {
-            instance.documents = base.documents.as_ref().map(|d| substitute(d, &parameters));
+            instance.documents = base
+                .documents
+                .as_ref()
+                .map(|d| substitute(d, &parameters, budget));
         }
+        budget.check("pattern", instance.id.as_ref())?;
     }
+
+    let used: HashSet<&str> = model
+        .patterns
+        .iter()
+        .filter_map(|pattern| pattern.is_a.as_deref())
+        .collect();
+    let unused = model
+        .patterns
+        .iter()
+        .enumerate()
+        .filter(|(index, pattern)| pattern.is_abstract && !extended_elsewhere.contains(index))
+        .filter_map(|(_, pattern)| pattern.id.clone())
+        .filter(|id| !used.contains(id.as_str()))
+        .collect();
 
     // Abstract patterns are templates; they never run.
     model.patterns.retain(|pattern| !pattern.is_abstract);
-    Ok(())
+    Ok(unused)
 }
 
-fn substitute_rule(mut rule: Rule, parameters: &HashMap<String, String>) -> Rule {
-    rule.context = rule.context.map(|c| substitute(&c, parameters));
-    rule.subject = rule.subject.map(|s| substitute(&s, parameters));
+fn substitute_rule(
+    mut rule: Rule,
+    parameters: &HashMap<String, String>,
+    budget: &mut Budget,
+) -> Rule {
+    rule.context = rule.context.map(|c| substitute(&c, parameters, budget));
+    rule.subject = rule.subject.map(|s| substitute(&s, parameters, budget));
     rule.lets = rule
         .lets
         .into_iter()
-        .map(|binding| substitute_let(binding, parameters))
+        .map(|binding| substitute_let(binding, parameters, budget))
         .collect();
     rule.body = rule
         .body
         .into_iter()
         .map(|child| match child {
             RuleChild::Assertion(assertion) => {
-                RuleChild::Assertion(substitute_assertion(assertion, parameters))
+                RuleChild::Assertion(substitute_assertion(assertion, parameters, budget))
             }
             RuleChild::Extends(target) => RuleChild::Extends(target),
         })
@@ -271,12 +565,18 @@ fn substitute_rule(mut rule: Rule, parameters: &HashMap<String, String>) -> Rule
     rule
 }
 
-fn substitute_let(mut binding: Let, parameters: &HashMap<String, String>) -> Let {
+fn substitute_let(
+    mut binding: Let,
+    parameters: &HashMap<String, String>,
+    budget: &mut Budget,
+) -> Let {
     binding.value = match binding.value {
         LetValue::Expression(expression) => {
-            LetValue::Expression(substitute(&expression, parameters))
+            LetValue::Expression(substitute(&expression, parameters, budget))
         }
-        LetValue::Content(content) => LetValue::Content(substitute_content(content, parameters)),
+        LetValue::Content(content) => {
+            LetValue::Content(substitute_content(content, parameters, budget))
+        }
     };
     binding
 }
@@ -284,31 +584,38 @@ fn substitute_let(mut binding: Let, parameters: &HashMap<String, String>) -> Let
 fn substitute_assertion(
     mut assertion: Assertion,
     parameters: &HashMap<String, String>,
+    budget: &mut Budget,
 ) -> Assertion {
-    assertion.test = substitute(&assertion.test, parameters);
-    assertion.subject = assertion.subject.map(|s| substitute(&s, parameters));
-    assertion.content = substitute_content(assertion.content, parameters);
+    assertion.test = substitute(&assertion.test, parameters, budget);
+    assertion.subject = assertion
+        .subject
+        .map(|s| substitute(&s, parameters, budget));
+    assertion.content = substitute_content(assertion.content, parameters, budget);
     assertion
 }
 
-fn substitute_content(content: Vec<Content>, parameters: &HashMap<String, String>) -> Vec<Content> {
+fn substitute_content(
+    content: Vec<Content>,
+    parameters: &HashMap<String, String>,
+    budget: &mut Budget,
+) -> Vec<Content> {
     content
         .into_iter()
         .map(|fragment| match fragment {
             Content::ValueOf { select } => Content::ValueOf {
-                select: substitute(&select, parameters),
+                select: substitute(&select, parameters, budget),
             },
             Content::Name { path } => Content::Name {
-                path: path.map(|p| substitute(&p, parameters)),
+                path: path.map(|p| substitute(&p, parameters, budget)),
             },
-            Content::Emph(inner) => Content::Emph(substitute_content(inner, parameters)),
+            Content::Emph(inner) => Content::Emph(substitute_content(inner, parameters, budget)),
             Content::Span { class, content } => Content::Span {
                 class,
-                content: substitute_content(content, parameters),
+                content: substitute_content(content, parameters, budget),
             },
             Content::Dir { value, content } => Content::Dir {
                 value,
-                content: substitute_content(content, parameters),
+                content: substitute_content(content, parameters, budget),
             },
             // Literal text is not substituted: the standard substitutes in
             // expressions, and a `$` in prose should stay a `$`.
@@ -323,11 +630,16 @@ fn substitute_content(content: Vec<Content>, parameters: &HashMap<String, String
 /// by a name that is a *declared* parameter. A `$` followed by anything else
 /// is left alone, so it can still resolve as a `let` variable. Substitution
 /// is single-pass, so a value containing `$x` does not expand again.
-fn substitute(expression: &str, parameters: &HashMap<String, String>) -> String {
+fn substitute(
+    expression: &str,
+    parameters: &HashMap<String, String>,
+    budget: &mut Budget,
+) -> String {
     if parameters.is_empty() || !expression.contains('$') {
         return expression.to_string();
     }
 
+    budget.take_substituted(expression.len());
     let bytes = expression.as_bytes();
     let mut out = String::with_capacity(expression.len());
     let mut index = 0;
@@ -347,6 +659,11 @@ fn substitute(expression: &str, parameters: &HashMap<String, String>) -> String 
         let name_end = name_start + scan_qname(&expression[name_start..]);
         let name = &expression[name_start..name_end];
         if let Some(value) = parameters.get(name) {
+            // The caller refuses the schema once the budget is spent, so what
+            // is returned then is never used.
+            if !budget.take_substituted(value.len()) {
+                return out;
+            }
             out.push_str(value);
             index = name_end;
         } else {
@@ -402,6 +719,10 @@ mod tests {
         let document = Document::from_str(source).unwrap();
         let mut model = parse_schema(&document).unwrap();
         expand(&mut model).unwrap_err().to_string()
+    }
+
+    fn substitute(expression: &str, parameters: &HashMap<String, String>) -> String {
+        super::substitute(expression, parameters, &mut Budget::default())
     }
 
     fn parameters(pairs: &[(&str, &str)]) -> HashMap<String, String> {
@@ -587,17 +908,22 @@ mod tests {
 
     #[test]
     fn depth_limit_and_direct_substitution_helpers_cover_defensive_edges() {
-        let rule = Rule {
-            id: Some("deep".into()),
-            ..Rule::default()
+        // Abstract rules that each extend the next, the last extending none.
+        let chain_of = |length: usize| {
+            let mut rules = format!(r#"<rule abstract="true" id="r{length}"/>"#);
+            for n in 1..length {
+                rules += &format!(
+                    r#"<rule abstract="true" id="r{n}"><extends rule="r{}"/></rule>"#,
+                    n + 1
+                );
+            }
+            format!(
+                r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron"><pattern>{rules}
+                     <rule context="a"><extends rule="r1"/></rule></pattern></schema>"#
+            )
         };
-        let mut at_limit = vec!["base".to_string(); MAX_EXTENDS_DEPTH];
-        assert!(splice(rule.clone(), &HashMap::new(), &mut at_limit, &mut 0).is_ok());
-        let mut chain = vec!["base".to_string(); MAX_EXTENDS_DEPTH + 1];
-        assert!(splice(rule, &HashMap::new(), &mut chain, &mut 0)
-            .unwrap_err()
-            .to_string()
-            .contains("deeper"));
+        assert_eq!(expanded(&chain_of(MAX_EXTENDS_DEPTH)).patterns.len(), 1);
+        assert!(expansion_error(&chain_of(MAX_EXTENDS_DEPTH + 1)).contains("deeper"));
 
         let p = parameters(&[("x", "node")]);
         assert_eq!(substitute("plain", &p), "plain");
@@ -612,7 +938,7 @@ mod tests {
             }],
             ..Rule::default()
         };
-        let substituted = substitute_rule(rule, &p);
+        let substituted = substitute_rule(rule, &p, &mut Budget::default());
         assert!(matches!(&substituted.body[0], RuleChild::Extends(id) if id == "base"));
         assert!(
             matches!(&substituted.lets[0].value, LetValue::Expression(value) if value == "node")

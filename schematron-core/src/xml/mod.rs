@@ -34,6 +34,7 @@ mod parser;
 mod streaming;
 mod writer;
 
+pub(crate) use document::ArenaMark;
 pub use document::Document;
 pub use node::{NodeId, NodeKind, QName, XMLNS_NAMESPACE, XML_NAMESPACE};
 pub use parser::{MAX_DEPTH, MAX_NAMESPACE_NODES};

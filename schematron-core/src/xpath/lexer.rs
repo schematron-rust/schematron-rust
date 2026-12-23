@@ -65,6 +65,12 @@ pub(crate) enum TokenKind {
     Or,
     Div,
     Mod,
+    /// `idiv` — XPath 2.0 integer division.
+    IntegerDivide,
+    /// `intersect` — XPath 2.0, on node sequences.
+    Intersect,
+    /// `except`
+    Except,
     /// `eq` — XPath 2.0 value comparison.
     ValueEqual,
     /// `ne`
@@ -149,6 +155,9 @@ impl fmt::Display for TokenKind {
             TokenKind::Or => f.write_str("or"),
             TokenKind::Div => f.write_str("div"),
             TokenKind::Mod => f.write_str("mod"),
+            TokenKind::IntegerDivide => f.write_str("idiv"),
+            TokenKind::Intersect => f.write_str("intersect"),
+            TokenKind::Except => f.write_str("except"),
             TokenKind::ValueEqual => f.write_str("eq"),
             TokenKind::ValueNotEqual => f.write_str("ne"),
             TokenKind::ValueLess => f.write_str("lt"),
@@ -201,12 +210,15 @@ pub(crate) fn tokenize(input: &str) -> Result<Vec<Token>, LexError> {
     tokenize_with_flags(input).map(|(tokens, _)| tokens)
 }
 
-/// Tokenizes an XPath expression and reports whether a doubled quote (`""` or
-/// `''`) appeared in any string literal (an XPath 2.0+ feature).
-pub(crate) fn tokenize_with_flags(input: &str) -> Result<(Vec<Token>, bool), LexError> {
+/// Tokenizes an XPath expression, and names an XPath 2.0 spelling in it that the
+/// tokens do not show: a doubled quote (`""` or `''`) in a string literal, or
+/// `union` for `|`.
+pub(crate) fn tokenize_with_flags(
+    input: &str,
+) -> Result<(Vec<Token>, Option<&'static str>), LexError> {
     let mut lexer = Lexer::new(input);
     lexer.run()?;
-    Ok((lexer.tokens, lexer.used_doubled_quote))
+    Ok((lexer.tokens, lexer.v2_spelling))
 }
 
 struct Lexer<'a> {
@@ -214,7 +226,7 @@ struct Lexer<'a> {
     bytes: &'a [u8],
     position: usize,
     tokens: Vec<Token>,
-    used_doubled_quote: bool,
+    v2_spelling: Option<&'static str>,
 }
 
 impl<'a> Lexer<'a> {
@@ -224,7 +236,7 @@ impl<'a> Lexer<'a> {
             bytes: input.as_bytes(),
             position: 0,
             tokens: Vec::new(),
-            used_doubled_quote: false,
+            v2_spelling: None,
         }
     }
 
@@ -302,6 +314,9 @@ impl<'a> Lexer<'a> {
                 | TokenKind::Or
                 | TokenKind::Div
                 | TokenKind::Mod
+                | TokenKind::IntegerDivide
+                | TokenKind::Intersect
+                | TokenKind::Except
                 | TokenKind::ValueEqual
                 | TokenKind::ValueNotEqual
                 | TokenKind::ValueLess
@@ -530,7 +545,7 @@ impl<'a> Lexer<'a> {
                     text.push(char::from(quote));
                     self.position += 1;
                     chunk_start = self.position;
-                    self.used_doubled_quote = true;
+                    self.v2_spelling = Some("a doubled quote in a string literal");
                     continue;
                 }
                 self.push(TokenKind::Literal(text), start);
@@ -687,6 +702,15 @@ impl<'a> Lexer<'a> {
                 "gt" => Some(TokenKind::ValueGreater),
                 "ge" => Some(TokenKind::ValueGreaterEqual),
                 "is" => Some(TokenKind::NodeIs),
+                "idiv" => Some(TokenKind::IntegerDivide),
+                "intersect" => Some(TokenKind::Intersect),
+                "except" => Some(TokenKind::Except),
+                // Another spelling of `|`, which leaves nothing in the
+                // expression for the compiler to notice.
+                "union" => {
+                    self.v2_spelling = Some("the `union` operator");
+                    Some(TokenKind::Pipe)
+                }
                 _ => None,
             };
             if let Some(kind) = kind {
@@ -835,6 +859,9 @@ mod tests {
             (TokenKind::Or, "or"),
             (TokenKind::Div, "div"),
             (TokenKind::Mod, "mod"),
+            (TokenKind::IntegerDivide, "idiv"),
+            (TokenKind::Intersect, "intersect"),
+            (TokenKind::Except, "except"),
             (TokenKind::ValueEqual, "eq"),
             (TokenKind::ValueNotEqual, "ne"),
             (TokenKind::ValueLess, "lt"),

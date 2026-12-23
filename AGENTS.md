@@ -6,7 +6,7 @@ Instructions for AI coding agents working at the `schematron-rust` monorepo root
 
 | Path | Role | Guide |
 |---|---|---|
-| `schematron/` | Pure Rust `schematron` crate | [`schematron/AGENTS.md`](schematron/AGENTS.md) |
+| `schematron/` | The published `schematron` crate: a thin wrapper over the others, with `spec/`, `examples/` and the changelog | [`schematron/AGENTS.md`](schematron/AGENTS.md) |
 | `schematron-core/` | The implementation: `src/`, `tests/`, `benches/`, `fuzz/` | [`schematron/spec/`](schematron/spec/index.md) |
 | `schematron-cli/` | The `schematron` command (`clap`) | [`schematron/spec/cli/`](schematron/spec/cli/index.md) |
 | `schematron-fake/` | Fake data generation behind `schematron fake` | [`schematron-fake/README.md`](schematron-fake/README.md) |
@@ -18,7 +18,7 @@ Instructions for AI coding agents working at the `schematron-rust` monorepo root
 
 1. **Specification first.** `schematron/spec/` is normative for crate behaviour; root `spec/` is normative for repository process. Every directory directly under `spec/` must contain `index.md` and be linked from [`spec/index.md`](spec/index.md) (enforced by `schematron/tests/docs.rs`).
 2. **Keep `llms.txt` and `llms.json` synced.** Updating root [`llms.txt`](llms.txt) or [`llms.json`](llms.json) requires updating [`schematron-rust.github.io/static/llms.txt`](schematron-rust.github.io/static/llms.txt) and [`schematron-rust.github.io/static/llms.json`](schematron-rust.github.io/static/llms.json) with absolute GitHub `blob/main/` links.
-3. **Never weaken safety or CI invariants.** Keep `-D warnings` on `clippy` and `cargo doc`, `overflow-checks = true` in `[profile.release]`, `retries = 0` in `schematron/.config/nextest.toml`, and `bin/test-packaged-features`.
+3. **Never weaken safety or CI invariants.** Keep `-D warnings` on `clippy` and `cargo doc`, `overflow-checks = true` in `[profile.release]`, `retries = 0` in `schematron-core/.config/nextest.toml`, and `bin/test-packaged-features`.
 4. **Stage named files.** Never run `git add -A` or `git add .`, and never force-push.
 5. **AI disclosure.** Follow [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AI_STATEMENT.md`](AI_STATEMENT.md).
 
@@ -31,7 +31,7 @@ Run `bin/install-hooks` (or `make install-hooks`) once per clone so `git push` r
 | `bin/ci-local --smoke` / `make smoke` | Fast fail-fast gate: docs/links/`llms.*` checks, `bin/test-ci-local`, `cargo fmt --check`, single-pass `clippy`, and `nextest --profile smoke --lib` |
 | `bin/ci-local --changed [BASE]` / `make test-changed` | Scope-aware gate via `bin/ci-changes` (docs/site-only runs 0 Cargo invocations) |
 | `bin/ci-local --fast` / `make ci-fast` | Full Rust local matrix (`--all-features` + `--no-default-features` nextest + doctests, `fuzz/` check, `cargo doc`) |
-| `bin/ci-local --full` | Adds `--release` check, `bin/test-packaged-features`, and site `pnpm` checks |
+| `bin/ci-local --full` | Adds `--release` check, `bin/test-packaged-features`, `bin/test-wasm`, and site `pnpm` checks |
 | `bin/test-ci-local` / `make test-ci-local` | Self-tests for `bin/ci-changes`, `bin/ci-local`, and 4-mirror `pre-push` deduplication |
-| `make test-coverage` | Exact 100% merged source coverage via `bin/test-coverage` |
+| `make test-coverage` | Coverage via `bin/test-coverage [CRATE ...]`: exactly 100% of merged source for `schematron-core`, at least 99% of lines for the other three |
 | `make ci-minimum-supported-rust-version` | MSRV (`1.98`) and `N-1` verification |

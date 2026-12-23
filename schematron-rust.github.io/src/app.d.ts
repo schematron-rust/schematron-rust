@@ -17,6 +17,8 @@ declare global {
        * and a search result say the same thing.
        */
       description: string;
+      /** Set only by the 404 page, which has no address of its own. */
+      notFound?: boolean;
     }
     // interface PageState {}
     // interface Platform {}

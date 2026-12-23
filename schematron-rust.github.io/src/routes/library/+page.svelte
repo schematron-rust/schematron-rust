@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { InsetText, Separator, SummaryList, SummaryListItem, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
+  import { InsetText, Separator, SummaryList, SummaryListItem, CallToAction, SectionHeading } from '@lilydesignsystem/svelte-headless';
+  import CodeBlock from '#lib/CodeBlock.svelte';
   import { VERSION, MSRV, DOCS_RS, specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
@@ -183,6 +184,8 @@ let report = schema.validate_streaming(file, &ValidateOptions::new())?;`}</code>
 
 <section class="section prose">
   <SectionHeading class="section-heading-start" eyebrow="Runnable" heading="Examples in the repo" level={2} />
+
+  <p>Run these in the <code>schematron/</code> directory of a clone:</p>
 
   <CodeBlock label="Runnable examples"><code>{`cargo run --example validate_file        # the shortest useful program
 cargo run --example report_formats       # SVRL, JSON, and text from one run

@@ -127,10 +127,11 @@ suppress it.
 
 `src/app.html` loads a blocking script, `static/assets/theme-init.js`, that resolves the theme (storage,
 then `prefers-color-scheme`) and sets `data-theme` on `<html>` *before* any
-stylesheet loads. This one still matters even with both themes preloaded:
-without the attribute set, **neither** theme's `[data-theme="…"]` selector
-matches anything, so no custom properties apply at all — a fully unstyled
-flash, not just the wrong theme. Keep its `storageKey` value
+stylesheet loads. Without the attribute, **neither** theme's
+`[data-theme="…"]` selector matches anything, so no custom properties apply at
+all. `app.html` therefore also sets `data-theme="light"` in the HTML, for a
+browser that runs no scripts; the script replaces it before the first paint, so
+a dark-theme reader sees no flash of light. Keep its `storageKey` value
 (`'schematron-theme'`) matching `ThemePicker`'s `storageKey` prop in
 `+layout.svelte`, or the two silently stop agreeing.
 
@@ -183,7 +184,9 @@ flash, not just the wrong theme. Keep its `storageKey` value
   `description`, and `+layout.svelte` writes it once as both
   `<meta name="description">` and `og:description`. Don't add either tag to
   a `+page.svelte`.
-- Code samples go in a Lily `CodeBlock`, which renders the `<pre>` itself, so
+- Code samples go in `src/lib/CodeBlock.svelte`, Lily's `CodeBlock` made
+  focusable so that a keyboard can scroll it (`import CodeBlock from
+  '#lib/CodeBlock.svelte';`). It renders the `<pre>` itself, so
   give it a bare `<code>` child. A caption goes before the block, not inside it
   (its whitespace would be preserved). Put the sample
   in a Svelte expression holding a template literal, so Svelte does not read
@@ -194,6 +197,13 @@ flash, not just the wrong theme. Keep its `storageKey` value
     <code>{`schematron --schema rules.sch data.xml`}</code>
   </CodeBlock>
   ```
+- Wrap a table in Lily's `ScrollArea` with the class `table-scroll`, for the
+  same reason. Give a `WarningCallout` `role="note"`: its default, `alert`,
+  interrupts a screen reader, and nothing here changes after loading. The page
+  tests check all three.
+- `src/routes/404/` becomes `404.html`, which GitHub Pages serves for an unknown
+  address. It is not in the navigation, the sitemap or `PAGES`. It can be served
+  at any depth, so `vite.config.ts` sets `paths.relative` to `false`.
 - No client-side JavaScript beyond what SvelteKit emits, plus the theme
   bootstrap `static/assets/theme-init.js`. The site works with
   scripting disabled; interactive disclosure uses native `<details>` via Lily's

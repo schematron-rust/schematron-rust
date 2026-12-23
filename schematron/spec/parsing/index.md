@@ -29,6 +29,12 @@ Rules:
 - `href` is resolved by the crate's `Resolver`, which by default reads the
   local filesystem relative to the schema and refuses absolute `http(s)` URIs.
   Network access is opt-in, never implicit.
+- `href` is a URI reference: `FileResolver` and `DirectoryResolver` decode
+  `%XX`, so `my%20rules.sch` is the file `my rules.sch`, and a percent sign in a
+  file name is written `%25`. Text that is not such an escape stays as written.
+  The base URI is a plain path, decoded only if it starts with `file://`.
+- Each document is read and parsed once, however many of its fragments are
+  included from one place.
 
 ### What each one splices
 
@@ -81,6 +87,7 @@ This pass validates the schema against Schematron's own content model:
 - Required attributes are checked here: `ns/@prefix`, `ns/@uri`,
   `assert/@test`, `report/@test`, `let/@name`, `param/@name`, `param/@value`,
   `active/@pattern`, `phase/@id`, `diagnostic/@id`.
+- Two `param` elements with one `@name` in a pattern are an error.
 - Mutually exclusive attributes are checked here: a rule may not be both
   abstract and have a context; a pattern may not be both abstract and `is-a`.
 
@@ -88,7 +95,9 @@ This pass validates the schema against Schematron's own content model:
 
 Two independent expansions, in this order. First, two abstract patterns with
 one `@id`, or two abstract rules with one `@id` in a pattern, are an error: a
-reference could not tell them apart.
+reference could not tell them apart. A schema whose patterns are all abstract is
+an error too, as one with no pattern is: it would check nothing, and pass every
+document.
 
 ### Abstract rules
 
@@ -96,6 +105,18 @@ For each `<extends rule="R"/>` in a concrete rule, the assertions and `let`
 bindings of abstract rule `R` are spliced into the extending rule **at the
 position of the `extends` element**, so ordering — which determines report
 order — is preserved. Extension is transitive; a cycle is an error.
+
+`R` is an abstract rule of the pattern in which the `extends` is written. If that
+pattern has none with that `@id`, it is the one in any other pattern of the
+schema, before or after. If several other patterns have one, the reference is an
+error. The abstract rule's expressions see the variables of the rule and pattern
+that extend it, not those of the pattern it is written in.
+
+An abstract rule that nothing extends must still parse: a syntax error in one of
+its expressions is an error. Its functions, prefixes and variables are not
+checked, because they may belong to another schema that shares the rule. Rules in
+an abstract pattern are not checked at all, nor, in a schema that has one, are
+expressions with a `$`: a parameter may stand for any text.
 
 ### Abstract patterns
 

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Card, Alert, Details, Tag, Separator, CallToAction, SectionHeading, CodeBlock } from '@lilydesignsystem/svelte-headless';
+  import { Card, Alert, Details, Tag, Separator, CallToAction, SectionHeading } from '@lilydesignsystem/svelte-headless';
+  import CodeBlock from '#lib/CodeBlock.svelte';
   import { VERSION, REPO, SPEC_DOCS } from '#lib/site.js';
   import { HOME_FAQ_ITEMS, buildFaqJsonLd, serializeJsonLd } from '#lib/schema-org.js';
   import type { PageData } from './$types';
@@ -261,7 +262,8 @@ schematron fake -s rules.sch    # a document that satisfies it`}</code></CodeBlo
     <p>
       No. That is the point of the crate. It is pure Rust with no
       <code>unsafe</code>, so it builds wherever <code>cargo</code> does —
-      including <code>musl</code> static builds, cross-compiles, and WebAssembly.
+      including <code>musl</code> static builds, cross-compiles, and WebAssembly
+      (in a browser, <code>current-date()</code> needs the time from your code).
     </p>
   </Details>
 

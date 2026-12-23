@@ -34,6 +34,7 @@ and shipping no CSS. All styling therefore lives in one file,
 | `/spec/` | A map of the crate's normative `spec/` directory |
 | `/help/` | Diagnosing a schema that does nothing, and the FAQ |
 | `/about/` | Crate facts, contributing, and how this site is built |
+| `/404` | Written to `404.html`, which GitHub Pages serves for an unknown address |
 
 ## Develop
 

@@ -60,6 +60,26 @@ fn bench_nested(c: &mut Criterion) {
     });
 }
 
+/// `levels` nested elements that each declare the same 20 prefixes again.
+fn redeclaring(levels: usize) -> String {
+    let declarations: Vec<String> = (0..20).map(|p| format!(" xmlns:p{p}=\"u:{p}\"")).collect();
+    let open = format!("<n{}>", declarations.concat());
+    format!("{}{}", open.repeat(levels), "</n>".repeat(levels))
+}
+
+/// Time per element must not grow with the number of levels.
+fn bench_namespace_redeclaration(c: &mut Criterion) {
+    let mut group = c.benchmark_group("xml_parse_redeclared_namespaces");
+    for levels in [100_usize, 1_000] {
+        let source = redeclaring(levels);
+        group.throughput(Throughput::Elements(levels as u64));
+        group.bench_with_input(BenchmarkId::from_parameter(levels), &source, |b, source| {
+            b.iter(|| Document::from_str(black_box(source)).unwrap());
+        });
+    }
+    group.finish();
+}
+
 fn bench_string_value(c: &mut Criterion) {
     // String value walks every descendant text node, so it is the hot path
     // for any assertion that compares element content.
@@ -81,6 +101,7 @@ criterion_group!(
     benches,
     bench_parse,
     bench_nested,
+    bench_namespace_redeclaration,
     bench_string_value,
     bench_document_order
 );

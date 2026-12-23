@@ -19,7 +19,7 @@ A document named `fake` must be written `./fake`.
 | `-p, --phase <NAME>` | Phase to run. `#ALL`, `#DEFAULT`, or a phase id. |
 | `-f, --format <FMT>` | `text` (default), `svrl`, or `json` with the `serde` feature. `svrl` and `json` accept one document unless `--quiet` is given. |
 | `-o, --output <PATH>` | Write the report here instead of stdout |
-| `--flag <FLAG>` | Report only assertions with this flag. Repeatable. |
+| `--flag <FLAG>` | Report only assertions with this flag. Repeatable. Assertions with no flag are left out; see [exit codes](#exit-codes) |
 | `--max-failures <N>` | Stop after N failed assertions. With `--flag`, only failed assertions carrying one of those flags count. |
 | `--parallel` | Evaluate patterns on separate threads; ignored when `--max-failures` is given, which keeps evaluation sequential. See [validation/](../validation/index.md) |
 | `--stream` | Validate one repeating record at a time. Requires record-local rules and sequential evaluation. See [streaming limits](../streaming/index.md#limits). |
@@ -57,8 +57,11 @@ Schematron states constraints, not a grammar, so the generator searches.
 Element and attribute names come from rule contexts and tests; values are
 changed until nothing fails. When the search gives up, nothing is written for
 that document, the failing assertions are listed, and the exit code is 1.
-Documents already written by the same run remain. A rule that matched no node
-is named in a note on stderr. Constraints through `matches()`, `key()`, `id()`,
+Documents already written by the same run remain. A value that makes an
+expression raise, such as text in `xs:date(@d)`, is replaced like any other bad
+value; exit code 3 is for a schema that does not compile and a phase it does not
+have. A rule that matched no node is named in a note on stderr, and so is one
+that never can, because an earlier rule in its pattern has the same context. Constraints through `matches()`, `key()`, `id()`,
 `document()` or checksums are usually out of reach.
 
 ## Exit codes
@@ -71,14 +74,21 @@ is named in a note on stderr. Constraints through `matches()`, `key()`, `id()`,
 | 3 | Schema error — the schema could not be compiled |
 | 4 | Document error — an input document could not be parsed |
 
-Open work ([E16, E18](../../../tasks.md#audit-2026-12-22)): with several documents,
-one that cannot be read stops the run and discards the findings for the others.
-An assertion with no flag is excluded by `--flag`, so `--flag error` can exit 0
-although an unflagged assertion failed.
+With several documents, one that cannot be read, or whose validation ends in an
+error, does not stop the run. The error goes to standard error with the
+document's path, the other documents are checked and reported, and the exit code
+is the highest that applies: 4, then 3, then 1. A problem that every document
+would meet, such as an unknown phase, stops the run at once. When no document
+could be checked, no report is written, and an existing `--output` file is left
+as it was.
 
 Successful reports never affect the exit code by themselves. `--flag` filters
 what is *reported*, and therefore also what is counted for the exit code, so
-`--flag error` gives "fail only on errors, show warnings elsewhere".
+`--flag error` fails only on errors. Warnings are not shown: to see them too,
+run again without `--flag`. **An assertion with no `@flag` is left out as well**,
+although the text report labels it `error`, so `--flag error` can exit 0 when an
+unflagged assertion fails. A note on standard error then says how many were left
+out. In a schema used with `--flag`, give every assertion a flag.
 The `--max-failures` cap counts the same filtered findings. A discarded
 warning can never use it up before an error is reached, so a capped,
 filtered run never exits 0 when its uncapped counterpart exits 1.
@@ -122,7 +132,7 @@ schematron --schema rules.sch data.xml
 # SVRL to a file, one phase only
 schematron -s rules.sch -p strict -f svrl -o report.svrl data.xml
 
-# Many documents; fail the build on errors but still show warnings
+# Many documents; report and fail only on assertions flagged "error"
 schematron -s rules.sch --flag error docs/*.xml
 
 # Pipe from another tool

@@ -11,7 +11,7 @@ repository may assume.
 
 - Let `1.N` be the latest stable Rust release published by the Rust project.
 - The MSRV MUST be `1.(N-2)`.
-- The crate, its tests, benchmarks and examples MUST compile with the
+- The four crates, their tests, benchmarks and examples MUST compile with the
   MSRV toolchain. A language or standard-library feature stabilized after the
   MSRV MUST NOT be used.
 - Only the minor version is pinned. Any patch release of the MSRV minor
@@ -23,42 +23,35 @@ repository may assume.
 
 ## Where the MSRV is recorded
 
-This repository has one Rust crate, `schematron/`, and no root `Cargo.toml`
-or Cargo workspace — there is nothing for a workspace-level setting to be
-inherited from.
+This repository has four Rust crates and no Cargo workspace, so there is no
+workspace-level setting for them to inherit. Each declares the same value:
 
-| Location                     | Form                                    |
-| ----------------------------- | --------------------------------------- |
-| `schematron/Cargo.toml`       | `[package] rust-version = "1.(N-2)"`    |
-| `.github/workflows/ci.yml`    | an `msrv` job that reads the pin above  |
+| Location                       | Form                                    |
+| ------------------------------ | --------------------------------------- |
+| `schematron-core/Cargo.toml`   | `[package] rust-version = "1.(N-2)"`    |
+| `schematron-fake/Cargo.toml`   | the same                                |
+| `schematron-cli/Cargo.toml`    | the same                                |
+| `schematron/Cargo.toml`        | the same                                |
+| `.github/workflows/ci.yml`     | an `msrv` job that reads the first pin  |
 
-`schematron/Cargo.toml`'s `rust-version` is the single source of truth:
-`cargo` refuses to build the crate with an older toolchain, and downstream
-consumers see the value in the published crate metadata. The CI `msrv` job
-does not hold a second, hand-maintained copy of the version — it reads
-`rust-version` straight out of `Cargo.toml` at run time (see
-`.github/workflows/ci.yml`'s `Read the declared MSRV` step), so there is only
-ever one place to update.
+`cargo` refuses to build a crate with an older toolchain than its
+`rust-version`, and downstream consumers see the value in the published
+metadata. The four must be equal: the test
+`every_crate_has_the_same_version_and_msrv` in `schematron/tests/docs.rs`
+fails otherwise. CI and `bin/make-ci-minimum-supported-rust-version` keep no
+copy of their own. Both read `schematron-core/Cargo.toml` when they run.
 
-`schematron/fuzz/` is a second, independent `Cargo.toml` — not a workspace
-member (there is no workspace), and not referenced as a path dependency from
-`schematron`'s own manifest. It is nightly-only (`cargo-fuzz` requires
-nightly) and is therefore outside this policy entirely: nothing here asks the
-fuzz crate to build under the MSRV toolchain.
-
-Open work ([E32](../../tasks.md#audit-2026-12-22)): this section predates the
-split into four crates. Each now has its own `rust-version`, the CI job reads the
-one in `schematron-core/Cargo.toml`, and the fuzz crate is
-`schematron-core/fuzz/`.
+`schematron-core/fuzz/` is a separate package that no crate depends on. It
+is nightly-only (`cargo-fuzz` requires nightly), so this policy does not apply
+to it.
 
 ## Maintenance
 
 When a new stable Rust release `1.N` appears, the MSRV becomes `1.(N-2)`
 **in the same change** that observes the release:
 
-1. Set `rust-version` in `schematron/Cargo.toml` to `1.(N-2)`.
-2. Run `cargo +1.(N-2) check --all-targets --all-features` from `schematron/`
-   and fix anything the older toolchain rejects — the MSRV is a floor the
+1. Set `rust-version` in all four `Cargo.toml` files to `1.(N-2)`.
+2. Run `make ci-minimum-supported-rust-version` from the repository root and fix anything the older toolchain rejects — the MSRV is a floor the
    code must meet, not a ceiling on what the code may need.
 3. Nothing needs updating in CI: the `msrv` job reads the value set in step 1.
 
@@ -70,8 +63,8 @@ justified in the commit that does it.
 ## CI enforcement
 
 CI MUST verify the MSRV, not merely declare it. The `msrv` job installs the
-exact toolchain named by `schematron/Cargo.toml`'s `rust-version` and runs
-`cargo test --all-features` with it (`cargo check` is enough to prove the
+exact toolchain named by `schematron-core/Cargo.toml`'s `rust-version` and runs
+the tests of all four crates with it (`cargo check` is enough to prove the
 MSRV question — "does this compile" — but this job runs the full test suite
 so a toolchain-specific behavior difference cannot slip through either).
 
@@ -84,8 +77,8 @@ the policy allows.
 ## Local verification
 
 From the repository root, `make ci-minimum-supported-rust-version` checks
-all crate targets with all features, then runs the full suite on each of
-the two older supported Rust minors. It uses the committed lockfile and
+all targets of `schematron-core` with all features, then runs the tests of all
+four crates, on each of the two older supported Rust minors. It uses the committed lockfile and
 accepts rustup host toolchains installed by minor or by patch version.
 A missing toolchain or failed check makes the command fail.
 

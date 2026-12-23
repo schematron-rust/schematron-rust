@@ -47,6 +47,8 @@ Windows separators. Where the instance's name is an existing file, the
 filesystem must also agree: `..` after a symlink, or a relative name placed
 under a `DirectoryResolver` root, can spell two different files alike. The
 memory resolver compares its keys literally.
+Within one pattern, a URI that `@documents` names more than once is loaded once
+and validated each time it is named.
 Two external loads share a root only when the resolver supplies the same
 rebased URI and the same text for both. A raw href used as a fallback base
 when `rebase` returns `None` cannot establish identity. Each document root
@@ -147,7 +149,8 @@ validation, not an empty node-set. See [parsing/](../parsing/index.md).
 | an id | That phase's `active/@pattern` set, in schema pattern order |
 
 Naming a phase that the schema does not define is an error. Abstract patterns
-are never active, even if a phase lists one.
+are never active, and a schema whose phase lists one, or lists a pattern that
+does not exist, is refused when it loads.
 
 ## Message instantiation
 

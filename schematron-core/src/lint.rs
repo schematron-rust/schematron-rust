@@ -86,6 +86,8 @@ pub enum LintKind {
     RuleWithNoAssertions,
     /// A pattern with no rules, which cannot do anything.
     PatternWithNoRules,
+    /// An abstract pattern that no pattern uses.
+    UnusedAbstractPattern,
     /// Two assertions in one rule testing the same thing.
     DuplicateAssertionTest,
     /// A phase that activates no pattern.
@@ -116,6 +118,7 @@ impl LintKind {
             LintKind::UnreferencedVariable => "unreferenced-variable",
             LintKind::RuleWithNoAssertions => "rule-with-no-assertions",
             LintKind::PatternWithNoRules => "pattern-with-no-rules",
+            LintKind::UnusedAbstractPattern => "unused-abstract-pattern",
             LintKind::DuplicateAssertionTest => "duplicate-assertion-test",
             LintKind::PhaseWithNoPatterns => "phase-with-no-patterns",
         }
@@ -436,9 +439,21 @@ impl Schema {
         let model = self.model();
 
         for (index, pattern) in model.patterns.iter().enumerate() {
+            // It has no rule and needs no phase: other patterns use its rules.
+            if self.expansion.rule_libraries.contains(&index) {
+                continue;
+            }
             let location = pattern_location(pattern, index);
             self.lint_pattern(pattern, &location, &mut lints);
             lint_pattern_phases(self, pattern, &location, &mut lints);
+        }
+        for id in &self.expansion.unused_patterns {
+            lints.push(Lint::new(
+                LintKind::UnusedAbstractPattern,
+                format!("pattern[@id='{id}']"),
+                "no pattern uses this abstract pattern, so its rules never run",
+                format!("add a <pattern is-a=\"{id}\">, or delete it."),
+            ));
         }
 
         lint_phases(self, &mut lints);
