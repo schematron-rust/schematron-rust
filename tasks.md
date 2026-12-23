@@ -75,13 +75,13 @@ fails without the change, the specification matches the code, and the
   maintainer skill and `schematron/README.md`.
 - [x] **E23 crates.io links**: set `repository` to the plain URL before the next
   release.
-- [ ] **E24 GitHub settings** (maintainer): Dependabot alerts, secret scanning and
-  required checks on `main`.
+- [x] **E24 GitHub settings**: Dependabot alerts, secret scanning and required
+  checks on `main`. See the [Dependabot specification](spec/dependabot/index.md).
 - [x] **E25 Toolchain on `PATH`**: the coverage and MSRV scripts work, or explain
   themselves, when Homebrew's `cargo` comes first.
 - [x] **E31 Release workflow**: `bin/check-release` compares the tag with the
   crate versions and requires a green commit. Published files are never replaced.
-- [ ] **E36 Green CI**: a run needs one macOS runner, not four. Tick this when
+- [ ] **E36 Green CI**: a run needs one macOS runner, an Intel one. Tick this when
   runs on `main` pass without a rerun.
 - [x] **E37 Codeberg mirror**: replaced by Codefloe. Its push URL is removed, and
   the documents and the website name the three mirrors in use.

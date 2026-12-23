@@ -1,6 +1,6 @@
 [package]
 name = "schematron"
-version = "0.24.0"
+version = "0.24.1"
 edition = "2021"
 autotests = false
 rust-version = "1.98"  # Policy: current stable minus two. See spec/rust-msrv-n-minus-2/index.md.
@@ -16,9 +16,9 @@ categories = ["parser-implementations", "data-structures", "text-processing"]
 exclude = ["target/*", "tests/*", ".vibe/*", ".config/*", ".cargo/*", "AGENTS.md", "deny.toml"]
 
 [dependencies]
-schematron-core = { version = "0.24.0", path = "../schematron-core", default-features = false }
-schematron-cli = { version = "0.24.0", path = "../schematron-cli", default-features = false, optional = true }
-schematron-fake = { version = "0.24.0", path = "../schematron-fake", optional = true }
+schematron-core = { version = "0.24.1", path = "../schematron-core", default-features = false }
+schematron-cli = { version = "0.24.1", path = "../schematron-cli", default-features = false, optional = true }
+schematron-fake = { version = "0.24.1", path = "../schematron-fake", optional = true }
 
 [features]
 # The same defaults as 0.21, so `cargo install schematron` still installs the command.

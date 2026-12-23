@@ -8,6 +8,9 @@ was created.
 
 ## 2026-12-23
 
+- **`schematron` 0.24.1** updates the XML parser's dependency and names an
+  encoding it does not support. See the [changelog](schematron/CHANGELOG.md).
+- The repository is mirrored to Codefloe instead of Codeberg.
 - **`schematron` 0.24.0** fixes the rest of the 2026-12-22 audit. Read the
   [changelog](schematron/CHANGELOG.md) before you upgrade: ten changes can alter
   the result of an existing schema, or stop one from compiling. Most affect

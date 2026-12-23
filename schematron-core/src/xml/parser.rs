@@ -740,10 +740,20 @@ pub(crate) fn decode_bytes(bytes: &[u8]) -> Result<String> {
         }
     };
     let parse_error = |message: String| error_after(&[], message);
-    let decode_utf8 = |bytes: &[u8]| {
-        std::str::from_utf8(bytes)
-            .map(ToString::to_string)
-            .map_err(|e| error_after(&bytes[..e.valid_up_to()], format!("invalid UTF-8: {e}")))
+    let check_encoding = |text: &str, detected| match leading_declaration(text) {
+        Some(raw) => check_declaration(raw)
+            .and_then(|declared| check_declared_encoding(declared, detected))
+            .map_err(parse_error),
+        None => Ok(()),
+    };
+    let decode_utf8 = |bytes: &[u8]| match std::str::from_utf8(bytes) {
+        Ok(text) => Ok(text.to_string()),
+        Err(e) => {
+            let valid = &bytes[..e.valid_up_to()];
+            // An encoding that the document declares explains the bytes better.
+            check_encoding(&String::from_utf8_lossy(valid), ExpectedEncoding::Utf8)?;
+            Err(error_after(valid, format!("invalid UTF-8: {e}")))
+        }
     };
     let (decoded, detected) = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         let rest = &bytes[3..];
@@ -797,11 +807,17 @@ pub(crate) fn decode_bytes(bytes: &[u8]) -> Result<String> {
             "document has a duplicate UTF-16 byte-order mark".to_string(),
         ));
     }
-    if let Some(raw) = leading_declaration(&decoded) {
-        let declared = check_declaration(raw).map_err(parse_error)?;
-        check_declared_encoding(declared, detected).map_err(parse_error)?;
-    }
+    check_encoding(&decoded, detected)?;
     Ok(decoded)
+}
+
+/// What the tokenizer says is wrong, with its causes: `quick-xml` 0.43 names
+/// only the kind of error, and leaves the reason to the error's source.
+pub(super) fn describe(error: &quick_xml::Error) -> String {
+    std::iter::successors(Some(error as &dyn std::error::Error), |e| e.source())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
 }
 
 /// Opens an element: declares its namespaces, creates the node, then attaches
@@ -1082,7 +1098,7 @@ fn parse(source: &str) -> Result<Document> {
             Place::offset(usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX));
         let event = reader
             .read_event()
-            .map_err(|e| builder.error(position, e.to_string()))?;
+            .map_err(|e| builder.error(position, describe(&e)))?;
 
         if let EventOutcome::Eof =
             handle_event(&mut builder, &mut open, &mut saw_element, position, event)?

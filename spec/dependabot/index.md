@@ -24,9 +24,29 @@ update against the action's own repository before merging.
 Review the nested Pages workflow in this monorepo when updating shared
 actions. The crate's documentation audit checks both directories for pins.
 
-## Open work
+## Repository settings
 
-As of 2026-12-22, Dependabot alerts are off for this repository, so security
-updates have nothing to act on
-([E24](../../tasks.md#audit-2026-12-22)). The maintainer needs to turn on alerts
-and secret scanning, and require the CI checks on `main`.
+These settings of `schematron-rust/schematron-rust` are on since 2026-12-23. They
+live on GitHub, not in this repository, so a change to them leaves no commit:
+
+- Dependabot alerts, which security updates act on.
+- Secret scanning, with push protection: GitHub refuses a push that holds a
+  credential it recognizes.
+- Two rulesets for `main`. Nobody may force-push to it or delete it. The CI
+  checks must pass, except the macOS one, which often waits for a runner. A
+  repository administrator can bypass the second ruleset, because a release
+  pushes a merge to `main` and CI runs on it afterwards;
+  [`bin/check-release`](../release-process/index.md) then requires that run to
+  pass before anything is published.
+
+The required checks are listed by name. After renaming or adding a job in
+`ci.yml`, change the list too, or pull requests wait for a check that no longer
+exists.
+
+To read the settings:
+
+```sh
+gh api repos/schematron-rust/schematron-rust/rules/branches/main
+gh api repos/schematron-rust/schematron-rust -q .security_and_analysis
+gh api repos/schematron-rust/schematron-rust/dependabot/alerts
+```

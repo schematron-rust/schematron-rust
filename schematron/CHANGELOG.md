@@ -3,6 +3,15 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## 0.24.1 - 2026-12-23
+
+- A document in an encoding other than UTF-8 or UTF-16, such as `ISO-8859-1`, is
+  refused with an error that names the encoding. Without `--stream` it said only
+  that the bytes were not UTF-8.
+- `quick-xml` is updated to 0.43. The crate already refused the documents that
+  this version newly refuses, so the same documents parse. Some XML error messages
+  say "ill-formed XML" instead of "ill-formed document".
+
 ## 0.24.0 - 2026-12-23
 
 More fixes from the 2026-12-22 audit. **The first ten can change the result of

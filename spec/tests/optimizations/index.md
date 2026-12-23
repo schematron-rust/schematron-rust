@@ -108,7 +108,7 @@ To keep `--smoke` under a few seconds locally, the following remain in `--fast`,
 | Integration suite (`tests/main.rs`), doctests, `--no-default-features`, `fuzz/` check, `cargo doc` | `bin/ci-local --fast`, CI `crate` job |
 | `--release` check, `bin/test-packaged-features`, `bin/test-wasm`, full `pnpm` site build + Playwright | `bin/ci-local --full`, CI `crate` / `site` jobs |
 | `cargo deny check` | CI `dependencies` job |
-| Cross-OS (`macos-latest`, `windows-latest`) | CI `native` job, all four crates in one job for each system |
+| Cross-OS (`macos-15-intel`, `windows-latest`) | CI `native` job, all four crates in one job for each system |
 | Differential (`xsltproc` ISO skeleton + Saxon-HE) | CI `differential` job |
 | Coverage of all four crates (`bin/test-coverage`) | `make test-coverage`, CI `coverage` job |
 | MSRV boundary (`1.98` / `1.99`) | `make ci-minimum-supported-rust-version`, CI `msrv` job |
