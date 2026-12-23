@@ -54,6 +54,7 @@
 //! silently returning nothing would turn a broken lookup into a passing
 //! assertion. See `spec/xpath/`.
 
+mod aggregate;
 mod ast;
 mod context;
 mod decimal;

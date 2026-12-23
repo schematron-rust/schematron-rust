@@ -5,9 +5,21 @@ git history; this file starts where the first output-affecting change did.
 
 ## Unreleased
 
-More fixes from the 2026-12-22 audit. **The first two can change the result of
-an existing schema, or stop one from compiling.**
+More fixes from the 2026-12-22 audit. **The first five can change the result of
+an existing schema, or stop one from compiling.** Those five affect only `xslt2`
+and `xslt3` schemas.
 
+- **`sum()`, `avg()`, `min()` and `max()` refuse a value that is not a number**,
+  such as an empty attribute, with an error that names it. They gave `NaN`. To
+  skip such values, write `sum(@qty[. castable as xs:double])`. `min()` and
+  `max()` now also work on strings, booleans, dates and times, and all four work
+  on durations.
+- **Arithmetic on a missing value gives nothing instead of `NaN`**, so
+  `(@missing + 1) != 5` is false. It was true. `-`, `abs()`, `floor()`,
+  `ceiling()` and `round()` do the same.
+- **Atomized values compare with numbers as numbers**: `data(@n) = 1` is true for
+  `n="1.0"`. `1e3`, `+5` and `INF` are read as numbers, and
+  `number(xs:boolean('true'))` is 1.
 - **`\w` no longer matches `_` in regular expressions**, and matches symbols
   such as `+`, as XML Schema defines it. `\W` is the reverse. Write `[\w_]` to
   accept an underscore.

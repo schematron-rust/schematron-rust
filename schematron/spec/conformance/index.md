@@ -229,7 +229,6 @@ decisions: each entry goes when its fix lands. The
 
 | ID | Until it is fixed |
 |---|---|
-| E06–E08 | Under XPath 2.0 and 3.0, `data(@a) = 1` compares as strings, and some conversions, empty operands and aggregates give `NaN`. |
 | E13 | `extends rule` finds an abstract rule only in the same pattern. |
 | E14 | `<p>` inside `<rule>`, and rich text inside `<active>`, are refused. |
 | E15 | A schema whose patterns are all abstract passes every document. |

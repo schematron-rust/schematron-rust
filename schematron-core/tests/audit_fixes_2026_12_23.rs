@@ -140,6 +140,225 @@ fn e09_every_escape_of_xml_schema_still_works() {
     assert!(holds("matches('ab', '^(a)(b){0,}$')"));
 }
 
+/// What `select` gives with `document`'s root as the context, or its error.
+fn value_in(binding: &str, select: &str, document: &str) -> Result<String, String> {
+    let schema = Schema::from_str(&format!(
+        r#"<schema xmlns="{NAMESPACE}" queryBinding="{binding}"><ns prefix="xs" uri="http://www.w3.org/2001/XMLSchema"/>
+             <pattern><rule context="r"><report test="true()"><value-of select="{select}"/></report></rule></pattern></schema>"#
+    ))
+    .unwrap_or_else(|e| panic!("{select}: {e}"));
+    let report = schema
+        .validate(&Document::from_str(document).unwrap())
+        .map_err(|e| e.to_string())?;
+    let text = report.assertions().next().unwrap().text.clone();
+    Ok(text)
+}
+
+/// Under both later versions, which must agree.
+fn value(select: &str, document: &str) -> Result<String, String> {
+    let two = value_in("xslt2", select, document);
+    assert_eq!(value_in("xslt3", select, document), two, "{select}");
+    two
+}
+
+const NUMBERS: &str = "<r n='1.0' m='1e3' plus='+5' inf='INF' bad='abc' blank=''>\
+    <q>10</q><q>9</q><w>10</w><w>x</w></r>";
+
+#[test]
+fn e06_an_atomized_value_compares_with_a_number_as_its_node_does() {
+    for (test, expected) in [
+        ("data(@n) = 1", "true"),
+        ("data(@n) != 1", "false"),
+        ("1.0 = data(@n)", "true"),
+        ("(data(@n), 5) = 1", "true"),
+        ("(@n, 5) = 1", "true"),
+        ("data(@m) = 1000", "true"),
+        ("data(@m) &lt; 1001", "true"),
+        ("data(q) = 9", "true"),
+        ("(true(), data(@n)) = 1.0", "true"),
+        // Untyped values are cast to xs:double, which rounds.
+        ("data(@n) = 1.00000000000000000001", "true"),
+        // Two exact numbers are not.
+        ("(1.0, 5) = 1.00000000000000000001", "false"),
+        // Text that is not a number equals none.
+        ("data(@bad) = 1", "false"),
+        ("data(@bad) != 1", "true"),
+    ] {
+        assert_eq!(value(test, NUMBERS).as_deref(), Ok(expected), "{test}");
+    }
+}
+
+#[test]
+fn e07_numbers_are_read_as_xml_schema_doubles_from_xpath_two() {
+    for (select, expected) in [
+        ("@m = 1000", "true"),
+        ("@m &gt; 999", "true"),
+        ("@m + 1", "1001"),
+        ("-@m", "-1000"),
+        ("number(@m)", "1000"),
+        ("floor(@m)", "1000"),
+        ("abs(@m)", "1000"),
+        ("sum(@m)", "1000"),
+        ("substring('abc', @plus - 3)", "bc"),
+        ("substring('abcdefg', 1, @plus)", "abcde"),
+        ("@plus = 5", "true"),
+        ("@inf &gt; 5", "true"),
+        ("number('Infinity')", "NaN"),
+        ("number(xs:boolean('true'))", "1"),
+        ("number(xs:boolean('false'))", "0"),
+        ("number(())", "NaN"),
+        ("xs:double('INF') + 1 = xs:double('INF')", "true"),
+        ("-xs:double('INF') &lt; 0", "true"),
+        ("count(1 to @plus)", "5"),
+        ("xs:dayTimeDuration('P1D') * @plus", "P5D"),
+        ("@plus * xs:dayTimeDuration('P1D')", "P5D"),
+        ("subsequence((1, 2, 3), 1, 1)", "1"),
+    ] {
+        assert_eq!(value(select, NUMBERS).as_deref(), Ok(expected), "{select}");
+    }
+    // XPath 1.0 has no exponent, plus sign or INF.
+    for (select, expected) in [
+        ("@m = 1000", "false"),
+        ("@m + 1", "NaN"),
+        ("@plus = 5", "false"),
+        ("number(@inf)", "NaN"),
+        ("floor(@m)", "NaN"),
+        ("sum(@m)", "NaN"),
+    ] {
+        let one = value_in("xslt", select, NUMBERS);
+        assert_eq!(one.as_deref(), Ok(expected), "{select}");
+    }
+}
+
+#[test]
+fn e08_arithmetic_on_nothing_is_nothing() {
+    for operand in ["@none", "()"] {
+        for expression in [
+            "{} + 1",
+            "1 - {}",
+            "{} * 2",
+            "2 div {}",
+            "{} mod 2",
+            "-{}",
+            "abs({})",
+            "floor({})",
+            "ceiling({})",
+            "round({})",
+            "xs:date('2024-01-01') + {}",
+            "{} * xs:dayTimeDuration('P1D')",
+            "xs:dayTimeDuration('P1D') div {}",
+            "max({})",
+            "avg({})",
+        ] {
+            let expression = expression.replace("{}", operand);
+            let empty = format!("empty({expression})");
+            assert_eq!(value(&empty, NUMBERS).as_deref(), Ok("true"), "{empty}");
+        }
+    }
+    assert_eq!(value("(@none + 1) != 5", NUMBERS).as_deref(), Ok("false"));
+    assert_eq!(value("sum(())", NUMBERS).as_deref(), Ok("0"));
+
+    // XPath 1.0 converts an empty node-set to NaN, which is not 5.
+    let one = |select| value_in("xslt", select, NUMBERS).unwrap();
+    assert_eq!(one("(@none + 1) != 5"), "true");
+    assert_eq!(one("-@none"), "NaN");
+    assert_eq!(one("round(@none)"), "NaN");
+
+    // An empty operand does not excuse one that cannot be atomized.
+    let error = value_in("xslt3", "() + concat#2", NUMBERS).unwrap_err();
+    assert!(error.contains("function item"), "{error}");
+}
+
+#[test]
+fn e08_min_and_max_order_every_ordered_type() {
+    for (select, expected) in [
+        ("max(('a', 'c', 'b'))", "c"),
+        ("min(('b', 'a', 'c'))", "a"),
+        ("max(('10', 'a'))", "a"),
+        ("max((true(), false()))", "true"),
+        ("min((true(), false()))", "false"),
+        (
+            "max((xs:date('2024-01-01'), xs:date('2024-02-01')))",
+            "2024-02-01",
+        ),
+        (
+            "min((xs:time('11:00:00'), xs:time('10:00:00')))",
+            "10:00:00",
+        ),
+        (
+            "max((xs:dayTimeDuration('P1D'), xs:dayTimeDuration('PT25H')))",
+            "P1DT1H",
+        ),
+        (
+            "min((xs:yearMonthDuration('P1Y'), xs:yearMonthDuration('P11M')))",
+            "P11M",
+        ),
+        ("max(xs:date('2024-01-01'))", "2024-01-01"),
+        // Untyped values are numbers: 10 and not 9.
+        ("max(q)", "10"),
+        ("min(q)", "9"),
+        ("max(data(q))", "10"),
+        ("max((1, q))", "10"),
+        ("max((1, 2.5)) instance of xs:decimal", "true"),
+        ("max((1, xs:double('NaN')))", "NaN"),
+        ("min((3, xs:double('2')))", "2"),
+    ] {
+        assert_eq!(value(select, NUMBERS).as_deref(), Ok(expected), "{select}");
+    }
+}
+
+#[test]
+fn e08_sums_and_averages_of_durations() {
+    for (select, expected) in [
+        (
+            "sum((xs:dayTimeDuration('P1D'), xs:dayTimeDuration('PT1H')))",
+            "P1DT1H",
+        ),
+        (
+            "avg((xs:dayTimeDuration('P1D'), xs:dayTimeDuration('P3D')))",
+            "P2D",
+        ),
+        (
+            "avg((xs:yearMonthDuration('P1Y'), xs:yearMonthDuration('P2Y')))",
+            "P1Y6M",
+        ),
+        ("sum(q)", "19"),
+        ("avg(q)", "9.5"),
+        ("avg((1, 2))", "1.5"),
+    ] {
+        assert_eq!(value(select, NUMBERS).as_deref(), Ok(expected), "{select}");
+    }
+}
+
+#[test]
+fn e08_an_aggregate_names_the_value_it_cannot_use() {
+    for name in ["sum", "avg", "min", "max"] {
+        for (argument, text) in [("w", "x"), ("@blank", ""), ("(1, data(@bad))", "abc")] {
+            let error = value(&format!("{name}({argument})"), NUMBERS).unwrap_err();
+            let expected = format!("FORG0001: {name}() was given {text:?}");
+            assert!(error.contains(&expected), "{error}");
+        }
+    }
+    for wrong in [
+        "sum((true(), true()))",
+        "avg(true())",
+        "sum(xs:date('2024-01-01'))",
+        "sum((xs:dayTimeDuration('P1D'), 1))",
+        "max((1, xs:date('2024-01-01')))",
+        "max((xs:date('2024-01-01'), xs:time('10:00:00')))",
+        "min((xs:dayTimeDuration('P1D'), xs:yearMonthDuration('P1Y')))",
+    ] {
+        let error = value(wrong, NUMBERS).unwrap_err();
+        assert!(error.contains("FORG0006"), "{wrong}: {error}");
+    }
+    let mixed = "sum((xs:dayTimeDuration('P1D'), xs:yearMonthDuration('P1Y')))";
+    assert!(value(mixed, NUMBERS).is_err());
+
+    // XPath 1.0 keeps NaN.
+    let one = value_in("xslt", "sum(w)", NUMBERS);
+    assert_eq!(one.as_deref(), Ok("NaN"));
+}
+
 /// `rules` concrete rules that each extend an abstract rule of `size`
 /// assertions.
 fn extending(rules: usize, size: usize) -> String {

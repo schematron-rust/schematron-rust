@@ -9,6 +9,7 @@ use super::ast::Expr;
 use super::context::Variables;
 use super::eval::EvalError;
 use super::temporal::{Duration, Temporal};
+use super::version::XPathVersion;
 use crate::xml::{Document, NodeId};
 use rust_decimal::Decimal;
 use std::sync::Arc;
@@ -214,6 +215,15 @@ impl Item {
             // rather than inventing an answer. See `to_xpath_string`'s doc
             // for why a function item can reach here at all.
             Item::Temporal(_) | Item::Duration(_) | Item::Function(_) => f64::NAN,
+        }
+    }
+
+    /// [`Item::to_number`] under the lexical rules of `version`.
+    pub(super) fn to_number_in(&self, document: &Document, version: XPathVersion) -> f64 {
+        match self {
+            Item::Node(node) => version.number(&document.string_value(*node)),
+            Item::String(text) => version.number(text),
+            other => other.to_number(document),
         }
     }
 
@@ -438,7 +448,25 @@ impl Value {
             Value::Number(n, _) => *n,
             Value::Boolean(b) => f64::from(u8::from(*b)),
             Value::String(s) => parse_number(s),
-            Value::NodeSet(_) | Value::Sequence(_) => parse_number(&self.to_xpath_string(document)),
+            Value::NodeSet(_) => parse_number(&self.to_xpath_string(document)),
+            // Through the item, not its string: `true` is 1, and an infinity
+            // is written in a form that is not a number.
+            Value::Sequence(items) => items
+                .first()
+                .map_or(f64::NAN, |item| item.to_number(document)),
+        }
+    }
+
+    /// [`Value::to_number`] under the lexical rules of `version`: XPath 2.0
+    /// also reads an exponent, a leading `+` and `INF`.
+    pub(super) fn to_number_in(&self, document: &Document, version: XPathVersion) -> f64 {
+        match self {
+            Value::NodeSet(_) => version.number(&self.to_xpath_string(document)),
+            Value::String(text) => version.number(text),
+            Value::Sequence(items) => items
+                .first()
+                .map_or(f64::NAN, |item| item.to_number_in(document, version)),
+            other => other.to_number(document),
         }
     }
 

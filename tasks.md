@@ -34,16 +34,16 @@ fails without the change, the specification matches the code, and the
 
 ### Second: XPath 2.0 results and resource limits
 
-- [ ] **E06 Atomized values** compare with numbers numerically.
-- [ ] **E07 Number conversion** of one-item sequences, infinities and exponents.
-- [ ] **E08 Empty operands and aggregates**: empty in, empty out; no silent `NaN`
+- [x] **E06 Atomized values** compare with numbers numerically.
+- [x] **E07 Number conversion** of one-item sequences, infinities and exponents.
+- [x] **E08 Empty operands and aggregates**: empty in, empty out; no silent `NaN`
   from `min`, `max` or `sum` over values that are not numbers.
 - [x] **E09 Regular expressions**: `\w` as XML Schema defines it, and an error for
   Rust-only syntax.
 - [x] **E10 Expansion cap** counted once for the whole schema, `is-a` included.
 - [x] **E11 `pattern/@documents`** in linear time, with a benchmark.
 - [x] **E12 Namespace scoping** in linear time, with a benchmark.
-- [ ] **E35 Saxon-HE comparisons** for each of E01 and E06 to E09.
+- [x] **E35 Saxon-HE comparisons** for each of E01 and E06 to E09.
 
 ### Third: ISO conformance and the command line
 

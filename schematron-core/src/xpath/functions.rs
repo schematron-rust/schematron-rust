@@ -7,15 +7,16 @@
 //! Arity is checked when the schema is compiled, not when a document is
 //! validated, so `contains(@x)` is an error the moment the schema loads.
 
+use super::aggregate::aggregate;
 use super::context::EvalContext;
-use super::decimal::{self, Exact};
-use super::eval::{cast_item, compare_atomic_items, EvalError};
+use super::decimal::Exact;
+use super::eval::{cast_item, compare_atomic_items, value_is_empty, EvalError};
 use super::numeric::{self, round_half_up};
 use super::temporal::{
     adjust_to_timezone, from_unix_seconds, Duration, DurationKind, Temporal, TemporalKind,
 };
 use super::uri;
-use super::value::{parse_number, FunctionItem, Item, NumericType, Value};
+use super::value::{FunctionItem, Item, NumericType, Value};
 use super::version::XPathVersion;
 use crate::xml::{xml_tokens, Document, NodeId, NodeKind, QName};
 
@@ -429,7 +430,7 @@ fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<V
                     .map_or_default(|(_, after)| after.to_string()),
             ))
         }
-        "substring" => substring(args, document).map(Value::String),
+        "substring" => substring(args, document, context.version).map(Value::String),
         "string-length" => count_double(string_argument(name, args, context)?.chars().count()),
         "normalize-space" => Ok(Value::String(normalize_space(&string_argument(
             name, args, context,
@@ -458,15 +459,8 @@ fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<V
         // is -Infinity instead of Infinity.
         "sum" => {
             let items = aggregate_items(name, &args[0], context.version)?;
-            // All-exact input stays exact. The empty sum keeps the double
-            // `0` below, which XPath 1.0 requires and 2.0 prints the same.
-            if let Some(numbers) = decimal::all_exact(&items).filter(|numbers| !numbers.is_empty())
-            {
-                return decimal::sum(&numbers)
-                    .map(Exact::into_value)
-                    .ok_or_else(|| {
-                        EvalError::new("FOAR0002: sum() is outside the range of xs:decimal")
-                    });
+            if context.version.is_v2() {
+                return aggregate(name, items, context);
             }
             Ok(double(
                 items
@@ -475,7 +469,7 @@ fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<V
                     .fold(0.0, |a, b| a + b),
             ))
         }
-        "floor" | "ceiling" | "round" => Ok(rounding(name, &args[0], document)),
+        "floor" | "ceiling" | "round" => Ok(rounding(name, &args[0], context)),
 
         "current" => Ok(Value::NodeSet(vec![context.current])),
 
@@ -525,25 +519,16 @@ fn call_v2(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Valu
         "xs:string" | "xs:boolean" | "xs:integer" | "xs:decimal" | "xs:float" | "xs:double" => {
             atomic_constructor(name, args, context)
         }
+        "abs" if value_is_empty(&args[0]) => Ok(Value::Sequence(Vec::new())),
         "abs" => Ok(match Exact::of_value(&args[0]) {
             Some(exact) => Exact {
                 value: exact.value.abs(),
                 ..exact
             }
             .into_value(),
-            None => double(args[0].to_number(document).abs()),
+            None => double(args[0].to_number_in(document, context.version).abs()),
         }),
-        // XPath 2.0: an aggregate of nothing is nothing, so `exists()` of it
-        // is false. `sum()` differs, and is zero.
-        "min" | "max" | "avg" if sequence_items(&args[0]).is_empty() => {
-            Ok(Value::Sequence(Vec::new()))
-        }
-        "min" | "max" => Ok(match exact_sequence(&args[0]) {
-            Some(numbers) => exact_extreme(name, &numbers),
-            None if name == "min" => double(extreme(args, document, f64::min)),
-            None => double(extreme(args, document, f64::max)),
-        }),
-        "avg" => average(args, document),
+        "min" | "max" | "avg" => aggregate(name, sequence_items(&args[0]), context),
         "exists" => Ok(Value::Boolean(!sequence_items(&args[0]).is_empty())),
         "empty" => Ok(Value::Boolean(sequence_items(&args[0]).is_empty())),
         "string-join" => {
@@ -731,7 +716,7 @@ fn call_v2_rest(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result
             // the front, and one past the end appends. `round_half_up`
             // mirrors `fn:round`'s own tie-breaking, so this agrees with
             // `subsequence()` on where a fractional position lands.
-            let position = round_half_up(args[1].to_number(document));
+            let position = round_half_up(args[1].to_number_in(document, context.version));
             // `NaN` names no position, and F&O declares no fallback for it, so it
             // is refused (RCA-P-3) rather than read as the front or the end.
             if position.is_nan() {
@@ -759,7 +744,7 @@ fn call_v2_rest(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result
 
         "remove" => {
             let mut items = sequence_items(&args[0]);
-            let position = round_half_up(args[1].to_number(document));
+            let position = round_half_up(args[1].to_number_in(document, context.version));
             // Out of range — including NaN, for which every comparison
             // below is false — leaves the sequence unchanged, per the F&O
             // definition, rather than an error.
@@ -886,7 +871,7 @@ fn call_v3(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Valu
 /// dynamic lookup failing as an ordinary, expected outcome to test for.
 fn function_lookup_call(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
     let name = args[0].to_xpath_string(context.document);
-    let arity = args[1].to_number(context.document);
+    let arity = args[1].to_number_in(context.document, context.version);
     if !arity.is_finite() || arity < 0.0 || arity.fract() != 0.0 {
         return Err(EvalError::new(format!(
             "function-lookup()'s arity must be a non-negative integer, but {arity} was given"
@@ -1107,9 +1092,9 @@ fn deep_equal_children(a: NodeId, b: NodeId, document: &Document) -> bool {
 fn subsequence(args: &[Value], context: &EvalContext<'_>) -> Result<Vec<Item>, EvalError> {
     let document = context.document;
     let items = sequence_items(&args[0]);
-    let start = round_half_up(args[1].to_number(document));
+    let start = round_half_up(args[1].to_number_in(document, context.version));
     let end = match args.get(2) {
-        Some(length) => start + round_half_up(length.to_number(document)),
+        Some(length) => start + round_half_up(length.to_number_in(document, context.version)),
         None => f64::INFINITY,
     };
     keep_positions(items, 1, start, end)
@@ -1153,7 +1138,7 @@ fn numbered<T>(
 ///
 /// A count above 2^53 would round, so it is refused rather than rounded; that
 /// would take more than 2^53 nodes, far beyond what fits in memory.
-fn as_f64(value: usize) -> Result<f64, EvalError> {
+pub(super) fn as_f64(value: usize) -> Result<f64, EvalError> {
     numeric::usize_to_f64(value)
         .ok_or_else(|| EvalError::new("a count is too large to be an exact xs:double"))
 }
@@ -1402,7 +1387,9 @@ fn replace_bounded(
 /// `number()`, split out to keep `call` under the line-count lint.
 fn number_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
     if let Some(value) = args.first() {
-        return Ok(double(value.to_number(context.document)));
+        return Ok(double(
+            value.to_number_in(context.document, context.version),
+        ));
     }
     if let Some(item) = &context.context_item {
         if matches!(item, Item::Function(_)) {
@@ -1410,11 +1397,10 @@ fn number_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value, E
                 "number() cannot convert a function item; it has no string or numeric value",
             ));
         }
-        return Ok(double(item.to_number(context.document)));
+        return Ok(double(item.to_number_in(context.document, context.version)));
     }
-    Ok(double(parse_number(
-        &context.document.string_value(context.node),
-    )))
+    let text = context.document.string_value(context.node);
+    Ok(double(context.version.number(&text)))
 }
 
 /// The items in an XPath 2.0 value. Every value is a sequence in that data
@@ -1727,50 +1713,21 @@ fn component_of(name: &str, args: &[Value], document: &Document) -> Result<Value
     Ok(double(value))
 }
 
-/// The numeric values of a node-set argument, for `min`, `max`, and `avg`.
-fn numbers_of(args: &[Value], document: &Document) -> Vec<f64> {
-    match &args[0] {
-        Value::NodeSet(nodes) => nodes
-            .iter()
-            .map(|&node| parse_number(&document.string_value(node)))
-            .collect(),
-        Value::Sequence(items) => items.iter().map(|item| item.to_number(document)).collect(),
-        // A single scalar is a one-item sequence in XPath 2.0 terms.
-        other => vec![other.to_number(document)],
-    }
-}
-
 /// `floor()`, `ceiling()` and `round()`: exact for an exact number, keeping
-/// its type, and on the double otherwise.
-fn rounding(name: &str, value: &Value, document: &Document) -> Value {
+/// its type, and on the double otherwise. Of nothing, nothing under XPath 2.0.
+fn rounding(name: &str, value: &Value, context: &EvalContext<'_>) -> Value {
+    if context.version.is_v2() && value_is_empty(value) {
+        return Value::Sequence(Vec::new());
+    }
     if let Some(exact) = Exact::of_value(value) {
         return exact_rounding(name, exact);
     }
-    let number = value.to_number(document);
+    let number = value.to_number_in(context.document, context.version);
     double(match name {
         "floor" => number.floor(),
         "ceiling" => number.ceil(),
         _ => round_half_up(number),
     })
-}
-
-/// `avg()`: exact when every input is, and on doubles otherwise.
-fn average(args: &[Value], document: &Document) -> Result<Value, EvalError> {
-    if let Some(numbers) = exact_sequence(&args[0]) {
-        return exact_average(&numbers);
-    }
-    let numbers = numbers_of(args, document);
-    // Folded from `0.0` for the same reason as `sum()`.
-    let total: f64 = numbers.iter().fold(0.0, |a, b| a + b);
-    as_f64(numbers.len()).map(|count| double(total / count))
-}
-
-/// The exact numbers of a non-empty, all-exact sequence argument.
-///
-/// Exact numbers exist only under XPath 2.0 and later, so this is `None` for
-/// every XPath 1.0 argument.
-fn exact_sequence(value: &Value) -> Option<Vec<Exact>> {
-    decimal::all_exact(&sequence_items(value)).filter(|numbers| !numbers.is_empty())
 }
 
 /// `floor()`, `ceiling()` and `round()` of an exact number, keeping its type.
@@ -1790,57 +1747,6 @@ fn exact_rounding(name: &str, exact: Exact) -> Value {
         }
     };
     Exact { value, ..exact }.into_value()
-}
-
-/// `min()` or `max()` of an all-exact sequence. The result is an
-/// `xs:integer` only when every input is one, as XPath 2.0's promotion of
-/// the inputs to a common type gives.
-fn exact_extreme(name: &str, numbers: &[Exact]) -> Value {
-    let integer = numbers.iter().all(|number| number.integer);
-    let chosen = if name == "min" {
-        numbers.iter().map(|number| number.value).min()
-    } else {
-        numbers.iter().map(|number| number.value).max()
-    };
-    chosen.map_or(Value::Sequence(Vec::new()), |value| {
-        Exact { value, integer }.into_value()
-    })
-}
-
-/// `avg()` of an all-exact sequence: an `xs:decimal`.
-fn exact_average(numbers: &[Exact]) -> Result<Value, EvalError> {
-    let overflow = || EvalError::new("FOAR0002: avg() is outside the range of xs:decimal");
-    let total = decimal::sum(numbers).ok_or_else(overflow)?;
-    let count = rust_decimal::Decimal::from(numbers.len());
-    total
-        .value
-        .checked_div(count)
-        .map(|value| {
-            Exact {
-                value,
-                integer: false,
-            }
-            .into_value()
-        })
-        .ok_or_else(overflow)
-}
-
-/// `min()` and `max()`, which differ only in the comparison.
-fn extreme(args: &[Value], document: &Document, pick: fn(f64, f64) -> f64) -> f64 {
-    let numbers = numbers_of(args, document);
-    // A NaN anywhere makes the result NaN, matching XPath 2.0, where a
-    // non-numeric value makes the whole call a type error and so never
-    // yields a usable answer either.
-    if numbers.iter().any(|n| n.is_nan()) {
-        return f64::NAN;
-    }
-    numbers.into_iter().fold(f64::NAN, |accumulated, next| {
-        if accumulated.is_nan() {
-            next
-        } else {
-            pick(accumulated, next)
-        }
-    })
 }
 
 /// Compiles a regular expression, honouring XPath 2.0's flag argument.
@@ -2431,12 +2337,16 @@ fn id_function(args: &[Value], context: &EvalContext<'_>) -> Result<Vec<NodeId>,
 /// The specification defines it in terms of `round()` and inequalities rather
 /// than integer slicing, which is why `substring('12345', 1.5, 2.6)` is `'234'`
 /// and why a NaN start yields the empty string instead of an error.
-fn substring(args: &[Value], document: &Document) -> Result<String, EvalError> {
+fn substring(
+    args: &[Value],
+    document: &Document,
+    version: XPathVersion,
+) -> Result<String, EvalError> {
     let text: Vec<char> = args[0].to_xpath_string(document).chars().collect();
-    let start = round_half_up(args[1].to_number(document));
+    let start = round_half_up(args[1].to_number_in(document, version));
     let end = match args.get(2) {
         Some(length) => {
-            let length = round_half_up(length.to_number(document));
+            let length = round_half_up(length.to_number_in(document, version));
             if length.is_nan() {
                 return Ok(String::new());
             }
@@ -2794,40 +2704,8 @@ mod tests {
     }
 
     #[test]
-    fn regex_flags_and_sequence_numeric_helpers_cover_every_shape() {
+    fn regex_flags_combine() {
         assert!(build_regex("^a . b$", "imsx").unwrap().is_match("A\nB"));
-
-        let document = Document::from_str("<a><n>3</n><n>7</n></a>").unwrap();
-        let root = document.document_element().unwrap();
-        let nodes = document.children(root).to_vec();
-        assert_eq!(
-            numbers_of(&[Value::NodeSet(nodes)], &document),
-            vec![3.0, 7.0]
-        );
-        assert_eq!(
-            numbers_of(
-                &[Value::Sequence(vec![
-                    Item::Number(4.0, NumericType::Double),
-                    Item::String("5".into()),
-                ])],
-                &document,
-            ),
-            vec![4.0, 5.0]
-        );
-        assert_eq!(
-            numbers_of(&[Value::Number(6.0, NumericType::Double)], &document),
-            vec![6.0]
-        );
-        assert!(extreme(&[Value::Sequence(vec![])], &document, f64::min).is_nan());
-        assert!(extreme(&[Value::String("x".into())], &document, f64::max).is_nan());
-        assert_eq!(
-            extreme(
-                &[Value::NodeSet(document.children(root).to_vec())],
-                &document,
-                f64::max
-            ),
-            7.0
-        );
     }
 
     #[test]
@@ -2894,6 +2772,7 @@ mod tests {
                     Value::Number(1.0, NumericType::Double),
                 ],
                 &document,
+                XPathVersion::V1,
             )
             .unwrap(),
             "abc"
@@ -2905,6 +2784,7 @@ mod tests {
                     Value::Number(f64::NAN, NumericType::Double),
                 ],
                 &document,
+                XPathVersion::V1,
             )
             .unwrap(),
             ""
@@ -2917,6 +2797,7 @@ mod tests {
                     Value::Number(f64::NAN, NumericType::Double),
                 ],
                 &document,
+                XPathVersion::V1,
             )
             .unwrap(),
             ""

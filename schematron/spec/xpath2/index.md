@@ -195,7 +195,7 @@ other side's duration subtype) raises `XPTY0004`.
 | `upper-case(string)`, `lower-case(string)` | |
 | `ends-with(string, string)` | The counterpart of 1.0's `starts-with` |
 | `abs(number)` | |
-| `min(node-set)`, `max(node-set)`, `avg(node-set)` | Numeric, over a node-set; of nothing, the empty sequence |
+| `min(sequence)`, `max(sequence)`, `avg(sequence)`, `sum(sequence)` | See [Aggregates](#aggregates) |
 | `exists(node-set)`, `empty(node-set)` | |
 | `string-join(sequence, separator)` | Joins the string values, in order |
 | `tokenize(input, pattern)` | Splits on a regular expression, yielding a sequence |
@@ -215,7 +215,7 @@ other side's duration subtype) raises `XPTY0004`.
 | `deep-equal(sequence, sequence)` | Structural equality: same length, and each pair of items deep-equal — never an error, unlike `eq`; `NaN` deep-equals `NaN`; a node never deep-equals an atomic value |
 | `resolve-uri(relative)` | Resolves against the document's base URI; an error if it has none |
 | `resolve-uri(relative, base)` | Resolves against an explicit base, per RFC 3986 §5.2 |
-| `count`, `exists`, `empty`, `min`, `max`, `avg`, `sum` | Accept a sequence as well as a node-set |
+| `count`, `exists`, `empty` | Accept a sequence as well as a node-set |
 | `current-date()`, `current-dateTime()`, `current-time()` | Stable for a whole validation run; see below |
 | `year-from-date`, `month-from-date`, `day-from-date` | Components of a date |
 | `year-from-dateTime`, `month-from-dateTime`, `day-from-dateTime` | Components of a dateTime |
@@ -409,6 +409,49 @@ section carried before phase 4: it used to claim real XPath 2.0 also answers
 that happened to be a harmless-looking default. It isn't — `1` is an
 `IntegerLiteral`, typed `xs:integer`, which does not derive from `xs:double`
 — so real XPath 2.0 says `false`, and the crate now agrees.
+
+### Text as a number
+
+Under XPath 2.0 and 3.0, text becomes a number by the rules of `xs:double`:
+`1e3`, `+5`, `INF` and `-INF` are numbers, as well as `1000` and `-1.5`. This
+holds in `number()`, in arithmetic, in comparisons with a number, and in every
+function that takes a number. Under XPath 1.0 those four are `NaN`, as XPath 1.0
+requires. Text that is not a number is `NaN` under every version, except in an
+[aggregate](#aggregates).
+
+A one-item sequence converts as its item does, so
+`number(xs:boolean('true'))` is 1.
+
+### Empty operands
+
+Under XPath 2.0 and 3.0, arithmetic with an empty operand gives the empty
+sequence, as do unary minus, `abs()`, `floor()`, `ceiling()` and `round()` of
+nothing. So `(@missing + 1) != 5` is false, and `<value-of select="@missing + 1"/>`
+prints nothing. Date and duration arithmetic is the same. `number(())` is `NaN`,
+as XPath 2.0 defines it. Under XPath 1.0 an empty node-set is `NaN`, so the
+comparison is true.
+
+### Aggregates
+
+| Items | `sum()`, `avg()` | `min()`, `max()` |
+|---|---|---|
+| None | `sum()` is 0, `avg()` is empty | Empty |
+| Numbers | A number | A number |
+| Nodes | Cast to `xs:double` | Cast to `xs:double` |
+| Strings | Cast to `xs:double` | As numbers when all are numbers, otherwise as text by code point |
+| Durations of one subtype | A duration | A duration |
+| Booleans, dates, dateTimes or times | Error `FORG0006` | A value of that type |
+| Different types | Error | Error `FORG0006` |
+
+Nodes, strings and numbers may be mixed, and are then all numbers. A node or a
+string that has to be a number and is not, an empty one included, is the error
+`FORG0001`, which names the text. To leave such values out, select them away:
+`sum(line/@qty[. castable as xs:double])`.
+
+XPath 2.0 always compares strings as text and refuses to add them up. This crate
+does not tell the untyped result of `data(@n)` from a string, so it reads
+strings that are numbers as numbers: `max(('10', '9'))` is 10, where XPath 2.0
+gives `'9'`.
 
 ### Exact decimal arithmetic
 
@@ -666,11 +709,14 @@ every case. They do not agree here:
 | `'x' div 2` | `NaN` | Type error |
 | `string(a)` where `a` selects several nodes | The first node's string value | Type error |
 | `a = b` on node-sets | Existential over string values | Existential over atomized values |
-| Untyped comparison | Always via string or number | Depends on the static type |
+| `'1' = 1` | Compared as numbers, because the crate does not tell a string from an atomized node such as `data(@n)` | Type error |
+| `@a = 1` where `@a` is not a number | False | Error |
+| `max(('10', '9'))`, `sum(('1', '2'))` | Strings that are numbers are read as numbers | `'9'`, and a type error |
 | `string(@a) = true()` | Casts the string to `xs:boolean`; one that is not a boolean is an error | Type error |
 
-The pattern is consistent: **where XPath 2.0 raises a type error, this crate
-produces `NaN` or picks the first node.** A schema that depends on a type
+The pattern: **where XPath 2.0 raises a type error, this crate mostly
+produces `NaN` or picks the first node.** Aggregates and comparisons with a
+boolean or a date are the exceptions, and raise an error. A schema that depends on a type
 error to fail an assertion will pass here instead.
 
 That is a real difference and it is why this document exists rather than a

@@ -18,6 +18,7 @@ use super::numeric;
 use super::temporal::{add_months, add_seconds, Duration, DurationKind, Temporal, TemporalKind};
 use super::types::integer_type_range;
 use super::value::{flatten_into_sequence, FunctionItem, Item, NumericType, Value};
+use super::version::XPathVersion;
 use crate::xml::{Document, NodeId, NodeKind};
 
 /// A failure during evaluation.
@@ -94,7 +95,7 @@ pub fn evaluate(expr: &Expr, context: &EvalContext<'_>) -> Result<Value, EvalErr
             })
         }
 
-        Expr::Negate(inner) => negate(&evaluate(inner, context)?, context.document),
+        Expr::Negate(inner) => negate(&evaluate(inner, context)?, context),
 
         Expr::Binary(op, left, right) => {
             let left = evaluate(left, context)?;
@@ -632,7 +633,11 @@ fn apply_binary(
                 return Ok(Value::Boolean((ordering == Ordering::Equal) == want_equal));
             }
             Ok(Value::Boolean(compare_equality(
-                &left, &right, document, want_equal,
+                &left,
+                &right,
+                document,
+                context.version,
+                want_equal,
             )))
         }
 
@@ -651,8 +656,21 @@ fn apply_binary(
                 return Ok(Value::Boolean(ordering_satisfies(op, ordering)));
             }
             Ok(Value::Boolean(compare_relational(
-                op, &left, &right, document,
+                op,
+                &left,
+                &right,
+                document,
+                context.version,
             )))
+        }
+
+        // XPath 2.0 section 3.4: an empty operand makes the result empty. In
+        // XPath 1.0 an empty node-set is `NaN`, below.
+        Eager::Arithmetic(op)
+            if context.version.is_v2() && (value_is_empty(&left) || value_is_empty(&right)) =>
+        {
+            reject_function_item(op.as_str(), &left, &right)?;
+            Ok(Value::Sequence(Vec::new()))
         }
 
         Eager::Arithmetic(op)
@@ -669,7 +687,7 @@ fn apply_binary(
             if matches!(op, BinaryOp::Multiply | BinaryOp::Divide)
                 && (lone_duration(&left).is_some() || lone_duration(&right).is_some()) =>
         {
-            scale_duration(op, &left, &right, document)
+            scale_duration(op, &left, &right, document, context.version)
         }
 
         Eager::Arithmetic(op) => {
@@ -678,8 +696,8 @@ fn apply_binary(
             if let (Some(a), Some(b)) = (Exact::of_value(&left), Exact::of_value(&right)) {
                 return decimal::arithmetic(op, a, b).map(Exact::into_value);
             }
-            let a = left.to_number(document);
-            let b = right.to_number(document);
+            let a = left.to_number_in(document, context.version);
+            let b = right.to_number_in(document, context.version);
             let result = match op {
                 BinaryOp::Add => a + b,
                 BinaryOp::Subtract => a - b,
@@ -754,6 +772,8 @@ fn compare_with_boolean(
         Ok(cast) => Ok(cast == Item::Boolean(true)),
         Err(why) => Err(EvalError::new(format!("`{}`: {why}", op.as_str()))),
     };
+    // Only XPath 2.0 and later cast here, and they read numbers alike.
+    let version = XPathVersion::V2;
     let right = right.clone().into_items();
     for a in left.clone().into_items() {
         for b in &right {
@@ -766,9 +786,9 @@ fn compare_with_boolean(
                 }
             } else {
                 match op {
-                    BinaryOp::Equal => general_items_equal(&a, b, document),
-                    BinaryOp::NotEqual => !general_items_equal(&a, b, document),
-                    _ => general_items_relational(op, &a, b, document),
+                    BinaryOp::Equal => general_items_equal(&a, b, document, version),
+                    BinaryOp::NotEqual => !general_items_equal(&a, b, document, version),
+                    _ => general_items_relational(op, &a, b, document, version),
                 }
             };
             if holds {
@@ -796,7 +816,13 @@ fn needs_boolean_cast(left: &Value, right: &Value) -> bool {
 /// When either side is a node-set, the comparison is true if *any* node
 /// satisfies it. That is why `a != b` is not `not(a = b)` for node-sets: both
 /// can be true at once when `a` has two different values.
-fn compare_equality(left: &Value, right: &Value, document: &Document, want_equal: bool) -> bool {
+fn compare_equality(
+    left: &Value,
+    right: &Value,
+    document: &Document,
+    version: XPathVersion,
+    want_equal: bool,
+) -> bool {
     let test = |a: &str, b: &str| (a == b) == want_equal;
 
     match (left, right) {
@@ -809,7 +835,7 @@ fn compare_equality(left: &Value, right: &Value, document: &Document, want_equal
             let b = right.clone().into_items();
             a.iter().any(|x| {
                 b.iter()
-                    .any(|y| general_items_equal(x, y, document) == want_equal)
+                    .any(|y| general_items_equal(x, y, document, version) == want_equal)
             })
         }
 
@@ -829,7 +855,7 @@ fn compare_equality(left: &Value, right: &Value, document: &Document, want_equal
         }
         (Value::NodeSet(nodes), Value::Number(n, _))
         | (Value::Number(n, _), Value::NodeSet(nodes)) => nodes.iter().any(|&node| {
-            let value = super::value::parse_number(&document.string_value(node));
+            let value = version.number(&document.string_value(node));
             // NaN is never equal to anything, so `!=` against a
             // non-numeric string is true, and `=` is false.
             (value == *n) == want_equal
@@ -845,7 +871,8 @@ fn compare_equality(left: &Value, right: &Value, document: &Document, want_equal
             if matches!(a, Value::Boolean(_)) || matches!(b, Value::Boolean(_)) {
                 (a.to_boolean() == b.to_boolean()) == want_equal
             } else if matches!(a, Value::Number(_, _)) || matches!(b, Value::Number(_, _)) {
-                (a.to_number(document) == b.to_number(document)) == want_equal
+                (a.to_number_in(document, version) == b.to_number_in(document, version))
+                    == want_equal
             } else {
                 test(&a.to_xpath_string(document), &b.to_xpath_string(document))
             }
@@ -854,7 +881,13 @@ fn compare_equality(left: &Value, right: &Value, document: &Document, want_equal
 }
 
 /// `<`, `<=`, `>`, `>=`, which always compare as numbers.
-fn compare_relational(op: BinaryOp, left: &Value, right: &Value, document: &Document) -> bool {
+fn compare_relational(
+    op: BinaryOp,
+    left: &Value,
+    right: &Value,
+    document: &Document,
+    version: XPathVersion,
+) -> bool {
     let compare = |a: f64, b: f64| match op {
         BinaryOp::Less => a < b,
         BinaryOp::LessEqual => a <= b,
@@ -886,7 +919,7 @@ fn compare_relational(op: BinaryOp, left: &Value, right: &Value, document: &Docu
         return left_items.iter().any(|a| {
             right_items
                 .iter()
-                .any(|b| general_items_relational(op, a, b, document))
+                .any(|b| general_items_relational(op, a, b, document, version))
         });
     }
 
@@ -894,9 +927,9 @@ fn compare_relational(op: BinaryOp, left: &Value, right: &Value, document: &Docu
         match value {
             Value::NodeSet(nodes) => nodes
                 .iter()
-                .map(|&n| super::value::parse_number(&document.string_value(n)))
+                .map(|&n| version.number(&document.string_value(n)))
                 .collect(),
-            other => vec![other.to_number(document)],
+            other => vec![other.to_number_in(document, version)],
         }
     };
 
@@ -1039,11 +1072,12 @@ fn compare_temporals(
 /// the first. Anything else is a type error.
 ///
 /// XPath scales a year-month duration to whole months using its `round()` rule.
-fn scale_duration(
+pub(super) fn scale_duration(
     op: BinaryOp,
     left: &Value,
     right: &Value,
     document: &Document,
+    version: XPathVersion,
 ) -> Result<Value, EvalError> {
     let item = |item: Item| Ok(Value::Sequence(vec![item]));
     let divide = op == BinaryOp::Divide;
@@ -1082,9 +1116,9 @@ fn scale_duration(
 
     // Otherwise one side is a duration and the other must be a number.
     let (duration, factor) = match (lone_duration(left), lone_duration(right)) {
-        (Some(duration), None) => (duration, right.to_number(document)),
+        (Some(duration), None) => (duration, right.to_number_in(document, version)),
         // `2 * P1D` is legal; `2 div P1D` is not.
-        (None, Some(duration)) if !divide => (duration, left.to_number(document)),
+        (None, Some(duration)) if !divide => (duration, left.to_number_in(document, version)),
         _ => {
             return Err(EvalError::new(format!(
                 "`{}` has no meaning for these operands; a duration may be \
@@ -1460,7 +1494,7 @@ fn cast_integer(item: &Item, local: &str, text: &str) -> Result<Item, Option<&'s
 
 /// Parses an XML Schema `xs:double` / `xs:float` lexical value: optional sign,
 /// decimal digits with optional exponent, or `INF`, `+INF`, `-INF`, `NaN`.
-fn parse_xsd_double(text: &str) -> Option<f64> {
+pub(super) fn parse_xsd_double(text: &str) -> Option<f64> {
     let trimmed = text.trim_matches(crate::xml::is_xml_space);
     match trimmed {
         "INF" | "+INF" => Some(f64::INFINITY),
@@ -1570,7 +1604,7 @@ fn lone_duration(value: &Value) -> Option<Duration> {
 /// durations of different subtypes — is a type error rather than a number,
 /// because XPath 2.0 gives it no meaning and inventing one would hide a
 /// mistake. See `spec/xpath2/`.
-fn temporal_arithmetic(
+pub(super) fn temporal_arithmetic(
     op: BinaryOp,
     left: &Value,
     right: &Value,
@@ -1824,14 +1858,18 @@ fn literal_number(value: f64, numeric_type: NumericType, context: &EvalContext<'
     }
 }
 
-/// Unary minus: an exact number keeps its type, anything else is a double.
-fn negate(value: &Value, document: &Document) -> Result<Value, EvalError> {
+/// Unary minus: an exact number keeps its type, anything else is a double. Of
+/// nothing it is nothing under XPath 2.0, and `NaN` under 1.0.
+fn negate(value: &Value, context: &EvalContext<'_>) -> Result<Value, EvalError> {
     value.reject_function_item("-")?;
+    if context.version.is_v2() && value_is_empty(value) {
+        return Ok(Value::Sequence(Vec::new()));
+    }
     if let Some(exact) = Exact::of_value(value) {
         Ok(decimal::negate(exact).into_value())
     } else {
         Ok(Value::Number(
-            -value.to_number(document),
+            -value.to_number_in(context.document, context.version),
             NumericType::Double,
         ))
     }
@@ -2334,6 +2372,7 @@ enum RangeEndpoint {
     AboveMax,
 }
 
+/// Reached only under XPath 2.0 and later, which have `to`.
 fn range_endpoint(value: &Value, document: &Document) -> Result<RangeEndpoint, EvalError> {
     if let Some(exact) = Exact::of_value(value) {
         let truncated = exact.value.trunc();
@@ -2345,7 +2384,7 @@ fn range_endpoint(value: &Value, document: &Document) -> Result<RangeEndpoint, E
             RangeEndpoint::AboveMax
         });
     }
-    let number = value.to_number(document);
+    let number = value.to_number_in(document, XPathVersion::V2);
     if number.is_nan() {
         return Err(EvalError::new("the bounds of a `to` range must be numbers"));
     }
@@ -2437,20 +2476,23 @@ fn integer_range(start: i64, end: i64) -> Result<Vec<Item>, EvalError> {
 
 /// General equality (`=` / `!=`) between two atomized sequence items.
 ///
-/// Numeric pairs (and a number compared against an untyped XML node) compare
-/// numerically so `NaN = NaN` is false and exact decimals keep full precision.
-fn general_items_equal(left: &Item, right: &Item, document: &Document) -> bool {
+/// Numeric pairs compare numerically, so `NaN = NaN` is false and exact decimals
+/// keep full precision. A number compares with a node or a string as doubles:
+/// XPath 2.0 casts an untyped operand to `xs:double`, and this crate does not
+/// tell an atomized node from a string, so both must give the node's answer.
+fn general_items_equal(
+    left: &Item,
+    right: &Item,
+    document: &Document,
+    version: XPathVersion,
+) -> bool {
     match (left, right) {
         (Item::Number(a, at), Item::Number(b, bt)) => {
             numeric::compare((*a, *at), (*b, *bt)) == Some(Ordering::Equal)
         }
-        (Item::Number(n, nt), Item::Node(node)) | (Item::Node(node), Item::Number(n, nt)) => {
-            let text = document.string_value(*node);
-            if let Some(exact) = Exact::of(*nt) {
-                decimal::parse_lexical(&text).is_some_and(|parsed| parsed == exact.value)
-            } else {
-                super::value::parse_number(&text) == *n
-            }
+        (Item::Number(n, _), other @ (Item::Node(_) | Item::String(_)))
+        | (other @ (Item::Node(_) | Item::String(_)), Item::Number(n, _)) => {
+            other.to_number_in(document, version) == *n
         }
         _ => left.to_xpath_string(document) == right.to_xpath_string(document),
     }
@@ -2458,12 +2500,18 @@ fn general_items_equal(left: &Item, right: &Item, document: &Document) -> bool {
 
 /// General relational comparison (`<`, `<=`, `>`, `>=`) between two sequence
 /// items, keeping exact decimal precision when both items are exact numbers.
-fn general_items_relational(op: BinaryOp, left: &Item, right: &Item, document: &Document) -> bool {
+fn general_items_relational(
+    op: BinaryOp,
+    left: &Item,
+    right: &Item,
+    document: &Document,
+    version: XPathVersion,
+) -> bool {
     let ordering = match (left, right) {
         (Item::Number(a, at), Item::Number(b, bt)) => numeric::compare((*a, *at), (*b, *bt)),
         _ => left
-            .to_number(document)
-            .partial_cmp(&right.to_number(document)),
+            .to_number_in(document, version)
+            .partial_cmp(&right.to_number_in(document, version)),
     };
     ordering.is_some_and(|ord| ordering_satisfies(op, ord))
 }
@@ -2476,7 +2524,7 @@ fn sort_and_deduplicate(mut nodes: Vec<NodeId>, document: &Document) -> Vec<Node
 }
 
 /// Whether a value holds no items.
-fn value_is_empty(value: &Value) -> bool {
+pub(super) fn value_is_empty(value: &Value) -> bool {
     match value {
         Value::NodeSet(nodes) => nodes.is_empty(),
         Value::Sequence(items) => items.is_empty(),
@@ -3510,14 +3558,36 @@ mod tests {
         let day_value = Value::Sequence(vec![Item::Duration(day)]);
         let month_value = Value::Sequence(vec![Item::Duration(month)]);
         let number = Value::Number(2.0, NumericType::Double);
-        assert!(scale_duration(BinaryOp::Multiply, &day_value, &month_value, &document).is_err());
-        assert!(scale_duration(BinaryOp::Divide, &day_value, &month_value, &document).is_err());
-        assert!(scale_duration(BinaryOp::Divide, &number, &day_value, &document).is_err());
+        assert!(scale_duration(
+            BinaryOp::Multiply,
+            &day_value,
+            &month_value,
+            &document,
+            XPathVersion::V2
+        )
+        .is_err());
+        assert!(scale_duration(
+            BinaryOp::Divide,
+            &day_value,
+            &month_value,
+            &document,
+            XPathVersion::V2
+        )
+        .is_err());
+        assert!(scale_duration(
+            BinaryOp::Divide,
+            &number,
+            &day_value,
+            &document,
+            XPathVersion::V2
+        )
+        .is_err());
         assert!(scale_duration(
             BinaryOp::Multiply,
             &day_value,
             &Value::String("not a number".into()),
             &document,
+            XPathVersion::V2,
         )
         .is_err());
 
@@ -3671,6 +3741,7 @@ mod tests {
                 &Value::Number(1.0, NumericType::Double),
                 &Value::Number(2.0, NumericType::Double),
                 &document,
+                XPathVersion::V1,
             )
         })
         .is_err());
@@ -3757,6 +3828,7 @@ mod tests {
             &Value::NodeSet(Vec::new()),
             &Value::Boolean(false),
             &document,
+            XPathVersion::V1,
             true,
         ));
         assert!(!matches_item_type(
