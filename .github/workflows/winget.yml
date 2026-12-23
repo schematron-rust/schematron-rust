@@ -50,7 +50,7 @@ jobs:
         shell: pwsh
         run: |
           Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser
-          Repair-WinGetPackageManager -Latest -Force -AllUsers
+          Repair-WinGetPackageManager -Latest -Force
           winget --version
       - name: Validate, install and run
         shell: pwsh
