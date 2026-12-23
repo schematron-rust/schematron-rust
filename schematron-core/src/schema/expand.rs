@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::compile::pattern_location;
 use super::model::{Assertion, Content, Let, LetValue, Pattern, Rule, RuleChild, SchemaModel};
 use crate::error::{Error, Result};
 
@@ -165,6 +166,9 @@ fn content_bytes(content: &[Content]) -> usize {
     }))
 }
 
+/// An abstract rule, with the location of the pattern it is written in.
+pub(crate) type LocatedRule = (String, Rule);
+
 /// What expansion removed from the model and the linter still asks about.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Expansion {
@@ -173,6 +177,8 @@ pub(crate) struct Expansion {
     /// The positions, in the expanded model, of the patterns left without a
     /// rule because they only hold abstract rules that other patterns extend.
     pub(crate) rule_libraries: Vec<usize>,
+    /// The abstract rules that no rule extends.
+    pub(crate) unused_rules: Vec<LocatedRule>,
 }
 
 /// Expands abstract rules and abstract patterns, leaving only runnable ones.
@@ -198,7 +204,7 @@ pub(crate) fn expand(model: &mut SchemaModel) -> Result<Expansion> {
         )?;
     }
     let mut budget = Budget::default();
-    let extended_elsewhere = expand_rules(model, &mut budget)?;
+    let (extended_elsewhere, unused_rules) = expand_rules(model, &mut budget)?;
     let rule_libraries = model
         .patterns
         .iter()
@@ -222,6 +228,7 @@ pub(crate) fn expand(model: &mut SchemaModel) -> Result<Expansion> {
     Ok(Expansion {
         unused_patterns,
         rule_libraries,
+        unused_rules,
     })
 }
 
@@ -276,6 +283,28 @@ impl AbstractRules {
         }
     }
 
+    /// The rules that nothing extended, in a fixed order, each with the location
+    /// of its pattern. Those in an abstract pattern are left out: their
+    /// expressions are incomplete until its parameters are substituted.
+    fn unused(self, patterns: &[Pattern], extended: &HashSet<(usize, String)>) -> Vec<LocatedRule> {
+        let mut unused = Vec::new();
+        for (index, (rules, pattern)) in self.by_pattern.into_iter().zip(patterns).enumerate() {
+            if pattern.is_abstract {
+                continue;
+            }
+            let location = pattern_location(pattern, index);
+            let first = unused.len();
+            unused.extend(
+                rules
+                    .into_iter()
+                    .filter(|(id, _)| !extended.contains(&(index, id.clone())))
+                    .map(|(_, rule)| (location.clone(), rule)),
+            );
+            unused[first..].sort_by(|(_, a), (_, b)| a.id.cmp(&b.id));
+        }
+        unused
+    }
+
     /// The rule that `target` names in an `extends` written in pattern
     /// `from`, and the pattern that holds it: a rule of the same pattern, or
     /// else the only one in the schema.
@@ -320,19 +349,26 @@ struct Splicing<'a> {
     budget: &'a mut Budget,
     /// The patterns whose abstract rules were extended from another pattern.
     extended_elsewhere: HashSet<usize>,
+    /// Every abstract rule that was extended.
+    extended: HashSet<(usize, String)>,
 }
 
 /// Splices each `<extends rule="ID"/>` into the rule that references it, and
-/// returns the patterns whose abstract rules another pattern used.
+/// returns the patterns whose abstract rules another pattern used, and the
+/// abstract rules that nothing used.
 ///
 /// The splice happens at the position of the `extends` element, so report
 /// order matches document order in the schema.
-fn expand_rules(model: &mut SchemaModel, budget: &mut Budget) -> Result<HashSet<usize>> {
+fn expand_rules(
+    model: &mut SchemaModel,
+    budget: &mut Budget,
+) -> Result<(HashSet<usize>, Vec<LocatedRule>)> {
     let abstracts = AbstractRules::take_from(model);
     let mut splicing = Splicing {
         chain: Vec::new(),
         budget,
         extended_elsewhere: HashSet::new(),
+        extended: HashSet::new(),
     };
     for (index, pattern) in model.patterns.iter_mut().enumerate() {
         for rule in &mut pattern.rules {
@@ -341,7 +377,8 @@ fn expand_rules(model: &mut SchemaModel, budget: &mut Budget) -> Result<HashSet<
             rule.body = assertions.into_iter().map(RuleChild::Assertion).collect();
         }
     }
-    Ok(splicing.extended_elsewhere)
+    let unused = abstracts.unused(&model.patterns, &splicing.extended);
+    Ok((splicing.extended_elsewhere, unused))
 }
 
 /// Recursively expands the body of `rule`, which is written in pattern
@@ -381,6 +418,7 @@ fn splice_parts(
                         format!("extends cycle: {}", ids.join(" -> ")),
                     ));
                 }
+                splicing.extended.insert(link.clone());
                 if owner != written_in {
                     splicing.extended_elsewhere.insert(owner);
                 }

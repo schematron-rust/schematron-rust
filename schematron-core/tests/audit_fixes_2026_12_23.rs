@@ -4,7 +4,9 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use schematron_core::schema::{MemoryResolver, Resolver, SchemaOptions};
+use schematron_core::schema::{
+    DirectoryResolver, FileResolver, MemoryResolver, Resolver, SchemaOptions,
+};
 use schematron_core::validate::ValidateOptions;
 use schematron_core::xml::NodeId;
 use schematron_core::xpath::check_regex;
@@ -952,4 +954,185 @@ fn e28_a_kind_test_takes_a_whole_name() {
         Ok("true")
     );
     assert!(value_of("c instance of text(c)").is_err());
+}
+
+/// Serves one library, counting how often it is read.
+#[derive(Debug)]
+struct Library {
+    text: String,
+    reads: Arc<AtomicUsize>,
+}
+
+impl Resolver for Library {
+    fn resolve(&self, _: &str, _: Option<&str>) -> schematron_core::Result<String> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        Ok(self.text.clone())
+    }
+}
+
+#[test]
+fn e29_a_library_is_read_once_however_many_fragments_it_gives() {
+    let (mut patterns, mut includes) = (String::new(), String::new());
+    for n in 0..50 {
+        patterns += &format!(
+            r#"<pattern id="p{n}"><rule context="a"><assert test="b">{n}</assert></rule></pattern>"#
+        );
+        includes += &format!(r#"<include href="lib.sch#p{}"/>"#, 49 - n);
+    }
+    let reads = Arc::new(AtomicUsize::new(0));
+    let resolver = Library {
+        text: format!(r#"<schema xmlns="{NAMESPACE}">{patterns}</schema>"#),
+        reads: Arc::clone(&reads),
+    };
+    let schema = Schema::from_str_with(
+        &format!(r#"<schema xmlns="{NAMESPACE}">{includes}</schema>"#),
+        &SchemaOptions::new().with_resolver(Arc::new(resolver)),
+    )
+    .unwrap();
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+    let report = schema
+        .validate(&Document::from_str("<a/>").unwrap())
+        .unwrap();
+    let found: Vec<_> = report.assertions().map(|a| a.text.clone()).collect();
+    let expected: Vec<_> = (0..50).rev().map(|n| n.to_string()).collect();
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn e29_a_parameter_is_given_once() {
+    let instance = |params: &str| {
+        schema(&format!(
+            r#"<pattern abstract="true" id="base"><rule context="$at"><assert test="$need">m</assert></rule></pattern>
+               <pattern is-a="base">{params}</pattern>"#
+        ))
+    };
+    assert!(instance(r#"<param name="at" value="a"/><param name="need" value="b"/>"#).is_ok());
+    let error = instance(
+        r#"<param name="at" value="a"/><param name="need" value="b"/><param name="need" value="c"/>"#,
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("need") && error.contains("more than once"),
+        "{error}"
+    );
+}
+
+#[test]
+fn e29_an_unused_abstract_rule_must_still_parse() {
+    let with = |rules: &str, more: &str| {
+        schema(&format!(
+            r#"<pattern id="lib">{rules}<rule context="a"><assert test="b">m</assert></rule></pattern>{more}"#
+        ))
+    };
+    let broken = r#"<rule abstract="true" id="r"><assert test="count(b">m</assert></rule>"#;
+    let error = with(broken, "").unwrap_err();
+    assert!(
+        error.contains("pattern[@id='lib']/rule[@id='r']/assert[1]/@test"),
+        "{error}"
+    );
+    // The first in a fixed order, and every kind of expression.
+    let two = r#"<rule abstract="true" id="z"><let name="v" value="("/><assert test="b">m</assert></rule>
+                 <rule abstract="true" id="y"><assert test="b"><value-of select=")"/></assert></rule>"#;
+    let error = with(two, "").unwrap_err();
+    assert!(
+        error.contains("rule[@id='y']/assert[1]/value-of"),
+        "{error}"
+    );
+
+    // What a name means may depend on the schema that uses the rule.
+    let names = r#"<rule abstract="true" id="r"><assert test="$v = f:x(p:b)">m</assert></rule>"#;
+    assert!(with(names, "").is_ok());
+    // A parameter can stand for any text, so `$op` cannot be judged.
+    let placeholder = r#"<rule abstract="true" id="r"><assert test="b $op c">m</assert></rule>"#;
+    assert!(with(placeholder, "").is_err());
+    let template = r#"<pattern abstract="true" id="t"><rule abstract="true" id="u"><assert test="b $op c">m</assert></rule><rule context="c"><assert test="b">m</assert></rule></pattern>"#;
+    assert!(with(placeholder, template).is_ok());
+}
+
+/// A new directory for one test, holding the named files.
+fn directory(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("schematron-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for (path, text) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    root
+}
+
+#[test]
+fn e29_an_href_is_a_uri_reference() {
+    let pattern = format!(
+        r#"<pattern xmlns="{NAMESPACE}"><include href="../50%25%20off/rule.sch"/></pattern>"#
+    );
+    let rule = format!(
+        r#"<rule xmlns="{NAMESPACE}" context="a"><assert test="false()">found</assert></rule>"#
+    );
+    let main =
+        format!(r#"<schema xmlns="{NAMESPACE}"><include href="my%20rules/p%C3%A9.sch"/></schema>"#);
+    let root = directory(
+        "e29-href",
+        &[
+            ("main.sch", main.as_str()),
+            ("my rules/pé.sch", pattern.as_str()),
+            ("50% off/rule.sch", rule.as_str()),
+        ],
+    );
+    let instance = Document::from_str("<a/>").unwrap();
+    let confined: Arc<dyn Resolver> = Arc::new(DirectoryResolver::new(&root).unwrap());
+    let options = SchemaOptions::new().with_base_uri("main.sch");
+    for schema in [
+        Schema::from_path(root.join("main.sch")),
+        Schema::from_str_with(&main, &options.with_resolver(Arc::clone(&confined))),
+    ] {
+        let report = schema.unwrap().validate(&instance).unwrap();
+        assert_eq!(report.count_failures(), 1);
+    }
+
+    // A base is a path, unless it is written as a URI.
+    let files = FileResolver::new();
+    for (href, base, path) in [
+        ("b.sch", Some("/x%20y/a.sch"), "/x%20y/b.sch"),
+        ("b.sch", Some("file:///x%20y/a.sch"), "/x y/b.sch"),
+        ("file:///x%20y/b.sch", None, "/x y/b.sch"),
+        // Not escapes, or not UTF-8 once decoded: left as written.
+        ("/100%.sch", None, "/100%.sch"),
+        ("/a%zz%2.sch", None, "/a%zz%2.sch"),
+        ("/a%FF.sch", None, "/a%FF.sch"),
+    ] {
+        assert_eq!(files.rebase(href, base).as_deref(), Some(path), "{href}");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn e29_a_refusal_does_not_say_whether_a_file_exists() {
+    let outer = directory(
+        "e29-refuse",
+        &[("root/in.sch", "<a/>"), ("secret.sch", "<b/>")],
+    );
+    let resolver = DirectoryResolver::new(outer.join("root")).unwrap();
+    assert!(resolver.resolve("in.sch", None).is_ok());
+    let message = |href: &str| {
+        let error = resolver.resolve(href, None).unwrap_err().to_string();
+        error.replace(href, "HREF")
+    };
+    let refused = message("../secret.sch");
+    assert!(refused.contains("outside it is refused"), "{refused}");
+    for href in [
+        "../missing.sch",
+        "missing.sch",
+        "..%2Fsecret.sch",
+        "%2e%2e/secret.sch",
+    ] {
+        assert_eq!(message(href), refused, "{href}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outer, outer.join("root/link")).unwrap();
+        assert_eq!(message("link/secret.sch"), refused);
+        assert_eq!(message("link/missing.sch"), refused);
+    }
+    std::fs::remove_dir_all(&outer).unwrap();
 }

@@ -89,7 +89,8 @@ against the including document, and refuses `http:` and `https:` URIs — the
 library never reaches the network on your behalf. `DirectoryResolver` reads
 local files confined to a single canonicalized root directory, refusing `../`
 traversal, absolute paths, and symlinks that escape that root (recommended for
-untrusted schemas or documents). `MemoryResolver` serves from a map, for
+untrusted schemas or documents). It gives one message for a missing file and a
+refused one, so a schema cannot ask which files exist outside the root. `MemoryResolver` serves from a map, for
 embedding a schema and its includes in a binary, and for tests. Implementing
 your own is one method.
 

@@ -348,6 +348,13 @@ impl Parser<'_> {
                             "<param> @name cannot be empty",
                         ));
                     }
+                    if pattern.params.iter().any(|param| param.name == name) {
+                        return Err(Error::schema(
+                            "param",
+                            Some(location),
+                            format!("<param name={name:?}> is given more than once"),
+                        ));
+                    }
                     pattern.params.push(Param {
                         name,
                         value: self.required_attribute(child, "value", &location)?,

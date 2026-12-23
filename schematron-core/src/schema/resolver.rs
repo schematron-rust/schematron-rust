@@ -6,6 +6,7 @@
 //! network is a decision an application makes, not something a validation
 //! library should do behind the caller's back.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -78,15 +79,16 @@ pub(crate) fn same_location(resolver: &dyn Resolver, primary: &str, origin: &str
     if primary == origin {
         return true;
     }
-    let primary_path = normalize_path(Path::new(strip_file_scheme(primary)));
-    let origin_path = normalize_path(Path::new(strip_file_scheme(origin)));
+    let (primary_file, origin_file) = (base_path(primary), base_path(origin));
+    let primary_path = normalize_path(Path::new(&*primary_file));
+    let origin_path = normalize_path(Path::new(&*origin_file));
     let lexical_alias = primary_path == origin_path
         || (primary_path.is_relative()
             && primary_path.file_name().is_some()
             && origin_path.ends_with(&primary_path));
     lexical_alias
         && resolver.rebase(primary, None).as_deref() == Some(origin)
-        && same_file_if_present(strip_file_scheme(primary), strip_file_scheme(origin))
+        && same_file_if_present(&primary_file, &origin_file)
 }
 
 /// Lets the filesystem overrule a lexical alias. `..` after a symlink, or a
@@ -114,6 +116,11 @@ fn join(href: &str, base: Option<&str>) -> PathBuf {
     normalize_path(&joined)
 }
 
+/// The local file that `href` names, relative to the file at `base`.
+fn local_path(href: &str, base: Option<&str>) -> PathBuf {
+    join(&href_path(href), base.map(base_path).as_deref())
+}
+
 fn refuse_network_uri(href: &str) -> Result<()> {
     let lower = href.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
@@ -126,6 +133,39 @@ fn refuse_network_uri(href: &str) -> Result<()> {
         });
     }
     Ok(())
+}
+
+/// The path that an `href` names. It is a URI reference, so a space is written
+/// `%20`, and a percent sign `%25`.
+fn href_path(href: &str) -> Cow<'_, str> {
+    percent_decode(href.strip_prefix(FILE_SCHEME).unwrap_or(href))
+}
+
+/// The path of a base, which is a plain path unless written as a `file:` URI.
+fn base_path(base: &str) -> Cow<'_, str> {
+    base.strip_prefix(FILE_SCHEME)
+        .map_or(Cow::Borrowed(base), percent_decode)
+}
+
+/// Decodes `%XX` escapes. Anything that is not one stays as written, and so
+/// does the whole text if the result is not UTF-8.
+fn percent_decode(text: &str) -> Cow<'_, str> {
+    if !text.contains('%') {
+        return Cow::Borrowed(text);
+    }
+    let digit = |byte: Option<&u8>| char::from(*byte?).to_digit(16);
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    while let Some((&byte, after)) = rest.split_first() {
+        let escape = digit(after.first())
+            .zip(digit(after.get(1)))
+            .filter(|_| byte == b'%')
+            .and_then(|(high, low)| u8::try_from(high << 4 | low).ok());
+        out.push(escape.unwrap_or(byte));
+        rest = if escape.is_some() { &after[2..] } else { after };
+    }
+    String::from_utf8(out).map_or(Cow::Borrowed(text), Cow::Owned)
 }
 
 fn read_local_file(path: &Path) -> Result<String> {
@@ -142,6 +182,8 @@ fn read_local_file(path: &Path) -> Result<String> {
 /// Reads included documents from the local filesystem.
 ///
 /// Relative hrefs resolve against the directory of the including document.
+/// `%XX` escapes in an href are decoded, so `my%20rules.sch` is the file
+/// `my rules.sch`.
 /// `http:` and `https:` URIs are refused with a message that says why, rather
 /// than being silently skipped or silently fetched.
 ///
@@ -171,16 +213,11 @@ impl FileResolver {
 impl Resolver for FileResolver {
     fn resolve(&self, href: &str, base: Option<&str>) -> Result<String> {
         refuse_network_uri(href)?;
-        let href = strip_file_scheme(href);
-        let base = base.map(strip_file_scheme);
-        let path = join(href, base);
-        read_local_file(&path)
+        read_local_file(&local_path(href, base))
     }
 
     fn rebase(&self, href: &str, base: Option<&str>) -> Option<String> {
-        let href = strip_file_scheme(href);
-        let base = base.map(strip_file_scheme);
-        Some(base_uri_of(&join(href, base)))
+        Some(base_uri_of(&local_path(href, base)))
     }
 }
 
@@ -229,9 +266,7 @@ impl DirectoryResolver {
     }
 
     fn resolve_path(&self, href: &str, base: Option<&str>) -> PathBuf {
-        let href = strip_file_scheme(href);
-        let base = base.map(strip_file_scheme);
-        let joined = join(href, base);
+        let joined = local_path(href, base);
         if joined.is_absolute() {
             joined
         } else {
@@ -244,16 +279,19 @@ impl Resolver for DirectoryResolver {
     fn resolve(&self, href: &str, base: Option<&str>) -> Result<String> {
         refuse_network_uri(href)?;
         let candidate = self.resolve_path(href, base);
-        let canonical = std::fs::canonicalize(&candidate).map_err(|source| Error::Resolve {
-            href: href.to_string(),
-            message: source.to_string(),
-        })?;
-        if !canonical.starts_with(&self.root) {
-            return Err(Error::Resolve {
+        // One message for a missing file and a refused one. Two would tell
+        // the author of an untrusted schema which files exist outside.
+        let canonical = std::fs::canonicalize(&candidate)
+            .ok()
+            .filter(|path| path.starts_with(&self.root))
+            .ok_or_else(|| Error::Resolve {
                 href: href.to_string(),
-                message: format!("refused path outside resolver root {}", self.root.display()),
-            });
-        }
+                message: format!(
+                    "there is no such file inside the resolver root {}, and a path \
+                     outside it is refused",
+                    self.root.display()
+                ),
+            })?;
         read_local_file(&canonical)
     }
 
@@ -262,9 +300,7 @@ impl Resolver for DirectoryResolver {
     }
 }
 
-fn strip_file_scheme(uri: &str) -> &str {
-    uri.strip_prefix("file://").unwrap_or(uri)
-}
+const FILE_SCHEME: &str = "file://";
 
 /// Serves documents from an in-memory map, keyed by href.
 ///

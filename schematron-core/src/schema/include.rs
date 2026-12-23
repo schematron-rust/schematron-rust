@@ -20,6 +20,11 @@
 //! DTD there are no attributes typed `ID`, so `id` and `xml:id` are what
 //! counts, the same convention [`crate::xpath`]'s `id()` uses.
 
+use std::borrow::Cow;
+use std::cell::OnceCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use super::model::{SCHEMATRON_1_5_NAMESPACE, SCHEMATRON_NAMESPACE};
 use super::resolver::Resolver;
 use crate::error::{Error, Result};
@@ -65,14 +70,47 @@ pub(crate) fn resolve_includes(
         order: 0,
         open_elements: 0,
         included_bytes: 0,
+        loaded: HashMap::new(),
     };
+    let source = Source::new(Cow::Borrowed(document));
     for &child in document.children(document.root()) {
-        context.copy(document, child, &mut output, root)?;
+        context.copy(&source, child, &mut output, root)?;
     }
     output.base_uri = document.base_uri().map(ToString::to_string);
     output.finalize();
     Ok(output)
 }
+
+/// A document being copied from.
+struct Source<'a> {
+    document: Cow<'a, Document>,
+    /// The Schematron elements by `@id` and `@xml:id`, found on first use.
+    ids: OnceCell<HashMap<String, NodeId>>,
+}
+
+impl<'a> Source<'a> {
+    fn new(document: Cow<'a, Document>) -> Self {
+        Self {
+            document,
+            ids: OnceCell::new(),
+        }
+    }
+
+    /// The element that the fragment of `href` names.
+    fn find(&self, fragment: &str, href: &str) -> Result<NodeId> {
+        self.ids
+            .get_or_init(|| index_ids(&self.document))
+            .get(fragment)
+            .copied()
+            .ok_or_else(|| Error::Resolve {
+                href: href.to_string(),
+                message: "no Schematron element carries that @id or @xml:id".to_string(),
+            })
+    }
+}
+
+/// What a resolver is asked for: an href without its fragment, and a base.
+type Request = (String, Option<String>);
 
 struct Context<'a> {
     resolver: &'a dyn Resolver,
@@ -90,6 +128,9 @@ struct Context<'a> {
     open_elements: usize,
     /// Bytes of values copied so far from the targets of includes.
     included_bytes: usize,
+    /// The documents read so far. Schemas include many fragments of one
+    /// library, which is read and parsed once.
+    loaded: HashMap<Request, Rc<Source<'static>>>,
 }
 
 impl Context<'_> {
@@ -129,12 +170,12 @@ impl Context<'_> {
     /// Copies one node, expanding it if it is an include.
     fn copy(
         &mut self,
-        source: &Document,
+        source: &Source<'_>,
         node: NodeId,
         output: &mut Document,
         parent: NodeId,
     ) -> Result<()> {
-        if let Some((href, splice)) = Self::directive(source, node) {
+        if let Some((href, splice)) = Self::directive(&source.document, node) {
             return self.expand(source, &href, splice, output, parent);
         }
         self.copy_verbatim(source, node, output, parent)
@@ -147,15 +188,15 @@ impl Context<'_> {
     /// depth overflowed the 2 MiB stack of a spawned thread in a debug build.
     fn copy_verbatim(
         &mut self,
-        source: &Document,
+        source: &Source<'_>,
         node: NodeId,
         output: &mut Document,
         parent: NodeId,
     ) -> Result<()> {
-        let id = self.copy_node(source, node, output, parent)?;
+        let id = self.copy_node(&source.document, node, output, parent)?;
         // Not restored on an error, which abandons the whole expansion.
         self.open_elements += 1;
-        for &child in source.children(node) {
+        for &child in source.document.children(node) {
             self.copy(source, child, output, id)?;
         }
         self.open_elements -= 1;
@@ -233,7 +274,7 @@ impl Context<'_> {
     /// Splices the target of `href` in place of the directive element.
     fn expand(
         &mut self,
-        source: &Document,
+        source: &Source<'_>,
         href: &str,
         splice: Splice,
         output: &mut Document,
@@ -247,28 +288,25 @@ impl Context<'_> {
         }
 
         let (uri, fragment) = split_fragment(href);
-        if uri.is_empty() && fragment.is_none() {
-            return Err(Error::Resolve {
-                href: href.to_string(),
-                message: "an href must name a document, a fragment, or both".to_string(),
-            });
-        }
-
-        // A bare `#id` stays inside the document being read, so there is
-        // nothing to fetch and the base URI does not move.
         if uri.is_empty() {
-            let key = same_document_key(source, href);
+            let Some(fragment) = fragment else {
+                return Err(Error::Resolve {
+                    href: href.to_string(),
+                    message: "an href must name a document, a fragment, or both".to_string(),
+                });
+            };
+            // A bare `#id` stays inside the document being read, so there is
+            // nothing to fetch and the base URI does not move.
+            let key = same_document_key(&source.document, href);
             return self.guard(key, |context| {
-                let target = fragment
-                    .and_then(|fragment| find_fragment(source, fragment))
-                    .ok_or_else(|| missing_fragment(href))?;
+                let target = source.find(fragment, href)?;
                 context.splice(source, target, splice, output, parent)
             });
         }
 
         // Use the source document's clean base URI rather than `self.chain.last()`,
         // which carries `#fragment` suffixes for cycle detection.
-        let base = source.base_uri();
+        let base = source.document.base_uri();
         let rebased = self.resolver.rebase(uri, base);
         // The fragment is part of the identity: two fragments of one document
         // are two different targets, and only a repeat of the *same* target
@@ -279,17 +317,11 @@ impl Context<'_> {
             (None, _) => href.to_string(),
         };
 
-        let text = self.resolver.resolve(uri, base)?;
-        let mut included = Document::from_str(&text)?;
-        if let Some(rebased) = rebased {
-            included.set_base_uri(rebased);
-        }
-
+        let included = self.load(uri, base, rebased)?;
         let target = match fragment {
-            Some(fragment) => {
-                find_fragment(&included, fragment).ok_or_else(|| missing_fragment(href))?
-            }
+            Some(fragment) => included.find(fragment, href)?,
             None => included
+                .document
                 .document_element()
                 .expect("the XML parser accepts only documents with a root element"),
         };
@@ -297,6 +329,26 @@ impl Context<'_> {
         self.guard(key, |context| {
             context.splice(&included, target, splice, output, parent)
         })
+    }
+
+    /// Reads and parses a document, unless this schema already included it.
+    fn load(
+        &mut self,
+        uri: &str,
+        base: Option<&str>,
+        rebased: Option<String>,
+    ) -> Result<Rc<Source<'static>>> {
+        let request = (uri.to_string(), base.map(ToString::to_string));
+        if let Some(loaded) = self.loaded.get(&request) {
+            return Ok(Rc::clone(loaded));
+        }
+        let mut document = Document::from_str(&self.resolver.resolve(uri, base)?)?;
+        if let Some(rebased) = rebased {
+            document.set_base_uri(rebased);
+        }
+        let loaded = Rc::new(Source::new(Cow::Owned(document)));
+        self.loaded.insert(request, Rc::clone(&loaded));
+        Ok(loaded)
     }
 
     /// Runs `body` with `key` on the chain, refusing to re-enter a target
@@ -321,7 +373,7 @@ impl Context<'_> {
     /// Copies the target itself, or just its children.
     fn splice(
         &mut self,
-        source: &Document,
+        source: &Source<'_>,
         target: NodeId,
         splice: Splice,
         output: &mut Document,
@@ -330,7 +382,7 @@ impl Context<'_> {
         match splice {
             Splice::Element => self.copy(source, target, output, parent),
             Splice::Children => {
-                for &child in source.children(target) {
+                for &child in source.document.children(target) {
                     self.copy(source, child, output, parent)?;
                 }
                 Ok(())
@@ -371,30 +423,36 @@ fn split_fragment(href: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// The Schematron element carrying `@id` or `@xml:id` equal to `fragment`.
+/// The Schematron elements of a document by `@id` and `@xml:id`, the first of
+/// each value.
 ///
 /// Restricted to the Schematron namespace, as the reference implementation
 /// is: it lets a fragment address a schema embedded in a larger host
 /// document, which is the case the restriction exists to serve.
-fn find_fragment(document: &Document, fragment: &str) -> Option<NodeId> {
-    (0..document.nodes.len()).map(NodeId).find(|&node| {
-        if document.kind(node) != NodeKind::Element {
-            return false;
+fn index_ids(document: &Document) -> HashMap<String, NodeId> {
+    let mut ids = HashMap::new();
+    for node in (0..document.nodes.len()).map(NodeId) {
+        let in_schematron = document.kind(node) == NodeKind::Element
+            && document.name(node).is_some_and(|name| {
+                matches!(
+                    name.uri.as_deref(),
+                    Some(SCHEMATRON_NAMESPACE | SCHEMATRON_1_5_NAMESPACE)
+                )
+            });
+        if !in_schematron {
+            continue;
         }
-        let in_schematron = document.name(node).is_some_and(|name| {
-            matches!(
-                name.uri.as_deref(),
-                Some(SCHEMATRON_NAMESPACE | SCHEMATRON_1_5_NAMESPACE)
-            )
-        });
-        in_schematron
-            && document.attributes(node).iter().any(|&a| {
-                document.name(a).is_some_and(|name| {
-                    name.local == "id"
-                        && matches!(name.uri.as_deref(), None | Some(crate::xml::XML_NAMESPACE))
-                }) && document.value(a) == fragment
-            })
-    })
+        for &a in document.attributes(node) {
+            let is_id = document.name(a).is_some_and(|name| {
+                name.local == "id"
+                    && matches!(name.uri.as_deref(), None | Some(crate::xml::XML_NAMESPACE))
+            });
+            if is_id {
+                ids.entry(document.value(a).to_string()).or_insert(node);
+            }
+        }
+    }
+    ids
 }
 
 /// The cycle key for a same-document reference.
@@ -407,13 +465,6 @@ fn same_document_key(source: &Document, href: &str) -> String {
     match source.base_uri() {
         Some(base) => format!("{base}{href}"),
         None => href.to_string(),
-    }
-}
-
-fn missing_fragment(href: &str) -> Error {
-    Error::Resolve {
-        href: href.to_string(),
-        message: "no Schematron element carries that @id or @xml:id".to_string(),
     }
 }
 

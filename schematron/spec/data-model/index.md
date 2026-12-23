@@ -107,7 +107,7 @@ Rust: `Pattern { id, is_abstract, is_a, documents, title, lets, rules, params, p
 <param name="..." value="..."/>
 ```
 
-Both attributes required. Inside an instance pattern, every occurrence of
+Both attributes required, and each name once. Inside an instance pattern, every occurrence of
 `$name` in the abstract pattern's `@context`, `@test`, `@select`, `@value`,
 and `@subject` attributes is replaced by `value` textually. See
 [parsing/](../parsing/index.md) for the exact substitution rule.

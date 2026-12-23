@@ -5,7 +5,7 @@ git history; this file starts where the first output-affecting change did.
 
 ## Unreleased
 
-More fixes from the 2026-12-22 audit. **The first eight can change the result of
+More fixes from the 2026-12-22 audit. **The first ten can change the result of
 an existing schema, or stop one from compiling.** The first seven of those affect
 only `xslt2` and `xslt3` schemas.
 
@@ -36,6 +36,11 @@ only `xslt2` and `xslt3` schemas.
   error instead of matching nothing.
 - **A schema whose patterns are all abstract is refused.** It checked nothing and
   passed every document. `--lint` reports an abstract pattern that nothing uses.
+- **Two more mistakes in a schema are refused**: a `<param>` name given twice, of
+  which the last won, and a syntax error in an abstract rule that nothing extends.
+- **`href` is read as a URI reference**: `my%20rules.sch` is the file
+  `my rules.sch`. For a file whose name holds `%20` itself, write `%2520`. This
+  applies to `include`, `extends`, `pattern/@documents` and `document()`.
 - **With several documents, one that cannot be checked no longer stops the
   command.** The others are still validated and reported, and the exit code is the
   highest that applies: 4, then 3, then 1. Messages name the document.
@@ -56,6 +61,9 @@ only `xslt2` and `xslt3` schemas.
   code is 1. It also follows `let` variables, `some` and `every`, and rules on
   `/`, which it could not build a document for. The same seed gives a different
   document than before for some schemas.
+- An included library is read and parsed once, not once for each fragment.
+- `DirectoryResolver` gives one message for a missing file and a refused one. The
+  two messages told which files exist outside its root.
 - Validation works on `wasm32-unknown-unknown`, WebAssembly in a browser. Every
   run panicked there, because it read the system clock. `current-date()` and its
   companions need `ValidateOptions::with_current_time` on that target.

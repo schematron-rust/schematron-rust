@@ -1218,7 +1218,7 @@ fn directory_resolver_confines_files_and_normalizes_relative_cycles() {
         .resolve(outside.to_str().unwrap(), None)
         .unwrap_err()
         .to_string()
-        .contains("outside resolver root"));
+        .contains("outside it is refused"));
 
     // Normalized `./self.sch` triggers IncludeCycle immediately rather than depth 64.
     let err = Schema::from_path(&self_cycle).unwrap_err();
