@@ -232,9 +232,9 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "memchr"
@@ -292,9 +292,9 @@ dependencies = [
 
 [[package]]
 name = "quick-xml"
-version = "0.42.0"
+version = "0.43.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
 dependencies = [
  "memchr",
 ]
@@ -427,7 +427,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "schematron"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "schematron-cli",
  "schematron-core",
@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "schematron-cli"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "clap",
  "schematron-core",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "schematron-core"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "quick-xml",
  "regex",
@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "schematron-fake"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "schematron-core",
  "thiserror",
@@ -657,15 +657,15 @@ dependencies = [
 
 [[package]]
 name = "windows-link"
-version = "0.2.1"
+version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
 
 [[package]]
 name = "windows-sys"
-version = "0.61.2"
+version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
 dependencies = [
  "windows-link",
 ]

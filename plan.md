@@ -34,8 +34,8 @@ each. The order is by consequence:
    each with a Saxon-HE comparison. Full coverage did not reveal these;
    comparison did.
 3. **ISO conformance and the command line (E13–E19, E26, E27).** Fixed in 0.24.0.
-4. **Tests, CI and project (E20–E25, E31, E36–E38).** Open: the GitHub
-   settings (E24), and whether CI on `main` is now green without reruns (E36).
+4. **Tests, CI and project (E20–E25, E31, E36–E38).** Open: whether
+   CI on `main` is now green without reruns (E36).
 5. **The rest (E28–E30, E32–E34).** Fixed in 0.24.0.
 
 ## Next evidence to collect

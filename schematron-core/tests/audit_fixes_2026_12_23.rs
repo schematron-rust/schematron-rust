@@ -1322,3 +1322,42 @@ fn e34_sequences_compare_as_every_pair_would() {
         assert_eq!(holds(test), expected, "{test}");
     }
 }
+
+/// The message for a document that both modes refuse.
+fn refusal(document: &[u8]) -> String {
+    let message = |error| match error {
+        Error::XmlParse { message, .. } => message,
+        other => panic!("{other}"),
+    };
+    let whole = message(Document::from_bytes(document).unwrap_err());
+    let schema =
+        schema(r#"<pattern><rule context="b"><assert test="@c"/></rule></pattern>"#).unwrap();
+    let options = ValidateOptions::new();
+    let streamed = message(schema.validate_streaming(document, &options).unwrap_err());
+    assert_eq!(whole, streamed);
+    whole
+}
+
+#[test]
+fn a_refused_document_says_why() {
+    for (document, reason) in [
+        ("<a><b/><!-- c -- d --></a>", "`--`"),
+        ("<a><b/></c></a>", "`</c>`"),
+        ("<a><b/><!-- c", "comment not closed"),
+        ("<a><b/><![CDATA[ c", "CDATA not closed"),
+        ("<a><b/><?c", "processing instruction not closed"),
+        ("<a><b c='1", "not closed"),
+        ("<a><b/>", "unclosed element"),
+    ] {
+        let message = refusal(document.as_bytes());
+        assert!(message.contains(reason), "{document}: {message}");
+    }
+}
+
+#[test]
+fn an_unsupported_encoding_is_named_before_its_bytes_are_blamed() {
+    let latin1 = b"<?xml version='1.0' encoding='ISO-8859-1'?><a><b c='\xe9'/></a>";
+    assert!(refusal(latin1).contains("\"ISO-8859-1\""));
+    let undeclared = Document::from_bytes(b"<a>\xe9</a>").unwrap_err();
+    assert!(undeclared.to_string().contains("invalid UTF-8"));
+}

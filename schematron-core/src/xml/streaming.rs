@@ -405,7 +405,7 @@ fn read_error(
                 .next()
                 .filter(|chunk| !chunk.invalid().is_empty());
             let before = valid.map_or("", |chunk| chunk.valid());
-            builder.error(start.inside("", before), other.to_string())
+            builder.error(start.inside("", before), super::parser::describe(&other))
         }
     }
 }

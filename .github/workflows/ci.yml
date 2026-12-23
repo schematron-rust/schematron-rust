@@ -139,15 +139,16 @@ jobs:
           manifest-path: ${{ matrix.manifest }}
           command: check
 
-  # All four crates in one job for each system. GitHub often has no macOS runner
-  # to give and cancels the job after a wait; with a job for each crate, a run
-  # needed four of them and was rarely green.
+  # All four crates in one job for each system. GitHub often has no Apple silicon
+  # runner to give and cancels the job after 15 minutes, so this uses an Intel one.
+  # The maintainer's own checks run on Apple silicon, and so does the smoke test in
+  # release.yml. macOS is left out of the checks that `main` requires.
   native:
     name: Native crate tests (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     env:
       RUSTUP_TOOLCHAIN: stable

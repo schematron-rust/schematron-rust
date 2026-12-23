@@ -1,6 +1,6 @@
 [package]
 name = "schematron-core"
-version = "0.24.0"
+version = "0.24.1"
 edition = "2021"
 autotests = false
 rust-version = "1.98"  # Policy: current stable minus two. See spec/rust-msrv-n-minus-2/index.md.
@@ -16,7 +16,7 @@ categories = ["parser-implementations", "data-structures", "text-processing"]
 exclude = ["target/*", "fuzz/*", "tests/*", ".vibe/*", ".config/*", ".cargo/*", "clippy.toml", "deny.toml"]
 
 [dependencies]
-quick-xml = "0.42"
+quick-xml = "0.43"
 thiserror = "2"
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }

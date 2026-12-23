@@ -242,9 +242,9 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "memchr"
@@ -302,9 +302,9 @@ dependencies = [
 
 [[package]]
 name = "quick-xml"
-version = "0.42.0"
+version = "0.43.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
 dependencies = [
  "memchr",
 ]
@@ -446,7 +446,7 @@ dependencies = [
 
 [[package]]
 name = "schematron-cli"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "assertables",
  "clap",
@@ -456,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "schematron-core"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "quick-xml",
  "regex",
@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "schematron-fake"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "schematron-core",
  "thiserror",
