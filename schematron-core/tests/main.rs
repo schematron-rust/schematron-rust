@@ -8,6 +8,7 @@
 mod audit_fixes_2026_11_30;
 mod audit_fixes_2026_12_03;
 mod audit_fixes_2026_12_07;
+mod audit_fixes_2026_12_22;
 mod checked_arithmetic_guards;
 mod corpus;
 mod differential;

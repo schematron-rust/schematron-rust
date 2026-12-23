@@ -3,6 +3,28 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## 0.23.0 - 2026-12-23
+
+Fixes from the 2026-12-22 audit. **Three of these can change the result of an
+existing schema.**
+
+- **`@a = true()` now reads the attribute under `xslt2` and `xslt3`.** It asked
+  only whether `@a` exists, so `<assert test="@approved = true()">` passed for
+  `approved="false"`. A value that is not a boolean is now an evaluation error.
+  `xslt` (XPath 1.0) schemas are unchanged. To test for existence, write
+  `exists(@a)`.
+- **`castable as xs:byte` and the other types derived from `xs:integer` check
+  the range**, so `'300' castable as xs:byte` is false. `instance of` and
+  `treat as` refuse those types when the schema compiles, as does any type
+  operator given a type this crate does not support or an undeclared prefix.
+- **XML whose attributes are not separated by white space is refused**, as in
+  `<a b='1'c='2'/>`, in documents and schemas, streamed or not.
+- Chained includes and long chains of closures return an error. Both could
+  overflow the stack and abort the process.
+- A cast to `xs:boolean` no longer trims characters that are not XML white
+  space, such as U+00A0.
+- The links in the README work on crates.io.
+
 ## 0.22.0 - 2026-12-22
 
 - **The implementation moved to the new `schematron-core` crate.**

@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 #[cfg(test)]
 use super::value::NumericType;
-use super::value::{Item, Value};
+use super::value::{FunctionItem, Item, Value};
 use super::version::XPathVersion;
 use crate::xml::{Document, NodeId};
 
@@ -314,6 +314,9 @@ impl Keys {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Variables {
     entries: Vec<(String, std::sync::Arc<Value>)>,
+    /// For each entry, how deeply closures nest in it and those before it.
+    /// Kept so that building a closure need not walk what it captures.
+    closure_depths: Vec<usize>,
 }
 
 impl Variables {
@@ -325,7 +328,26 @@ impl Variables {
 
     /// Binds a name, shadowing any existing binding of that name.
     pub fn bind(&mut self, name: impl Into<String>, value: Value) {
+        let depth = value.as_sequence().map_or(0, |items| {
+            items
+                .iter()
+                .map(|item| match item {
+                    Item::Function(FunctionItem::Inline { captured, .. }) => {
+                        captured.closure_depth().saturating_add(1)
+                    }
+                    _ => 0,
+                })
+                .max()
+                .unwrap_or(0)
+        });
+        self.closure_depths.push(depth.max(self.closure_depth()));
         self.entries.push((name.into(), std::sync::Arc::new(value)));
+    }
+
+    /// How deeply closures nest in the values bound: 0 when none is a
+    /// closure, 1 when one is that captures no other.
+    pub(super) fn closure_depth(&self) -> usize {
+        self.closure_depths.last().copied().unwrap_or(0)
     }
 
     /// Looks up a name, innermost binding first.
@@ -347,6 +369,7 @@ impl Variables {
     /// Discards every binding made since `mark`.
     pub fn truncate(&mut self, mark: usize) {
         self.entries.truncate(mark);
+        self.closure_depths.truncate(mark);
     }
 
     /// The names bound, outermost first.

@@ -125,10 +125,12 @@ Number-to-string conversion follows XPath 1.0's format, not Rust's `Display`.
 |---|---|---|
 | Include depth | 64, configurable | Cycles and expansion blow-up |
 | Expanded schema XML nodes (`include` / `extends href`) | 100,000 | DAG expansion blow-up across branching includes |
+| Expanded schema element nesting | 1024 | Stack exhaustion; the limit on one file multiplies across includes |
 | `extends` chain depth | 64 | Cycles and expansion blow-up |
 | Expanded rule items (`extends rule`) | 100,000 | DAG expansion blow-up across branching abstract rules |
 | XPath sub-expression nesting | 32 | Stack exhaustion on hostile input. The length of a chain of one operator (`a + b + c …`, `a or b or …`) is not nested depth and is not limited; a chain counts a constant number of levels plus the nesting inside its operands |
 | XPath 3.0 inline function call depth | 64 | Stack exhaustion from recursive closures |
+| XPath 3.0 closures capturing one another | 512 levels | Stack exhaustion when the last of a chain is dropped |
 | A single `to` range or materialised sequence | 1,000,000 items | Sequences and ranges are materialised in memory |
 | Nested ranges, `for`/`some`/`every`, and closures together | 10,000,000 items | Each may be within the limit while the product is not: three ranges of 999 ask for close to a billion |
 | XPath string-building result (`concat`, `\|\|`, `string-join`, `replace`) | 16 MiB | Prevents geometric string-doubling memory exhaustion |
@@ -214,6 +216,21 @@ from this crate selects exactly one node.
 
 The [Saxon comparison](../testing/index.md#xpath-20-and-30) checks selected
 expression results. It does not measure agreement over entire schemas.
+
+## Known defects
+
+Found by the 2026-12-22 audit and not yet fixed. These are defects, not
+decisions: each entry goes when its fix lands. The
+[task list](../../../tasks.md#audit-2026-12-22) has the acceptance checks.
+
+| ID | Until it is fixed |
+|---|---|
+| E06–E08 | Under XPath 2.0 and 3.0, `data(@a) = 1` compares as strings, and some conversions, empty operands and aggregates give `NaN`. |
+| E09 | `\w` matches `_`, and some regular expression syntax outside XML Schema is accepted. |
+| E10–E12 | The cap on expanded rule items applies to each rule, not the schema. Many `pattern/@documents` targets, or deep namespace redeclaration, take quadratic time. |
+| E13 | `extends rule` finds an abstract rule only in the same pattern. |
+| E14 | `<p>` inside `<rule>`, and rich text inside `<active>`, are refused. |
+| E15 | A schema whose patterns are all abstract passes every document. |
 
 ## Known divergences
 

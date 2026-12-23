@@ -480,6 +480,11 @@ crate archive, extracts it, and validates a packaged example from a fresh
 downstream application. It checks default, minimal, serde-only and CLI-only
 features, plus the default and CLI-only binaries.
 
+Open work ([E20, E21](../../../tasks.md#audit-2026-12-22)): since the split into
+four crates, that script packages only `schematron-core`, so the CLI-only
+features and the binaries are not tested from an archive. The coverage gate also
+covers only `schematron-core`.
+
 ## Commands
 
 ```sh

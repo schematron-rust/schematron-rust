@@ -106,8 +106,10 @@ chmod +x "$docs_fake_bin/cargo"
 (
   cd "$docs_repo"
   git init -q
+  # A locked signing key must not fail these throwaway commits.
   git config user.email "test@example.invalid"
   git config user.name "CI Test"
+  git config commit.gpgsign false
   git add README.md spec/index.md spec/sample/index.md bin/ci-changes bin/ci-local
   git commit -q -m "initial"
 
@@ -162,6 +164,7 @@ chmod +x "$kache_fake_bin/cargo"
   git init -q
   git config user.email "test@example.invalid"
   git config user.name "CI Test"
+  git config commit.gpgsign false
   printf 'fn main() {}\n' > schematron-core/src/lib.rs
   git add bin/ci-changes bin/ci-local schematron-core/src/lib.rs
   git commit -q -m "init"
@@ -207,6 +210,7 @@ chmod +x "$hook_repo/bin/ci-local"
   git init -q
   git config user.email "test@example.invalid"
   git config user.name "CI Test"
+  git config commit.gpgsign false
   echo "hello" > README.md
   git add README.md .githooks/pre-push bin/install-hooks bin/ci-local
   git commit -q -m "init"

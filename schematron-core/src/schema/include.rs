@@ -23,7 +23,7 @@
 use super::model::{SCHEMATRON_1_5_NAMESPACE, SCHEMATRON_NAMESPACE};
 use super::resolver::Resolver;
 use crate::error::{Error, Result};
-use crate::xml::{Document, NodeId, NodeKind};
+use crate::xml::{Document, NodeId, NodeKind, MAX_DEPTH};
 
 /// Maximum total XML nodes a resolved schema tree may contain.
 ///
@@ -58,6 +58,7 @@ pub(crate) fn resolve_includes(
         initial_depth,
         chain: &mut chain,
         order: 0,
+        open_elements: 0,
     };
     for &child in document.children(document.root()) {
         context.copy(document, child, &mut output, root)?;
@@ -78,6 +79,9 @@ struct Context<'a> {
     chain: &'a mut Vec<String>,
     /// The document-order counter for the rebuilt tree.
     order: usize,
+    /// Elements open around the node being copied, in the rebuilt tree. The
+    /// parser's nesting limit covers one file, and includes multiply it.
+    open_elements: usize,
 }
 
 impl Context<'_> {
@@ -129,6 +133,10 @@ impl Context<'_> {
     }
 
     /// Copies a node and its subtree unchanged, apart from renumbering.
+    ///
+    /// This recurses once per element, up to [`MAX_DEPTH`] times, so the work
+    /// that needs stack space is in [`Self::copy_node`]. With it inline, that
+    /// depth overflowed the 2 MiB stack of a spawned thread in a debug build.
     fn copy_verbatim(
         &mut self,
         source: &Document,
@@ -136,6 +144,25 @@ impl Context<'_> {
         output: &mut Document,
         parent: NodeId,
     ) -> Result<()> {
+        let id = self.copy_node(source, node, output, parent)?;
+        // Not restored on an error, which abandons the whole expansion.
+        self.open_elements += 1;
+        for &child in source.children(node) {
+            self.copy(source, child, output, id)?;
+        }
+        self.open_elements -= 1;
+        Ok(())
+    }
+
+    /// Copies one node with its namespaces and attributes, without children.
+    #[inline(never)]
+    fn copy_node(
+        &mut self,
+        source: &Document,
+        node: NodeId,
+        output: &mut Document,
+        parent: NodeId,
+    ) -> Result<NodeId> {
         if output.nodes.len() >= MAX_INCLUDED_NODES {
             return Err(Error::schema(
                 "include",
@@ -143,36 +170,41 @@ impl Context<'_> {
                 format!("expanded schema exceeds the limit of {MAX_INCLUDED_NODES} XML nodes"),
             ));
         }
+        if source.kind(node) == NodeKind::Element && self.open_elements >= MAX_DEPTH {
+            return Err(Error::schema(
+                "include",
+                None,
+                format!("expanded schema nests elements deeper than the limit of {MAX_DEPTH}"),
+            ));
+        }
+        let id = self.push_copy(source, node, output, parent);
+        output.nodes[parent.0].children.push(id);
+        for &namespace in source.namespaces(node) {
+            let child = self.push_copy(source, namespace, output, id);
+            output.nodes[id.0].namespaces.push(child);
+        }
+        for &attribute in source.attributes(node) {
+            let child = self.push_copy(source, attribute, output, id);
+            output.nodes[id.0].attributes.push(child);
+        }
+        Ok(id)
+    }
+
+    /// Appends a copy of one node to the arena, not yet linked from its parent.
+    fn push_copy(
+        &mut self,
+        source: &Document,
+        node: NodeId,
+        output: &mut Document,
+        parent: NodeId,
+    ) -> NodeId {
         let order = self.next_order();
         let id = NodeId(output.nodes.len());
         let mut data = crate::xml::NodeData::new(source.kind(node), Some(parent), order);
         data.name = source.name(node).cloned();
         data.value = source.value(node).to_string();
         output.nodes.push(data);
-        output.nodes[parent.0].children.push(id);
-
-        for &namespace in source.namespaces(node) {
-            let order = self.next_order();
-            let child = NodeId(output.nodes.len());
-            let mut data = crate::xml::NodeData::new(NodeKind::Namespace, Some(id), order);
-            data.name = source.name(namespace).cloned();
-            data.value = source.value(namespace).to_string();
-            output.nodes.push(data);
-            output.nodes[id.0].namespaces.push(child);
-        }
-        for &attribute in source.attributes(node) {
-            let order = self.next_order();
-            let child = NodeId(output.nodes.len());
-            let mut data = crate::xml::NodeData::new(NodeKind::Attribute, Some(id), order);
-            data.name = source.name(attribute).cloned();
-            data.value = source.value(attribute).to_string();
-            output.nodes.push(data);
-            output.nodes[id.0].attributes.push(child);
-        }
-        for &child in source.children(node) {
-            self.copy(source, child, output, id)?;
-        }
-        Ok(())
+        id
     }
 
     /// Splices the target of `href` in place of the directive element.

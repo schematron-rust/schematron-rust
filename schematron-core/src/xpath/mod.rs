@@ -63,6 +63,7 @@ mod lexer;
 mod numeric;
 mod parser;
 mod temporal;
+pub(crate) mod types;
 mod uri;
 mod value;
 mod version;

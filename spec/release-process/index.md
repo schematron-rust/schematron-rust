@@ -103,6 +103,19 @@ hand, in the same order — see
 [`schematron/agents/tasks.md`](../../schematron/agents/tasks.md#release)
 for the exact sequence.
 
+## Open work
+
+From the [2026-12-22 audit](../../tasks.md#audit-2026-12-22). Nothing here widens
+the bounds in §3.
+
+- **Decision for the maintainer.** The release recipe also pushes to the
+  Homebrew tap and the website repository, which §3 does not name. Until that is
+  decided, an agent needs an explicit instruction for those two steps.
+- **E31.** The release workflow should overwrite only draft assets, compare the
+  tag with the crate version, and require a commit whose CI run passed.
+- **E22.** Run the gate in `schematron-core/` as well as `schematron/`: the
+  contributor documents still name only the second.
+
 ## History
 
 Adopted 2026-09-02, at the maintainer's direction, in the same session that

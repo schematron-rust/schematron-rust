@@ -10,7 +10,8 @@ Schematron validator. A change to how XPath comparisons work belongs there.
 A change to how the project accepts money belongs here.
 
 The [production readiness assessment](../plan.md) and [verification backlog](../tasks.md)
-track cross-platform checks and remaining operational work.
+track cross-platform checks and remaining operational work. The latest audit is
+[`docs/audits/2026-12-22.md`](../docs/audits/2026-12-22.md).
 
 ## Status
 
@@ -19,7 +20,7 @@ track cross-platform checks and remaining operational work.
 | [Free and open source funding](free-open-source-funding/index.md) | In progress — GitHub Sponsors live, Open Collective pending |
 | [Trusted publishing](trusted-publishing/index.md) | Planned — blocked on Codeberg/Forgejo support |
 | [Release process](release-process/index.md) | Implemented — who decides a release is ready and executes it, and the bounds on that |
-| [Dependabot](dependabot/index.md) | Implemented |
+| [Dependabot](dependabot/index.md) | Implemented, except that alerts are off — [open work](dependabot/index.md#open-work) |
 | [Licenses](licenses/index.md) | Implemented — any one of seven licenses, at the recipient's option |
 | [Post-quantum cryptography](post-quantum-cryptography/index.md) | Implemented — [inventory](post-quantum-cryptography/inventory.md), dependency ban and test; no claim of quantum safety |
 | [Rust MSRV policy](rust-msrv-n-minus-2/index.md) | Implemented — 1.98 |
@@ -28,7 +29,7 @@ track cross-platform checks and remaining operational work.
 | [llms.json and llms.txt](llms-json-and-llms-txt/index.md) | Implemented — at the repository root and the website root |
 | [Node current version](node-current-version/index.md) | Implemented — 26, in `schematron-rust.github.io/` |
 | [Monorepo GitHub Pages](monorepo-github-pages/index.md) | Implemented — `make publish` (root `Makefile`), sibling repo `schematron-rust/schematron-rust.github.io` |
-| [Repository testing and local CI](tests/index.md) | Implemented — `bin/ci-local`, `bin/ci-changes`, `.githooks/pre-push`, [optimizations](tests/optimizations/index.md) |
+| [Repository testing and local CI](tests/index.md) | Implemented — `bin/ci-local`, `bin/ci-changes`, `.githooks/pre-push`, [optimizations](tests/optimizations/index.md); [open work](tests/index.md#open-work) for the crates split out in 0.22.0 |
 
 Each document lives in its own directory as `index.md`, and every directory
 under `spec/` must be linked from this file — the same convention

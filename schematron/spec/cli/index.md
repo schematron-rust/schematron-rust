@@ -71,6 +71,11 @@ is named in a note on stderr. Constraints through `matches()`, `key()`, `id()`,
 | 3 | Schema error — the schema could not be compiled |
 | 4 | Document error — an input document could not be parsed |
 
+Open work ([E16, E18](../../../tasks.md#audit-2026-12-22)): with several documents,
+one that cannot be read stops the run and discards the findings for the others.
+An assertion with no flag is excluded by `--flag`, so `--flag error` can exit 0
+although an unflagged assertion failed.
+
 Successful reports never affect the exit code by themselves. `--flag` filters
 what is *reported*, and therefore also what is counted for the exit code, so
 `--flag error` gives "fail only on errors, show warnings elsewhere".

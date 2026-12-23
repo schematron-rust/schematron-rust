@@ -16,6 +16,7 @@ use super::decimal::{self, Exact};
 use super::functions;
 use super::numeric;
 use super::temporal::{add_months, add_seconds, Duration, DurationKind, Temporal, TemporalKind};
+use super::types::integer_type_range;
 use super::value::{flatten_into_sequence, FunctionItem, Item, NumericType, Value};
 use crate::xml::{Document, NodeId, NodeKind};
 
@@ -178,7 +179,7 @@ pub fn evaluate(expr: &Expr, context: &EvalContext<'_>) -> Result<Value, EvalErr
             }
         }
 
-        Expr::InlineFunction { params, body } => Ok(inline_function_value(params, body, context)),
+        Expr::InlineFunction { params, body } => inline_function_value(params, body, context),
         Expr::NamedFunctionRef { name, arity } => Ok(named_function_value(name, *arity)),
         Expr::DynamicCall { function, args } => evaluate_dynamic_call(function, args, context),
         // Pure sugar — see the doc comment on `Expr::Arrow`. Whatever call
@@ -194,16 +195,28 @@ pub fn evaluate(expr: &Expr, context: &EvalContext<'_>) -> Result<Value, EvalErr
 /// doc comment in `ast.rs`. `captured` is the lexical environment now, by
 /// value, so the closure is good for as long as it is held, independent of
 /// how long this evaluation lasts.
+///
+/// A closure that captures a closure is one level deeper, and dropping it
+/// recurses once per level. This is the only place one is built, so the check
+/// here bounds every later walk, including the drop. The call depth limit
+/// cannot: a fold builds such a chain without calling any of it.
 fn inline_function_value(
     params: &[String],
     body: &std::sync::Arc<Expr>,
     context: &EvalContext<'_>,
-) -> Value {
-    Value::Sequence(vec![Item::Function(FunctionItem::Inline {
-        params: params.to_vec(),
-        body: body.clone(),
-        captured: context.variables.clone(),
-    })])
+) -> Result<Value, EvalError> {
+    if context.variables.closure_depth() >= MAX_CLOSURE_DEPTH {
+        return Err(EvalError::new(format!(
+            "inline functions capture one another more than {MAX_CLOSURE_DEPTH} levels deep"
+        )));
+    }
+    Ok(Value::Sequence(vec![Item::Function(
+        FunctionItem::Inline {
+            params: params.to_vec(),
+            body: body.clone(),
+            captured: context.variables.clone(),
+        },
+    )]))
 }
 
 /// Builds the reference an [`Expr::NamedFunctionRef`] evaluates to.
@@ -612,6 +625,9 @@ fn apply_binary(
             if has_duration(&left) || has_duration(&right) {
                 return compare_durations(op, &left, &right, document);
             }
+            if context.version.is_v2() && needs_boolean_cast(&left, &right) {
+                return compare_with_boolean(op, &left, &right, document);
+            }
             if let Some(ordering) = decimal::compare(&left, &right) {
                 return Ok(Value::Boolean((ordering == Ordering::Equal) == want_equal));
             }
@@ -627,6 +643,9 @@ fn apply_binary(
             }
             if has_duration(&left) || has_duration(&right) {
                 return compare_durations(op, &left, &right, document);
+            }
+            if context.version.is_v2() && needs_boolean_cast(&left, &right) {
+                return compare_with_boolean(op, &left, &right, document);
             }
             if let Some(ordering) = decimal::compare(&left, &right) {
                 return Ok(Value::Boolean(ordering_satisfies(op, ordering)));
@@ -714,6 +733,62 @@ fn reject_function_item(op: &str, left: &Value, right: &Value) -> Result<(), Eva
         )));
     }
     Ok(())
+}
+
+/// A general comparison under XPath 2.0 or later where a side holds a boolean.
+///
+/// XPath 2.0 section 3.5.2 casts an untyped operand to `xs:boolean`, so
+/// `@approved = true()` reads the attribute. XPath 1.0 asks only whether the
+/// node exists, which [`compare_equality`] and [`compare_relational`] keep.
+///
+/// A string is cast too, although 2.0 calls that a type error: this crate does
+/// not tell an atomized node from a string, and both must give the node's
+/// answer. A value that is not a boolean is an error, never a quiet false.
+fn compare_with_boolean(
+    op: BinaryOp,
+    left: &Value,
+    right: &Value,
+    document: &Document,
+) -> Result<Value, EvalError> {
+    let cast = |item: &Item| match cast_item(item, "xs:boolean", document) {
+        Ok(cast) => Ok(cast == Item::Boolean(true)),
+        Err(why) => Err(EvalError::new(format!("`{}`: {why}", op.as_str()))),
+    };
+    let right = right.clone().into_items();
+    for a in left.clone().into_items() {
+        for b in &right {
+            let holds = if matches!(a, Item::Boolean(_)) || matches!(b, Item::Boolean(_)) {
+                let ordering = cast(&a)?.cmp(&cast(b)?);
+                match op {
+                    BinaryOp::Equal => ordering == Ordering::Equal,
+                    BinaryOp::NotEqual => ordering != Ordering::Equal,
+                    _ => ordering_satisfies(op, ordering),
+                }
+            } else {
+                match op {
+                    BinaryOp::Equal => general_items_equal(&a, b, document),
+                    BinaryOp::NotEqual => !general_items_equal(&a, b, document),
+                    _ => general_items_relational(op, &a, b, document),
+                }
+            };
+            if holds {
+                return Ok(Value::Boolean(true));
+            }
+        }
+    }
+    Ok(Value::Boolean(false))
+}
+
+/// Whether [`compare_with_boolean`] applies. Two lone booleans need no cast, and
+/// compare the same way in every version, so they keep the shorter path.
+fn needs_boolean_cast(left: &Value, right: &Value) -> bool {
+    let has_boolean = |value: &Value| match value {
+        Value::Boolean(_) => true,
+        Value::Sequence(items) => items.iter().any(|item| matches!(item, Item::Boolean(_))),
+        _ => false,
+    };
+    !matches!((left, right), (Value::Boolean(_), Value::Boolean(_)))
+        && (has_boolean(left) || has_boolean(right))
 }
 
 /// `=` and `!=`, with XPath 1.0's existential node-set semantics.
@@ -1261,10 +1336,7 @@ fn numeric_type_matches(ty: NumericType, local: &str) -> bool {
             | (NumericType::Double, "double")
             | (NumericType::Float, "float")
             | (NumericType::Decimal(_) | NumericType::Integer(_), "decimal")
-            | (
-                NumericType::Integer(_),
-                "integer" | "long" | "int" | "short" | "byte"
-            )
+            | (NumericType::Integer(_), "integer")
     )
 }
 
@@ -1284,7 +1356,7 @@ pub(super) fn cast_item(item: &Item, type_name: &str, document: &Document) -> Re
         "string" | "untypedAtomic" | "anyAtomicType" => Item::String(text),
         "boolean" => match item {
             Item::Number(n, _) => Item::Boolean(!n.is_nan() && *n != 0.0),
-            _ => match text.trim() {
+            _ => match text.trim_matches(crate::xml::is_xml_space) {
                 "true" | "1" => Item::Boolean(true),
                 "false" | "0" => Item::Boolean(false),
                 _ => return Err(reject()),
@@ -1329,31 +1401,9 @@ pub(super) fn cast_item(item: &Item, type_name: &str, document: &Document) -> Re
             }
             .into_item()
         }
-        "integer" | "long" | "int" | "short" | "byte" => {
-            let exact = match item {
-                Item::Boolean(b) => {
-                    if *b {
-                        rust_decimal::Decimal::ONE
-                    } else {
-                        rust_decimal::Decimal::ZERO
-                    }
-                }
-                Item::Number(n, ty) => {
-                    if let Some(exact) = Exact::of(*ty) {
-                        exact.value.trunc().normalize()
-                    } else {
-                        rust_decimal::Decimal::try_from(n.trunc())
-                            .map_err(|_| reject())?
-                            .normalize()
-                    }
-                }
-                _ => parse_xsd_integer(&text).ok_or_else(reject)?,
-            };
-            super::decimal::Exact {
-                value: exact,
-                integer: true,
-            }
-            .into_item()
+        _ if local == "integer" || integer_type_range(local).is_some() => {
+            cast_integer(item, local, &text)
+                .map_err(|why| why.map_or_else(reject, |why| detailed(&reject(), why)))?
         }
         // The parse errors carry the specific reason; the framing is added
         // here so that every failed cast reads the same way whatever the
@@ -1378,6 +1428,34 @@ pub(super) fn cast_item(item: &Item, type_name: &str, document: &Document) -> Re
         ),
         other => return Err(format!("{other} is not a type this crate can cast to")),
     })
+}
+
+/// Casts to `xs:integer` or a type derived from it by restriction, whose range
+/// is checked. The error is the specific reason, when there is one to give.
+fn cast_integer(item: &Item, local: &str, text: &str) -> Result<Item, Option<&'static str>> {
+    use rust_decimal::Decimal;
+
+    let value = match item {
+        Item::Boolean(true) => Decimal::ONE,
+        Item::Boolean(false) => Decimal::ZERO,
+        Item::Number(n, ty) => match Exact::of(*ty) {
+            Some(exact) => exact.value.trunc().normalize(),
+            None => Decimal::try_from(n.trunc()).map_err(|_| None)?.normalize(),
+        },
+        _ => parse_xsd_integer(text).ok_or(None)?,
+    };
+    let (least, greatest) = integer_type_range(local).unwrap_or_default();
+    let bound = |value: i128| Decimal::from_i128_with_scale(value, 0);
+    if least.is_some_and(|least| value < bound(least))
+        || greatest.is_some_and(|greatest| value > bound(greatest))
+    {
+        return Err(Some("it is outside the range of that type"));
+    }
+    Ok(Exact {
+        value,
+        integer: true,
+    }
+    .into_item())
 }
 
 /// Parses an XML Schema `xs:double` / `xs:float` lexical value: optional sign,
@@ -1944,6 +2022,13 @@ fn temporal_kind_of(left: &Value, right: &Value) -> TemporalKind {
 /// these rare constructs rather than on the hot path.
 const MAX_SEQUENCE_WORK: u64 = 10_000_000;
 const MAX_CALL_DEPTH: usize = 64;
+
+/// How deeply closures may capture one another.
+///
+/// Well above [`MAX_CALL_DEPTH`], because capturing is not calling: each
+/// function a schema binds with `let` captures all those bound before it, so
+/// a library of a hundred functions is a hundred deep and harmless.
+const MAX_CLOSURE_DEPTH: usize = 512;
 pub(crate) const MAX_SEQUENCE_ITEMS: usize = 1_000_000;
 
 /// Maximum byte length produced by XPath string-building operations (16 MiB).
@@ -2367,7 +2452,6 @@ fn general_items_equal(left: &Item, right: &Item, document: &Document) -> bool {
                 super::value::parse_number(&text) == *n
             }
         }
-        (Item::Boolean(a), Item::Boolean(b)) => a == b,
         _ => left.to_xpath_string(document) == right.to_xpath_string(document),
     }
 }

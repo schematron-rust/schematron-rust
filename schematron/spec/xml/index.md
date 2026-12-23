@@ -108,6 +108,9 @@ Handled:
   document only this parser would accept is worse than one it refuses, since
   the whole point of the answer is that other tools would agree with it.
 - `xml:` prefix bound implicitly to `http://www.w3.org/XML/1998/namespace`.
+- **Attributes must be separated by white space.** `<a b='1'c='2'/>` is a parse
+  error, which the underlying tokeniser does not report.
+  [XML 1.0 productions 40 and 44](https://www.w3.org/TR/2008/REC-xml-20081126/#NT-STag)
 - **Duplicate attributes are rejected.** A tag in which an attribute name,
   namespace declarations included, appears twice is a parse error. So is a
   tag in which two attributes share a namespace URI and local name under

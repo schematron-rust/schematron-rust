@@ -18,8 +18,10 @@ use super::parse::parse_schema;
 use super::resolver::{FileResolver, SharedResolver};
 use crate::error::{Error, Result};
 use crate::xml::Document;
+use crate::xpath::types::{check_atomic_type, XML_SCHEMA_NAMESPACE};
 use crate::xpath::{
-    check_function, Axis, BinaryOp, Expr, NameTest, Namespaces, NodeTest, PathStart, XPathVersion,
+    check_function, Axis, BinaryOp, Expr, ItemType, NameTest, Namespaces, NodeTest, PathStart,
+    TypeOp, XPathVersion,
 };
 
 /// How to load a schema.
@@ -578,9 +580,7 @@ impl Schema {
                 }
             }
             Expr::Function { name, args } => {
-                check_function(name, args.len(), self.version)
-                    .map_err(|message| Error::xpath_syntax(location, source, 0, message))?;
-                check_literal_regex(name, args, source, location)?;
+                self.check_call(name, args, source, location)?;
                 for arg in args {
                     self.check_expression(arg, source, location)?;
                 }
@@ -595,8 +595,12 @@ impl Schema {
                 self.check_expression(then_branch, source, location)?;
                 self.check_expression(else_branch, source, location)?;
             }
-            Expr::TypeOp { op, value, .. } => {
-                self.require_v2(&format!("`{}`", op.as_str()), source, location)?;
+            Expr::TypeOp {
+                op,
+                value,
+                sequence_type,
+            } => {
+                self.check_type_operator(*op, &sequence_type.item_type, source, location)?;
                 self.check_expression(value, source, location)?;
             }
             Expr::Sequence(members) => {
@@ -691,6 +695,58 @@ impl Schema {
             _ => unreachable!("caller matches only the three XPath 3.0 variants"),
         }
         Ok(())
+    }
+
+    /// Checks a function call's name, arity and any literal regular expression.
+    fn check_call(&self, name: &str, args: &[Expr], source: &str, location: &str) -> Result<()> {
+        check_function(name, args.len(), self.version)
+            .map_err(|message| Error::xpath_syntax(location, source, 0, message))?;
+        check_literal_regex(name, args, source, location)
+    }
+
+    /// Checks the type a type operator names: its prefix must be declared, and
+    /// an atomic type must be one this crate can answer for.
+    ///
+    /// `xs` needs no declaration, as for the `xs:date()` constructors, but
+    /// one that binds it to something else is respected.
+    fn check_type_operator(
+        &self,
+        op: TypeOp,
+        item_type: &ItemType,
+        source: &str,
+        location: &str,
+    ) -> Result<()> {
+        self.require_v2(&format!("`{}`", op.as_str()), source, location)?;
+        let syntax = |message: String| Error::xpath_syntax(location, source, 0, message);
+        match item_type {
+            ItemType::Atomic(written) => {
+                let local = match written.split_once(':') {
+                    Some((prefix, local)) => {
+                        if prefix != "xs" || self.namespaces.resolve(prefix).is_some() {
+                            self.check_prefix(prefix, source, location)?;
+                            if self.namespaces.resolve(prefix) != Some(XML_SCHEMA_NAMESPACE) {
+                                return Err(syntax(format!(
+                                    "{written} is not an XML Schema type: the prefix {prefix:?} \
+                                     is not bound to {XML_SCHEMA_NAMESPACE}"
+                                )));
+                            }
+                        }
+                        local
+                    }
+                    None => written,
+                };
+                check_atomic_type(local, op.takes_single_type()).map_err(syntax)
+            }
+            ItemType::Node {
+                name:
+                    Some(NameTest {
+                        prefix: Some(prefix),
+                        ..
+                    }),
+                ..
+            } => self.check_prefix(prefix, source, location),
+            _ => Ok(()),
+        }
     }
 
     /// Checks one step's node test: prefixes must be declared, and a kind

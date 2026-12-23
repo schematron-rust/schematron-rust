@@ -1,13 +1,104 @@
 # Production readiness tasks
 
-## Next, in priority order (2026-12-20)
+## Next, in priority order (2026-12-22)
 
-1. [ ] **G08** Decide whether to make `SvrlOptions` and `TextOptions`
+1. [ ] **Audit 2026-12-22**, in the [order below](#audit-2026-12-22): the high
+   findings E01 to E05 first, as a release of their own.
+2. [ ] **G08** Decide whether to make `SvrlOptions` and `TextOptions`
    `#[non_exhaustive]` before 1.0. The builders are ready. This breaks
    struct literals and exhaustive destructuring, so schedule it with a
    breaking release if adopted.
-2. [ ] **Publish from CI with OIDC** remains subject to the
+3. [ ] **Publish from CI with OIDC** remains subject to the
    [all-forges requirement](spec/trusted-publishing/index.md).
+
+## Audit 2026-12-22
+
+Source: [`docs/audits/2026-12-22.md`](docs/audits/2026-12-22.md), which gives
+the evidence, location and advice for each number. An item is done when a test
+fails without the change, the specification matches the code, and the
+[gates](schematron/AGENTS.md#the-commands-that-gate-a-change) pass.
+
+### First: wrong clean results and crashes
+
+- [x] **E01 Untyped against boolean under XPath 2.0.** `@approved = true()` must
+  fail for `approved="false"` under `xslt2` and `xslt3`. XPath 1.0 results must
+  not change. Compare with Saxon-HE and lead the changelog with it.
+- [x] **E02 Nested closures.** A long chain of captured closures returns an error
+  or a value, and never aborts, in debug and release builds.
+- [x] **E03 Include nesting.** An expanded schema deeper than 1024 elements is a
+  schema error, for same-document and multi-file chains.
+- [x] **E04 Attribute separators.** Both XML readers refuse attributes with no
+  whitespace between them.
+- [x] **E05 Derived integer types.** Check ranges, or refuse the types when the
+  schema compiles. Refuse unknown type names and undeclared prefixes there too.
+
+### Second: XPath 2.0 results and resource limits
+
+- [ ] **E06 Atomized values** compare with numbers numerically.
+- [ ] **E07 Number conversion** of one-item sequences, infinities and exponents.
+- [ ] **E08 Empty operands and aggregates**: empty in, empty out; no silent `NaN`
+  from `min`, `max` or `sum` over values that are not numbers.
+- [ ] **E09 Regular expressions**: `\w` as XML Schema defines it, and an error for
+  Rust-only syntax.
+- [ ] **E10 Expansion cap** counted once for the whole schema, `is-a` included.
+- [ ] **E11 `pattern/@documents`** in linear time, with a benchmark.
+- [ ] **E12 Namespace scoping** in linear time, with a benchmark.
+- [ ] **E35 Saxon-HE comparisons** for each of E01 and E06 to E09.
+
+### Third: ISO conformance and the command line
+
+- [ ] **E13 `extends rule`** finds an abstract rule in another pattern.
+- [ ] **E14 `<p>` in `<rule>`** and rich text in `<active>` are accepted and kept.
+- [ ] **E15 Schemas with only abstract patterns** are refused, and an abstract
+  pattern nothing uses is linted.
+- [ ] **E16 Several documents**: findings are still reported when another file
+  cannot be read; exit 4.
+- [ ] **E17 `fake`** recovers when a trial value makes an expression raise.
+- [ ] **E18 `--flag`** documentation covers assertions with no flag.
+- [ ] **E19 WebAssembly**: validation without a clock works, or the website claim
+  is qualified.
+- [ ] **E26 Panics** in `fake` and on a closed stderr.
+- [ ] **E27 `fake` names and escapes**: EQNames, attribute contexts, line breaks
+  and the note for shadowed rules.
+
+### Fourth: tests, CI and project
+
+- [ ] **E20 Coverage** of at least 99% for `schematron-cli`, `schematron-fake` and
+  the `schematron` binary, held by CI. They were at 98.91%, 89.43% and 0% of
+  lines.
+- [ ] **E21 Feature and package tests**: `schematron` with `fake`, no default
+  features, and the archives of all four crates.
+- [ ] **E22 Contributor gate** runs where the code is, in `CONTRIBUTING.md`, the
+  maintainer skill and `schematron/README.md`.
+- [x] **E23 crates.io links**: set `repository` to the plain URL before the next
+  release.
+- [ ] **E24 GitHub settings** (maintainer): Dependabot alerts, secret scanning and
+  required checks on `main`.
+- [ ] **E25 Toolchain on `PATH`**: the coverage and MSRV scripts work, or explain
+  themselves, when Homebrew's `cargo` comes first.
+- [ ] **E31 Release workflow**: overwrite drafts only, compare the tag with the
+  crate version, and require a green commit.
+- [ ] **E36 Green CI**: a run on `main` passes without waiting for macOS runners
+  that never arrive.
+- [ ] **E37 Codeberg mirror** (maintainer): restore it, or remove its push URL and
+  correct the local CI specification.
+- [x] **E38 Self-tests and commit signing**: `bin/test-ci-local` passes when the
+  contributor signs commits and the key is locked.
+
+### When next in the area
+
+- [ ] **E28** XPath 2.0 details, **E29** schema details, **E30** error positions,
+  **E32** documents that describe one crate, **E33** website accessibility and
+  the 404 page.
+- [ ] **E34** `id()`, `following::`, sibling axes and node-set comparison in
+  linear time, each with a benchmark.
+
+### Decisions for the maintainer
+
+- [ ] Whether to refuse a malformed `DOCTYPE` rather than skip it.
+- [ ] Whether `--max-failures 0` and an unknown `--phase` exit 2 rather than 3.
+- [ ] Whether an agent's release authorization covers the Homebrew tap and the
+  website repository.
 
 ## Command line and fake data crates (2026-12-21)
 
@@ -24,7 +115,8 @@
   [cryptography inventory](spec/post-quantum-cryptography/inventory.md) when it
   exists. Getting into Debian itself needs a package sponsor.
 - [ ] **Coverage gate** covers the library only. The moved CLI code and
-  `schematron-fake` are tested but not held to 100%.
+  `schematron-fake` are tested but not held to 100%. Now E20
+  [above](#fourth-tests-ci-and-project), with measurements.
 - [ ] **Generator reach.** `matches()`, `key()`, `id()` and `document()`
   constraints are usually not satisfied, and mixed content is never written.
 

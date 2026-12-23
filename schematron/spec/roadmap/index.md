@@ -290,7 +290,13 @@
 
 Ordered by value, not by how the XPath 2.0 phases happened to be numbered.
 
-1. **`no_std` core** — **blocked, and the earlier reasoning here was wrong.**
+1. **The [known defects](../conformance/index.md#known-defects)** from the
+   2026-12-22 audit: wrong clean results and crashes first, then XPath 2.0
+   results and resource limits, then ISO conformance. The
+   [task list](../../../tasks.md#audit-2026-12-22) has the order.
+2. **Wider Saxon-HE comparison**: untyped values against booleans, atomized
+   values against numbers, empty operands, aggregates and `\w`.
+3. **`no_std` core** — **blocked, and the earlier reasoning here was wrong.**
    The claim was that only I/O and the resolver need `std`. They are not the
    obstacle: `quick-xml`, which this crate's XML parser is built on, declares
    no `no_std` support and reaches for `std::io` and `std::error` throughout.
