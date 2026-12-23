@@ -4,7 +4,7 @@
 //! cannot: argument parsing, output selection, and — most importantly — the
 //! exit codes, which is what a build pipeline actually depends on.
 
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -39,12 +39,15 @@ fn run_with_stdin(args: &[&str], input: &[u8]) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("the schematron binary should start");
-    child
+    let written = child
         .stdin
         .take()
         .expect("standard input should be piped")
-        .write_all(input)
-        .expect("the test input should be writable");
+        .write_all(input);
+    // A command that fails before it reads its input can exit first.
+    if let Err(error) = written {
+        assert_eq!(error.kind(), ErrorKind::BrokenPipe, "{error}");
+    }
     child
         .wait_with_output()
         .expect("the schematron binary should finish")

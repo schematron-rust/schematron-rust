@@ -1,0 +1,3 @@
+# Unix line endings in every checkout, on Windows too. Shell scripts need them,
+# and the documentation tests read the files as they are committed.
+* text=auto eol=lf
