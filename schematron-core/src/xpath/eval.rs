@@ -625,7 +625,7 @@ fn apply_binary(
             if has_duration(&left) || has_duration(&right) {
                 return compare_durations(op, &left, &right, document);
             }
-            if context.version.is_v2() && (has_boolean(&left) || has_boolean(&right)) {
+            if context.version.is_v2() && needs_boolean_cast(&left, &right) {
                 return compare_with_boolean(op, &left, &right, document);
             }
             if let Some(ordering) = decimal::compare(&left, &right) {
@@ -644,7 +644,7 @@ fn apply_binary(
             if has_duration(&left) || has_duration(&right) {
                 return compare_durations(op, &left, &right, document);
             }
-            if context.version.is_v2() && (has_boolean(&left) || has_boolean(&right)) {
+            if context.version.is_v2() && needs_boolean_cast(&left, &right) {
                 return compare_with_boolean(op, &left, &right, document);
             }
             if let Some(ordering) = decimal::compare(&left, &right) {
@@ -779,12 +779,16 @@ fn compare_with_boolean(
     Ok(Value::Boolean(false))
 }
 
-fn has_boolean(value: &Value) -> bool {
-    match value {
+/// Whether [`compare_with_boolean`] applies. Two lone booleans need no cast, and
+/// compare the same way in every version, so they keep the shorter path.
+fn needs_boolean_cast(left: &Value, right: &Value) -> bool {
+    let has_boolean = |value: &Value| match value {
         Value::Boolean(_) => true,
         Value::Sequence(items) => items.iter().any(|item| matches!(item, Item::Boolean(_))),
         _ => false,
-    }
+    };
+    !matches!((left, right), (Value::Boolean(_), Value::Boolean(_)))
+        && (has_boolean(left) || has_boolean(right))
 }
 
 /// `=` and `!=`, with XPath 1.0's existential node-set semantics.

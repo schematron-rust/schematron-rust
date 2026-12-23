@@ -392,7 +392,8 @@ impl<'a> Builder<'a> {
 fn attributes_are_separated(tag: &str) -> bool {
     let mut open_quote = None;
     let mut after_value = false;
-    for c in tag.chars() {
+    // Every character that matters here is ASCII, so bytes are enough.
+    for c in tag.bytes() {
         if let Some(quote) = open_quote {
             if c == quote {
                 open_quote = None;
@@ -400,11 +401,11 @@ fn attributes_are_separated(tag: &str) -> bool {
             }
             continue;
         }
-        if after_value && !crate::xml::is_xml_space(c) {
+        if after_value && !crate::xml::is_xml_space(char::from(c)) {
             return false;
         }
         after_value = false;
-        if matches!(c, '"' | '\'') {
+        if matches!(c, b'"' | b'\'') {
             open_quote = Some(c);
         }
     }
