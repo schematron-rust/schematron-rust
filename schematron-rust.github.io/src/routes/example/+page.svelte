@@ -294,7 +294,7 @@ examples/invoice-bad.xml:
 <Separator label="Section break" />
 
 <section class="section prose prose-wide">
-  <SectionHeading class="section-heading-start" eyebrow="Filter" heading="Fail on errors, still show warnings" level={2} />
+  <SectionHeading class="section-heading-start" eyebrow="Filter" heading="Fail only on errors" level={2} />
 
   <p>
     <code>--flag</code> filters what is reported, and therefore what counts

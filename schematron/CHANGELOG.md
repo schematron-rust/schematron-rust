@@ -29,6 +29,11 @@ only `xslt2` and `xslt3` schemas.
   a block, and matched the script.
 - **A schema whose patterns are all abstract is refused.** It checked nothing and
   passed every document. `--lint` reports an abstract pattern that nothing uses.
+- **With several documents, one that cannot be checked no longer stops the
+  command.** The others are still validated and reported, and the exit code is the
+  highest that applies: 4, then 3, then 1. Messages name the document.
+- `--flag` says on standard error how many failed assertions it left out because
+  they have no flag. `--flag error` can exit 0 when one of those fails.
 - `<extends rule="…"/>` finds an abstract rule in another pattern. `<p>` is
   allowed in a rule, and text in `<active>`. `schema::Rule` has a new
   `paragraphs` field.

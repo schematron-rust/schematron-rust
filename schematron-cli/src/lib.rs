@@ -17,7 +17,7 @@ use schematron_core::schema::QueryBinding;
 use schematron_core::svrl::SvrlOptions;
 use schematron_core::text::TextOptions;
 use schematron_core::validate::{PhaseSelection, Report, ValidateOptions};
-use schematron_core::{Document, Lint, Schema, SchemaOptions};
+use schematron_core::{Document, Error, Lint, Schema, SchemaOptions};
 
 /// Exit code: every document was valid.
 const EXIT_VALID: u8 = 0;
@@ -89,7 +89,8 @@ struct Cli {
     #[arg(short, long, value_name = "PATH")]
     output: Option<String>,
 
-    /// Report only findings carrying this flag; repeatable.
+    /// Report only findings carrying this flag; repeatable. Findings with no
+    /// flag are left out too.
     #[arg(long, value_name = "FLAG")]
     flag: Vec<String>,
 
@@ -369,6 +370,14 @@ fn execute(cli: &Cli) -> Result<u8, Exit> {
              across records is not safe to share across threads",
         ));
     }
+    if cli.stream {
+        schema.streaming_eligible().map_err(|reason| {
+            Exit::new(
+                EXIT_SCHEMA,
+                format!("streaming validation is not possible: {reason}"),
+            )
+        })?;
+    }
 
     let record_fired_rules = !cli.quiet
         && match cli.format {
@@ -394,81 +403,145 @@ fn execute(cli: &Cli) -> Result<u8, Exit> {
     }
 
     let mut rendered = String::new();
-    let mut failures = 0;
+    let mut code = EXIT_VALID;
 
     for path in &cli.documents {
-        let mut report = if cli.stream {
-            validate_streaming_path(&schema, path, &validate_options)?
+        let result = if cli.stream {
+            validate_streaming_path(&schema, path, &validate_options)
         } else {
-            let document = read_document(path)?;
-            schema
-                .validate_with(&document, &validate_options)
-                .map_err(|e| Exit::new(EXIT_SCHEMA, e.to_string()))?
+            validate_path(&schema, path, &validate_options)
+        };
+        let mut report = match result {
+            Ok(report) => report,
+            // One document that cannot be checked must not hide what is wrong
+            // with the others.
+            Err(Unchecked::Document(exit)) => {
+                eprintln!("schematron: {}", exit.message);
+                code = code.max(exit.code);
+                continue;
+            }
+            Err(Unchecked::Run(exit)) => return Err(exit),
         };
 
         if !cli.flag.is_empty() {
+            let unflagged = report
+                .failures()
+                .filter(|assertion| assertion.flag.is_none())
+                .count();
+            if unflagged > 0 {
+                eprintln!(
+                    "schematron: note: {path}: --flag leaves out {unflagged} failed \
+                     assertion(s) that have no flag"
+                );
+            }
             retain_flags(&mut report, &cli.flag);
         }
-        failures += report.count_failures();
+        if report.count_failures() > 0 {
+            code = code.max(EXIT_INVALID);
+        }
 
         if !cli.quiet {
             rendered.push_str(&render(&report, cli, path));
         }
     }
 
-    if !cli.quiet {
+    // Empty when no document could be checked, and then an --output file from
+    // an earlier run is left as it was.
+    if !rendered.is_empty() {
         write_output(cli.output.as_deref(), &rendered)?;
     }
-
-    Ok(if failures == 0 {
-        EXIT_VALID
-    } else {
-        EXIT_INVALID
-    })
+    Ok(code)
 }
 
-fn read_document(path: &str) -> Result<Document, Exit> {
-    if path == "-" {
-        return read_document_stream(std::io::stdin());
+/// Why a document has no report.
+#[derive(Debug)]
+enum Unchecked {
+    /// Something about this document; the others can still be checked.
+    Document(Exit),
+    /// Something that every document would meet.
+    Run(Exit),
+}
+
+impl Unchecked {
+    fn unreadable(message: impl Into<String>) -> Self {
+        Self::Document(Exit::new(EXIT_DOCUMENT, message))
     }
-    Document::from_path(path).map_err(|e| Exit::new(EXIT_DOCUMENT, e.to_string()))
+
+    /// The document at `path` was not well-formed, or could not be read.
+    fn unparsed(path: &str, error: &Error) -> Self {
+        Self::unreadable(if path == "-" {
+            format!("{}: {error}", label(path))
+        } else {
+            // The message names the file already.
+            error.to_string()
+        })
+    }
+
+    /// Validating the document at `path` ended in an error.
+    fn unvalidated(path: &str, error: &Error) -> Self {
+        if matches!(
+            error,
+            Error::UnknownPhase { .. } | Error::InvalidOption { .. }
+        ) {
+            return Self::Run(Exit::new(EXIT_SCHEMA, error.to_string()));
+        }
+        Self::Document(Exit::new(EXIT_SCHEMA, format!("{}: {error}", label(path))))
+    }
 }
 
-fn read_document_stream(mut reader: impl Read) -> Result<Document, Exit> {
+/// How messages name the document at `path`.
+fn label(path: &str) -> &str {
+    if path == "-" {
+        "standard input"
+    } else {
+        path
+    }
+}
+
+/// Validates the document at `path`, or standard input for `-`.
+fn validate_path(
+    schema: &Schema,
+    path: &str,
+    options: &ValidateOptions,
+) -> Result<Report, Unchecked> {
+    let document = if path == "-" {
+        read_document_stream(std::io::stdin())?
+    } else {
+        Document::from_path(path).map_err(|e| Unchecked::unparsed(path, &e))?
+    };
+    schema
+        .validate_with(&document, options)
+        .map_err(|e| Unchecked::unvalidated(path, &e))
+}
+
+fn read_document_stream(mut reader: impl Read) -> Result<Document, Unchecked> {
     let mut bytes = Vec::new();
     reader
         .read_to_end(&mut bytes)
-        .map_err(|e| Exit::new(EXIT_DOCUMENT, format!("cannot read standard input: {e}")))?;
-    Document::from_bytes(&bytes)
-        .map_err(|e| Exit::new(EXIT_DOCUMENT, format!("standard input: {e}")))
+        .map_err(|e| Unchecked::unreadable(format!("cannot read standard input: {e}")))?;
+    Document::from_bytes(&bytes).map_err(|e| Unchecked::unparsed("-", &e))
 }
 
-/// The `--stream` counterpart to [`read_document`] plus
-/// `Schema::validate_with`, in one step: streaming reads and validates as
-/// it goes rather than parsing to a [`Document`] first.
+/// The `--stream` counterpart to [`validate_path`]: streaming reads and
+/// validates as it goes rather than parsing to a [`Document`] first.
 fn validate_streaming_path(
     schema: &Schema,
     path: &str,
     options: &ValidateOptions,
-) -> Result<Report, Exit> {
-    let classify = |error: schematron_core::Error| {
-        let code = match error {
-            schematron_core::Error::XmlParse { .. } | schematron_core::Error::Io { .. } => {
-                EXIT_DOCUMENT
-            }
-            _ => EXIT_SCHEMA,
-        };
-        let label = if path == "-" { "standard input" } else { path };
-        Exit::new(code, format!("{label}: {error}"))
+) -> Result<Report, Unchecked> {
+    let result = if path == "-" {
+        schema.validate_streaming(std::io::stdin(), options)
+    } else {
+        let file = std::fs::File::open(path)
+            .map_err(|e| Unchecked::unreadable(format!("cannot read {path}: {e}")))?;
+        schema.validate_streaming(file, options)
     };
-    if path == "-" {
-        return schema
-            .validate_streaming(std::io::stdin(), options)
-            .map_err(classify);
-    }
-    let file = std::fs::File::open(path)
-        .map_err(|e| Exit::new(EXIT_DOCUMENT, format!("cannot read {path}: {e}")))?;
-    schema.validate_streaming(file, options).map_err(classify)
+    result.map_err(|e| match e {
+        Error::XmlParse { .. } | Error::Io { .. } => {
+            Unchecked::unreadable(format!("{}: {e}", label(path)))
+        }
+        _ => Unchecked::unvalidated(path, &e),
+    })
 }
 
 /// Keeps only the findings whose flag is in `flags`.
@@ -883,7 +956,7 @@ mod tests {
             missing.to_str().unwrap(),
         ])
         .unwrap();
-        assert_eq!(execute(&cli).unwrap_err().code, EXIT_DOCUMENT);
+        assert_eq!(execute(&cli).unwrap(), EXIT_DOCUMENT);
 
         let external_schema_path = directory.join("external.sch");
         std::fs::write(
@@ -901,7 +974,7 @@ mod tests {
             document_arg,
         ])
         .unwrap();
-        assert_eq!(execute(&cli).unwrap_err().code, EXIT_SCHEMA);
+        assert_eq!(execute(&cli).unwrap(), EXIT_SCHEMA);
 
         let non_streaming = Schema::from_str(
             r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
@@ -909,12 +982,15 @@ mod tests {
                </schema>"#,
         )
         .unwrap();
-        assert_eq!(
-            validate_streaming_path(&non_streaming, document_arg, &ValidateOptions::new())
-                .unwrap_err()
-                .code,
-            EXIT_SCHEMA
-        );
+        // `--stream` with this schema is refused before any document is read.
+        assert!(non_streaming.streaming_eligible().is_err());
+        assert!(matches!(
+            validate_streaming_path(&non_streaming, document_arg, &ValidateOptions::new()),
+            Err(Unchecked::Document(Exit {
+                code: EXIT_SCHEMA,
+                ..
+            }))
+        ));
         std::fs::remove_dir_all(directory).unwrap();
     }
 }

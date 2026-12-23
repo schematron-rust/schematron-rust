@@ -603,6 +603,85 @@ fn several_documents_are_validated_in_one_run() {
 }
 
 #[test]
+fn a_document_that_cannot_be_checked_does_not_hide_the_others() {
+    let directory =
+        std::env::temp_dir().join(format!("schematron-cli-batch-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let file = |name: &str, content: &str| {
+        let path = directory.join(name);
+        std::fs::write(&path, content).unwrap();
+        path.display().to_string()
+    };
+    let schema = file(
+        "rules.sch",
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+             <pattern><rule context="r"><assert test="sum(n) = 3">wrong total</assert></rule></pattern>
+           </schema>"#,
+    );
+    let good = file("good.xml", "<all><r><n>3</n></r></all>");
+    let bad = file("bad.xml", "<all><r><n>4</n></r></all>");
+    let raises = file("raises.xml", "<all><r><n>x</n></r></all>");
+    let broken = file("broken.xml", "<all>");
+    let missing = directory.join("missing.xml").display().to_string();
+
+    for mode in [None, Some("--stream")] {
+        let check = |documents: &[&str]| {
+            let mut args = vec!["--schema", &schema];
+            args.extend(mode);
+            args.extend(documents);
+            run(&args)
+        };
+        // Each trouble comes first, so the finding is found only by going on.
+        for (trouble, expected) in [(&raises, 3), (&broken, 4), (&missing, 4)] {
+            let output = check(&[trouble, &bad, &good]);
+            assert_eq!(code(&output), expected, "{mode:?} {trouble}");
+            assert_contains!(stdout(&output), "wrong total");
+            assert_contains!(stdout(&output), "good.xml");
+            let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+            assert_eq!(errors.matches(trouble.as_str()).count(), 1, "{errors}");
+        }
+        // The highest code wins, in any order.
+        assert_eq!(code(&check(&[&broken, &raises, &bad])), 4);
+        assert_eq!(code(&check(&[&bad, &raises, &good])), 3);
+    }
+
+    // With nothing to report, an earlier report is left alone.
+    let report = file("report.txt", "earlier");
+    let output = run(&["--schema", &schema, "--output", &report, &broken]);
+    assert_eq!(code(&output), 4);
+    assert_eq!(std::fs::read_to_string(&report).unwrap(), "earlier");
+
+    // What every document would meet is said once.
+    let output = run(&["--schema", &schema, "--phase", "none", &good, &bad]);
+    assert_eq!(code(&output), 3);
+    let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(errors.matches("unknown phase").count(), 1, "{errors}");
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn flag_says_when_it_leaves_out_failures_that_have_no_flag() {
+    let path = temp_schema(
+        "unflagged",
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron"><pattern><rule context="a">
+             <assert test="b">plain</assert><assert test="c" flag="warning">flagged</assert>
+           </rule></pattern></schema>"#,
+    );
+    let schema = path.display().to_string();
+    let output = run_with_stdin(&["--schema", &schema, "--flag", "error", "-"], b"<a/>");
+    assert_eq!(code(&output), 0);
+    let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_contains!(errors, "leaves out 1 failed assertion(s) that have no flag");
+    // Nothing to say when only findings with another flag are left out.
+    let output = run_with_stdin(
+        &["--schema", &schema, "--flag", "error", "-"],
+        b"<a><b/></a>",
+    );
+    assert_is_empty!(String::from_utf8_lossy(&output.stderr));
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
 fn output_can_be_written_to_a_file() {
     let target = std::env::temp_dir().join("schematron-cli-test.svrl");
     let _ = std::fs::remove_file(&target);

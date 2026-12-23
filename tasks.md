@@ -51,13 +51,13 @@ fails without the change, the specification matches the code, and the
 ### Third: ISO conformance and the command line
 
 - [x] **E13 `extends rule`** finds an abstract rule in another pattern.
-- [x] **E14 `<p>` in `<rule>`** and rich text in `<active>` are accepted and kept.
+- [x] **E14 `<p>` in `<rule>`** and rich text in `<active>` are accepted.
 - [x] **E15 Schemas with only abstract patterns** are refused, and an abstract
   pattern nothing uses is linted.
-- [ ] **E16 Several documents**: findings are still reported when another file
+- [x] **E16 Several documents**: findings are still reported when another file
   cannot be read; exit 4.
 - [ ] **E17 `fake`** recovers when a trial value makes an expression raise.
-- [ ] **E18 `--flag`** documentation covers assertions with no flag.
+- [x] **E18 `--flag`** documentation covers assertions with no flag.
 - [ ] **E19 WebAssembly**: validation without a clock works, or the website claim
   is qualified.
 - [ ] **E26 Panics** in `fake` and on a closed stderr.
