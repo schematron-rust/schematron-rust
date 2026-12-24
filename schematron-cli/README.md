@@ -18,8 +18,11 @@ schematron --schema rules.sch data.xml
 schematron -s rules.sch -p strict -f svrl -o report.svrl data.xml
 schematron fake -s rules.sch                              # one document
 schematron fake -s rules.sch -n 100 --output-dir fixtures # many
-schematron fake -s rules.sch --seed 7                     # repeatable
+schematron fake -s rules.sch --seed 7                     # repeat a run exactly
 ```
+
+Each `fake` run uses a random seed and prints it on standard error, so that you can
+repeat the run with `--seed`.
 
 | Exit code | Meaning |
 |---|---|
