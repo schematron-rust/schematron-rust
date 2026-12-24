@@ -277,6 +277,7 @@ fn values_in_sequences_compare_as_text_by_code_point() {
     assert_eq!(value("('b', 'c') &lt; 'c'", None).as_deref(), Ok("true"));
     assert_eq!(value("('10', '9') &lt; '1'", None).as_deref(), Ok("false"));
     assert_eq!(value("count(3 to 1)", None).as_deref(), Ok("0"));
+    assert_eq!(value("count(3e0 to 1)", None).as_deref(), Ok("0"));
 }
 
 #[test]
