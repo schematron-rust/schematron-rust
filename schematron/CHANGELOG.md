@@ -3,7 +3,7 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
-## Unreleased
+## 0.25.0 - 2026-12-24
 
 A new comparison with Saxon-HE evaluates thousands of generated XPath 2.0 and 3.0
 expressions in both. **The first three changes can change the result of an existing

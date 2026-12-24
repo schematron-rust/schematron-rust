@@ -33,7 +33,7 @@ disagree).
 
 ## Repo-level tooling
 
-There is no root Cargo workspace; `cargo` runs inside a crate directory (currently `0.24.1`, MSRV 1.98, all four alike). The code, `fuzz/` and `benches/` are in `schematron-core/`; `schematron/` is the feature-flag wrapper holding `spec/`, `examples/` and `CHANGELOG.md`; `schematron-cli/` and `schematron-fake/` sit on the core. Root `Makefile` targets: `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, `install-hooks`, `test-coverage`, `ci-minimum-supported-rust-version`,
+There is no root Cargo workspace; `cargo` runs inside a crate directory (currently `0.25.0`, MSRV 1.98, all four alike). The code, `fuzz/` and `benches/` are in `schematron-core/`; `schematron/` is the feature-flag wrapper holding `spec/`, `examples/` and `CHANGELOG.md`; `schematron-cli/` and `schematron-fake/` sit on the core. Root `Makefile` targets: `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, `install-hooks`, `test-coverage`, `ci-minimum-supported-rust-version`,
 `test-benchmarks`, `github-pages` / `publish` (push the site subtree). Scripts in `bin/`: `ci-local`, `ci-changes`, `install-hooks`, `test-ci-local`, `make-ci-minimum-supported-rust-version`,
 `make-github-pages`, `test-benchmarks`, `test-coverage`, `test-packaged-features`, `test-wasm`, `check-release` (run before `cargo publish`), `homebrew-formula`, `winget-manifest`, plus `.githooks/pre-push` (3-mirror stamp deduplication). Repo-level `spec/` holds governance and policy
 (`release-process`, `trusted-publishing`, `rust-msrv-n-minus-2`, `rust-checked-arithmetic`, `dependabot`, `agent-skills`, `tests`, ...); CI is in
