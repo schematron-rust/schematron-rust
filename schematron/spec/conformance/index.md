@@ -10,7 +10,7 @@ has to discover a gap by hitting it in production.
 | absent | Yes — XPath 1.0, the standard's default |
 | `xslt` | Yes — XPath 1.0 plus `document()` and `current()` |
 | `xpath` | Yes — XPath 1.0 |
-| `xslt2`, `xpath2` | Partly — phases 1 through 9 of the subset in [xpath2/](../xpath2/index.md) |
+| `xslt2`, `xpath2` | Partly — the subset in [xpath2/](../xpath2/index.md) |
 | `xslt3`, `xpath3` | Partly — phases 1 through 4 of the subset in [xpath3/](../xpath3/index.md), plus `let` |
 | `xpath31`, `xslt31` | No — rejected, unless `allow_unknown_query_binding` |
 

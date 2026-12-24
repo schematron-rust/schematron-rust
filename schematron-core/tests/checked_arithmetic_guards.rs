@@ -85,15 +85,12 @@ fn dates_too_far_from_the_epoch_cannot_be_subtracted_or_moved() {
 }
 
 #[test]
-fn function_results_that_have_no_exact_double_or_date_are_refused() {
+fn function_results_that_have_no_exact_value_or_date_are_refused() {
     let adjusted =
         format!("adjust-dateTime-to-timezone({FAR_DATE_TIME}, xs:dayTimeDuration('PT1H'))");
     assert!(failure(&adjusted).contains("outside the range"));
-    assert!(
-        failure("years-from-duration(xs:yearMonthDuration('P700000000000000000Y'))")
-            .contains("too large")
-    );
-    assert!(failure("year-from-date(xs:date('10000000000000000-01-01'))").contains("too large"));
+    // 24 digits of days, and 32 of them.
+    assert!(!failure("days-from-duration(xs:dayTimeDuration('P1D') * 1e33)").is_empty());
     // An instant that is not a calendar date cannot be today.
     assert!(failure_at("current-date()", 1e300).contains("outside the range"));
 }

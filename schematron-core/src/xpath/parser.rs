@@ -89,17 +89,37 @@ impl std::error::Error for ParseError {}
 /// assert!(parse("count(line").is_err());
 /// ```
 pub fn parse(input: &str) -> Result<Expr, ParseError> {
-    parse_with_flags(input).map(|(expr, _)| expr)
+    parse_with_flags(input, &|_| None).map(|(expr, _)| expr)
 }
 
 /// The expression, and the name of a spelling only XPath 2.0 has that left no
 /// trace in it.
-pub(crate) fn parse_with_flags(input: &str) -> Result<(Expr, Option<&'static str>), ParseError> {
-    let (tokens, v2_spelling) = tokenize_with_flags(input).map_err(|e| ParseError {
+///
+/// `canonical` gives the name this crate knows a function by, when the schema
+/// spells it with another prefix.
+pub(crate) fn parse_with_flags(
+    input: &str,
+    canonical: &dyn Fn(&str) -> Option<String>,
+) -> Result<(Expr, Option<&'static str>), ParseError> {
+    let (mut tokens, v2_spelling) = tokenize_with_flags(input).map_err(|e| ParseError {
         position: e.position,
         message: e.message,
     })?;
+    for index in 0..tokens.len() {
+        // `f(…)`, or `f#1`.
+        let is_reference = tokens.get(index + 1).map(|next| &next.kind) == Some(&TokenKind::Hash);
+        match &mut tokens[index].kind {
+            TokenKind::FunctionName(name) => {
+                *name = canonical(name).unwrap_or_else(|| name.clone());
+            }
+            TokenKind::Name(name) if is_reference => {
+                *name = canonical(name).unwrap_or_else(|| name.clone());
+            }
+            _ => {}
+        }
+    }
     let mut parser = Parser {
+        v2_spelling,
         tokens,
         index: 0,
         depth: 0,
@@ -114,10 +134,13 @@ pub(crate) fn parse_with_flags(input: &str) -> Result<(Expr, Option<&'static str
             message: format!("unexpected {} after a complete expression", token.kind),
         });
     }
-    Ok((expr, v2_spelling))
+    Ok((expr, parser.v2_spelling))
 }
 
 struct Parser {
+    /// The last construct seen that is XPath 2.0 but leaves no trace in the
+    /// tree, for the compiler to refuse under an XPath 1.0 binding.
+    v2_spelling: Option<&'static str>,
     tokens: Vec<Token>,
     index: usize,
     depth: usize,
@@ -579,8 +602,18 @@ impl Parser {
         Ok(value)
     }
 
-    /// `UnaryExpr := '-'* UnionExpr`
+    /// `UnaryExpr := ('-' | '+')* UnionExpr`
     fn parse_unary(&mut self) -> Result<Expr, ParseError> {
+        if self.eat(&TokenKind::Plus) {
+            self.v2_spelling = Some("a unary `+`");
+            // `+x` is `x` as a number: exactly what negating it twice gives.
+            self.enter()?;
+            self.enter()?;
+            let operand = self.parse_unary();
+            self.leave();
+            self.leave();
+            return Ok(Expr::Negate(Box::new(Expr::Negate(Box::new(operand?)))));
+        }
         if self.eat(&TokenKind::Minus) {
             self.enter()?;
             let operand = self.parse_unary();
@@ -823,11 +856,8 @@ impl Parser {
             return self.parse_absolute_path();
         }
         if self.at_step_start() {
-            let steps = self.parse_relative_path()?;
-            return Ok(Expr::Path(Box::new(PathExpr {
-                start: PathStart::Context,
-                steps,
-            })));
+            let step = self.parse_step()?;
+            return self.parse_path_tail(PathStart::Context, vec![step]);
         }
 
         // Otherwise it starts with a primary expression: a literal, a number,
@@ -872,66 +902,104 @@ impl Parser {
         }
 
         let predicates = self.parse_predicates()?;
-        if matches!(self.peek(), Some(TokenKind::Slash | TokenKind::DoubleSlash)) {
-            let steps = self.parse_path_tail()?;
-            return Ok(Expr::Path(Box::new(PathExpr {
-                start: PathStart::Expr(Box::new(primary), predicates),
-                steps,
-            })));
-        }
-        if predicates.is_empty() {
-            Ok(primary)
-        } else {
-            Ok(Expr::Path(Box::new(PathExpr {
-                start: PathStart::Expr(Box::new(primary), predicates),
-                steps: Vec::new(),
-            })))
-        }
+        self.parse_path_tail(PathStart::Expr(Box::new(primary), predicates), Vec::new())
     }
 
     /// `'/' RelativeLocationPath? | '//' RelativeLocationPath`
     fn parse_absolute_path(&mut self) -> Result<Expr, ParseError> {
-        let steps = if self.eat(&TokenKind::DoubleSlash) {
-            let mut steps = vec![descendant_or_self_step()];
-            steps.extend(self.parse_relative_path()?);
-            steps
-        } else {
-            self.expect(&TokenKind::Slash)?;
-            // A lone `/` is the root node itself.
-            if self.at_step_start() {
-                self.parse_relative_path()?
-            } else {
-                Vec::new()
-            }
+        // A lone `/` is the root node itself.
+        let lone = self.peek() == Some(&TokenKind::Slash) && {
+            self.index += 1;
+            let followed = self.at_step_start() || self.at_expression_step();
+            self.rewind();
+            !followed
         };
-        Ok(Expr::Path(Box::new(PathExpr {
-            start: PathStart::Root,
-            steps,
-        })))
+        if lone {
+            self.index += 1;
+            return Ok(Expr::Path(Box::new(PathExpr {
+                start: PathStart::Root,
+                steps: Vec::new(),
+            })));
+        }
+        self.parse_path_tail(PathStart::Root, Vec::new())
     }
 
-    /// The `('/' Step)*` tail shared by paths that begin with an expression.
-    fn parse_path_tail(&mut self) -> Result<Vec<Step>, ParseError> {
-        let mut steps = Vec::new();
-        loop {
+    /// The `(('/' | '//') Step)*` tail of a path that begins with `start` and
+    /// `steps`.
+    ///
+    /// A step that is an expression, as in `a/name()`, ends one [`PathExpr`]: it
+    /// becomes the right operand of a [`BinaryOp::PathStep`], and that starts the
+    /// next one. Each nests the path before it, so each is charged to the
+    /// recursion depth, as a chain of dynamic calls is.
+    fn parse_path_tail(
+        &mut self,
+        mut start: PathStart,
+        mut steps: Vec<Step>,
+    ) -> Result<Expr, ParseError> {
+        let mut nested = 0_usize;
+        let outcome = loop {
             if self.eat(&TokenKind::DoubleSlash) {
                 steps.push(descendant_or_self_step());
             } else if !self.eat(&TokenKind::Slash) {
-                break;
+                break Ok(());
             }
-            steps.push(self.parse_step()?);
+            if !self.at_expression_step() {
+                match self.parse_step() {
+                    Ok(step) => steps.push(step),
+                    Err(error) => break Err(error),
+                }
+                continue;
+            }
+            if let Err(error) = self.enter() {
+                break Err(error);
+            }
+            nested += 1;
+            let step = match self.parse_filter_expr() {
+                Ok(step) => step,
+                Err(error) => break Err(error),
+            };
+            let before = path_or_primary(start, std::mem::take(&mut steps));
+            start = PathStart::Expr(
+                Box::new(Expr::Binary(
+                    BinaryOp::PathStep,
+                    Box::new(before),
+                    Box::new(step),
+                )),
+                Vec::new(),
+            );
+        };
+        for _ in 0..nested {
+            self.leave();
         }
-        Ok(steps)
+        outcome.map(|()| path_or_primary(start, steps))
     }
 
-    /// `RelativeLocationPath := Step (('/'|'//') Step)*`
-    fn parse_relative_path(&mut self) -> Result<Vec<Step>, ParseError> {
-        let mut steps = vec![self.parse_step()?];
-        steps.extend(self.parse_path_tail()?);
-        Ok(steps)
+    /// Whether the next token begins a step that is an expression: XPath 2.0's
+    /// `FilterExpr`, such as `name()` or `(b | c)`. An `if` needs parentheses.
+    fn at_expression_step(&self) -> bool {
+        match self.peek() {
+            Some(TokenKind::FunctionName(name)) => name != "if",
+            Some(
+                TokenKind::LeftParen
+                | TokenKind::Variable(_)
+                | TokenKind::Literal(_)
+                | TokenKind::Number(..),
+            ) => true,
+            _ => false,
+        }
     }
 
-    /// `Step := AxisSpecifier NodeTest Predicate* | '.' Predicate* | '..'`
+    /// `FilterExpr := PrimaryExpr Predicate*`
+    fn parse_filter_expr(&mut self) -> Result<Expr, ParseError> {
+        let primary = self.parse_primary()?;
+        let predicates = self.parse_predicates()?;
+        Ok(path_or_primary(
+            PathStart::Expr(Box::new(primary), predicates),
+            Vec::new(),
+        ))
+    }
+
+    /// `Step := AxisSpecifier NodeTest Predicate* | ('.' | '..') Predicate*`
     fn parse_step(&mut self) -> Result<Step, ParseError> {
         if self.eat(&TokenKind::Dot) {
             let predicates = self.parse_predicates()?;
@@ -942,10 +1010,14 @@ impl Parser {
             });
         }
         if self.eat(&TokenKind::DoubleDot) {
+            let predicates = self.parse_predicates()?;
+            if !predicates.is_empty() {
+                self.v2_spelling = Some("a predicate after `..`");
+            }
             return Ok(Step {
                 axis: Axis::Parent,
                 node_test: NodeTest::AnyNode,
-                predicates: Vec::new(),
+                predicates,
             });
         }
 
@@ -998,6 +1070,8 @@ impl Parser {
             Some(TokenKind::Name(name)) => {
                 if let Some(prefix) = name.strip_suffix(":*") {
                     Ok(NodeTest::NamespaceWildcard(prefix.to_string()))
+                } else if let Some(local) = name.strip_prefix("*:") {
+                    Ok(NodeTest::LocalNameWildcard(local.to_string()))
                 } else {
                     Ok(NodeTest::Name(NameTest::parse(&name)))
                 }
@@ -1245,6 +1319,17 @@ impl Parser {
 }
 
 /// The step that `//` abbreviates: `descendant-or-self::node()`.
+/// The path that walks `steps` from `start`, or the expression it starts with
+/// when there is nothing to walk or to filter.
+fn path_or_primary(start: PathStart, steps: Vec<Step>) -> Expr {
+    match start {
+        PathStart::Expr(primary, predicates) if predicates.is_empty() && steps.is_empty() => {
+            *primary
+        }
+        start => Expr::Path(Box::new(PathExpr { start, steps })),
+    }
+}
+
 fn descendant_or_self_step() -> Step {
     Step {
         axis: Axis::DescendantOrSelf,
@@ -1405,6 +1490,7 @@ mod tests {
             assert!(error.to_string().contains("offset"));
         }
         let mut parser = Parser {
+            v2_spelling: None,
             tokens: vec![
                 Token {
                     kind: TokenKind::NodeType("unknown".into()),
@@ -1426,6 +1512,7 @@ mod tests {
 
     fn parser_for(kinds: Vec<TokenKind>) -> Parser {
         Parser {
+            v2_spelling: None,
             length: kinds.len(),
             tokens: kinds
                 .into_iter()
@@ -1477,7 +1564,11 @@ mod tests {
             assert!(parser_for(kinds).parse_item_type().is_err());
         }
 
-        assert!(parser_for(Vec::new()).parse_absolute_path().is_err());
+        // No `/` at all, so no steps.
+        assert!(matches!(
+            parser_for(Vec::new()).parse_absolute_path(),
+            Ok(Expr::Path(path)) if path.steps.is_empty()
+        ));
         assert!(parser_for(vec![TokenKind::Slash, TokenKind::At])
             .parse_absolute_path()
             .is_err());

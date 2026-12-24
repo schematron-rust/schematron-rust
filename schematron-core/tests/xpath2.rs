@@ -1779,7 +1779,7 @@ fn exact_arithmetic_follows_xpath_two_promotion() {
         "deep-equal(0.1 + 0.2, 0.3)",
         "0.3 = (for $x in (0.1, 0.2) return $x + 0.1)",
         "every $x in (1 to 3) satisfies $x instance of xs:integer",
-        "count((1, 2)) instance of xs:double",
+        "count((1, 2)) instance of xs:integer",
         // General comparisons, each operator, exactly.
         "0.1 + 0.2 &lt;= 0.3",
         "0.3 >= 0.1 + 0.2",
@@ -1873,7 +1873,7 @@ fn exact_division_by_zero_and_overflow_are_errors() {
         assert_contains!(evaluation_fails(test, "<a/>").unwrap(), code);
     }
     // With a double operand, IEEE 754 as before.
-    assert!(check("string(1 div xs:double(0)) = 'Infinity'", "<a/>"));
+    assert!(check("string(1 div xs:double(0)) = 'INF'", "<a/>"));
     // Too large to be exact: a literal is a double, a cast is refused.
     assert!(check(
         "100000000000000000000000000000 instance of xs:double",

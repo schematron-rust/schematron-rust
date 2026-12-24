@@ -242,8 +242,9 @@ Do not "fix" any of these:
   **true** — `0 >= 0` — while `missing = 'x'` and `missing != 'x'` are both
   false. This one was a real bug, found by differential testing against the
   reference; do not "simplify" it back into the bullet above.
-- Relational operators always convert to number, so `'x' > 0` is false rather
-  than an error.
+- Under XPath 1.0 relational operators always convert to number, so `'x' > 0` is
+  false rather than an error. From XPath 2.0 two texts compare by code point,
+  so that `@start <= @end` orders dates.
 - A rule context of the shape `/descendant-or-self::node()/child::TEST` —
   which is what a bare name or wildcard roots to, and so most contexts — takes
   a **fused walk** in `matched_nodes` rather than the general evaluator.
@@ -270,7 +271,9 @@ Do not "fix" any of these:
   is Infinity. It is folded from `0.0` rather than written `.sum()`, because
   Rust's `Sum` for `f64` starts from `-0.0` — the true additive identity, and
   the wrong answer here. Do not "tidy" the fold back into `.sum()`.
-- `string(number)` never uses exponential notation: `1e21` prints in full.
+- Under XPath 1.0 `string(number)` never uses exponential notation: `1e21` prints
+  in full. From XPath 2.0 a double from 1000000 up is `1.0E6`. Both come from
+  `to_xpath_string_in`; `to_xpath_string` is the 1.0 form.
 - An unprefixed name matches **no namespace**. There is no default namespace.
 
 Each has a test in `src/xpath/`. A "simplification" here makes the engine

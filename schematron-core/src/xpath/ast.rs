@@ -375,6 +375,14 @@ pub enum BinaryOp {
     /// sides, then combine" path every other `BinaryOp` takes — see
     /// `apply_binary`'s `And`/`Or` short-circuit, which this joins.
     SimpleMap,
+    /// `/` before a step that is an expression rather than an axis step, as in
+    /// `a/name()` and `a/(b | c)` — XPath 2.0. An axis step is a [`Step`] of a
+    /// [`PathExpr`] instead.
+    ///
+    /// Like [`BinaryOp::SimpleMap`], it evaluates the right operand once per item
+    /// of the left. Unlike it, the left operand must be nodes, and nodes in the
+    /// result are put in document order without duplicates.
+    PathStep,
 }
 
 impl BinaryOp {
@@ -445,6 +453,7 @@ impl BinaryOp {
             BinaryOp::NodeAfter => ">>",
             BinaryOp::Concat => "||",
             BinaryOp::SimpleMap => "!",
+            BinaryOp::PathStep => "/",
         }
     }
 }
@@ -648,6 +657,9 @@ pub enum NodeTest {
     Wildcard,
     /// `prefix:*`: any node of the principal type in that namespace.
     NamespaceWildcard(String),
+    /// `*:local`: any node of the principal type with that local name, in any
+    /// namespace or none. XPath 2.0.
+    LocalNameWildcard(String),
     /// `node()`
     AnyNode,
     /// `.`: the context item, whether a node or an atomic/function value.

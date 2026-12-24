@@ -7,6 +7,9 @@
 /// The XML Schema namespace, which a type name's prefix must be bound to.
 pub(crate) const XML_SCHEMA_NAMESPACE: &str = "http://www.w3.org/2001/XMLSchema";
 
+/// The namespace of the XPath function library, conventionally `fn`.
+pub(crate) const XPATH_FUNCTIONS_NAMESPACE: &str = "http://www.w3.org/2005/xpath-functions";
+
 /// The types a value can be cast to, apart from the restrictions of
 /// `xs:integer` in [`integer_type_range`].
 const CAST_TARGETS: &[&str] = &[

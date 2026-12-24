@@ -206,6 +206,21 @@ pub(crate) fn resolve(reference: &str, base: &str) -> String {
     recompose(scheme, authority, &path, query, r.fragment)
 }
 
+/// Percent-encodes every byte of the UTF-8 form of `text` that `keep` refuses.
+pub(crate) fn escape(text: &str, keep: impl Fn(u8) -> bool) -> String {
+    use std::fmt::Write as _;
+
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if keep(byte) {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::{merge, recompose, remove_dot_segments, resolve, split};

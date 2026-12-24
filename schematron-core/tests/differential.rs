@@ -576,10 +576,10 @@ fn we_agree_with_the_reference_implementation() {
 
 /// A deterministic PRNG — xorshift64*, chosen so a seed reproduces a case
 /// exactly, on any platform and any run.
-struct Rng(u64);
+pub(super) struct Rng(u64);
 
 impl Rng {
-    fn new(seed: u64) -> Self {
+    pub(super) fn new(seed: u64) -> Self {
         // Zero is a fixed point of xorshift, so move off it.
         Self(seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1))
     }
@@ -593,7 +593,7 @@ impl Rng {
         x.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
 
-    fn below(&mut self, n: usize) -> usize {
+    pub(super) fn below(&mut self, n: usize) -> usize {
         // The modulus keeps the result below `n`, which is a `usize` already,
         // so the narrowing cannot lose anything.
         #[allow(clippy::cast_possible_truncation)]
@@ -602,12 +602,12 @@ impl Rng {
         }
     }
 
-    fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
+    pub(super) fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
         items[self.below(items.len())]
     }
 
     /// True with probability `numerator / denominator`.
-    fn chance(&mut self, numerator: usize, denominator: usize) -> bool {
+    pub(super) fn chance(&mut self, numerator: usize, denominator: usize) -> bool {
         self.below(denominator) < numerator
     }
 }

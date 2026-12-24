@@ -178,11 +178,12 @@ All 27 core functions:
 infinity. It preserves signed zero. For example, `1 div round(-0.5)` is
 negative infinity. The same rounding rule determines substring positions.
 
-Plus three functions from the XSLT library, which the `xslt` query binding
+Plus four functions from the XSLT library, which the `xslt` query binding
 makes available:
 
 | Function | Notes |
 |---|---|
+| `generate-id()`, `generate-id(node-set)` | Text that names a node: the same for the same node, and different for another in one run. Do not store it. |
 | `current()` | The node the rule fired on, unaffected by predicates. Unlike `.`, it does not change inside a predicate, which is the whole point of it. |
 | `document(uri)` | The root nodes of external documents. See below. |
 | `document(uri, base)` | The same, with relative URIs resolved against `base`'s first node. |

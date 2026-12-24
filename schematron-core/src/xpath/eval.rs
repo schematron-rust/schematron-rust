@@ -514,6 +514,40 @@ fn evaluate_simple_map(
     bounded_sequence(out)
 }
 
+/// `E1/E2` where `E2` is not an axis step: evaluates `E2` once for each node of
+/// `E1`, in document order, with that node as the context item.
+///
+/// XPath 2.0 section 3.2: the results are all nodes, and then come in document
+/// order without duplicates, or all atomic values, and then stay in the order
+/// they were made.
+fn evaluate_path_step(
+    left: Value,
+    right: &Expr,
+    context: &EvalContext<'_>,
+) -> Result<Value, EvalError> {
+    let nodes = into_node_set(left).map_err(|type_name| {
+        EvalError::new(format!(
+            "XPTY0019: a path can only continue from nodes, but the left side of `/` has a \
+             {type_name}"
+        ))
+    })?;
+    let nodes = sort_and_deduplicate(nodes, context.document);
+    let nodes = nodes.into_iter().map(Item::Node).collect();
+    let results = evaluate_simple_map(Value::Sequence(nodes), right, context)?.into_items();
+    let is_node = |item: &Item| matches!(item, Item::Node(_));
+    if results.iter().all(is_node) {
+        return into_node_set(Value::Sequence(results))
+            .map(|nodes| Value::NodeSet(sort_and_deduplicate(nodes, context.document)))
+            .map_err(EvalError::new);
+    }
+    if results.iter().any(is_node) {
+        return Err(EvalError::new(
+            "XPTY0018: the last step of a path gave both nodes and other values",
+        ));
+    }
+    Ok(Value::Sequence(results))
+}
+
 /// A chain is a left fold: `a + b - c` is `(a + b) - c`, evaluated in a loop
 /// rather than by recursing through a tree as deep as it is long.
 fn evaluate_chain(
@@ -568,6 +602,7 @@ fn apply_binary(
         // the shared one — genuinely different from every operator below,
         // not just short-circuited the way `and`/`or` are.
         BinaryOp::SimpleMap => return evaluate_simple_map(left, right, context),
+        BinaryOp::PathStep => return evaluate_path_step(left, right, context),
         BinaryOp::Union | BinaryOp::Intersect | BinaryOp::Except => Eager::Nodes(op),
         BinaryOp::NodeIs | BinaryOp::NodeBefore | BinaryOp::NodeAfter => Eager::NodeComparison(op),
         BinaryOp::Concat => Eager::Concat,
@@ -770,8 +805,8 @@ fn evaluate_concat(
     document: &Document,
 ) -> Result<Value, EvalError> {
     reject_function_item(op.as_str(), left, right)?;
-    let a = left.to_xpath_string(document);
-    let b = right.to_xpath_string(document);
+    let a = left.to_xpath_string_in(document, XPathVersion::V3);
+    let b = right.to_xpath_string_in(document, XPathVersion::V3);
     check_string_len(a.len().saturating_add(b.len()))?;
     Ok(Value::String(a + &b))
 }
@@ -967,7 +1002,10 @@ fn any_strings_compare(
     left.any(|text| !others.is_empty() || text != first)
 }
 
-/// `<`, `<=`, `>`, `>=`, which always compare as numbers.
+/// `<`, `<=`, `>`, `>=`.
+///
+/// XPath 1.0 always compares as numbers. XPath 2.0 compares two texts as text, by
+/// code point, so `@start <= @end` puts ISO dates in order.
 fn compare_relational(
     op: BinaryOp,
     left: &Value,
@@ -1010,6 +1048,25 @@ fn compare_relational(
         });
     }
 
+    if version.is_v2() && is_text(left) && is_text(right) {
+        let extremes = |value: &Value| -> Option<(String, String)> {
+            let texts: Vec<String> = match value {
+                Value::NodeSet(nodes) => nodes.iter().map(|&n| document.string_value(n)).collect(),
+                other => vec![other.to_xpath_string(document)],
+            };
+            let least = texts.iter().min()?.clone();
+            texts.into_iter().max().map(|greatest| (least, greatest))
+        };
+        // An empty side has no pair to satisfy the comparison.
+        let (Some(left), Some(right)) = (extremes(left), extremes(right)) else {
+            return false;
+        };
+        return match op {
+            BinaryOp::Less | BinaryOp::LessEqual => ordering_satisfies(op, left.0.cmp(&right.1)),
+            _ => ordering_satisfies(op, left.1.cmp(&right.0)),
+        };
+    }
+
     // The least and the greatest number of a side, or NaN if it has none:
     // `min` and `max` pass over a NaN, which satisfies no comparison.
     let range = |value: &Value| -> (f64, f64) {
@@ -1034,6 +1091,11 @@ fn compare_relational(
         BinaryOp::Less | BinaryOp::LessEqual => compare(left_least, right_greatest),
         _ => compare(left_greatest, right_least),
     }
+}
+
+/// Whether a value is text: a string, or nodes, whose values are untyped.
+fn is_text(value: &Value) -> bool {
+    matches!(value, Value::NodeSet(_) | Value::String(_))
 }
 
 /// `for $v in E return E`: evaluates the body once per item and concatenates.
@@ -1475,7 +1537,9 @@ pub(super) fn cast_item(item: &Item, type_name: &str, document: &Document) -> Re
     let reject = || format!("{text:?} cannot be cast to {type_name}");
 
     Ok(match local {
-        "string" | "untypedAtomic" | "anyAtomicType" => Item::String(text),
+        "string" | "untypedAtomic" | "anyAtomicType" => {
+            Item::String(item.to_xpath_string_in(document, XPathVersion::V2))
+        }
         "boolean" => match item {
             Item::Number(n, _) => Item::Boolean(!n.is_nan() && *n != 0.0),
             _ => match text.trim_matches(crate::xml::is_xml_space) {
@@ -2617,6 +2681,11 @@ fn general_items_relational(
 ) -> bool {
     let ordering = match (left, right) {
         (Item::Number(a, at), Item::Number(b, bt)) => numeric::compare((*a, *at), (*b, *bt)),
+        // Two texts compare by code point. Sequences exist only from XPath 2.0.
+        (Item::Node(_) | Item::String(_), Item::Node(_) | Item::String(_)) => Some(
+            left.to_xpath_string(document)
+                .cmp(&right.to_xpath_string(document)),
+        ),
         _ => left
             .to_number_in(document, version)
             .partial_cmp(&right.to_number_in(document, version)),
@@ -3122,6 +3191,10 @@ pub(crate) fn matches_node_test(
                 .is_some_and(|actual| actual.matches_parts(uri, &name.local))
         }
         NodeTest::Wildcard => kind == principal_kind(axis),
+        NodeTest::LocalNameWildcard(local) => {
+            kind == principal_kind(axis)
+                && document.name(node).is_some_and(|name| name.local == *local)
+        }
         NodeTest::NamespaceWildcard(prefix) => {
             kind == principal_kind(axis)
                 && match context.namespaces.resolve(prefix) {

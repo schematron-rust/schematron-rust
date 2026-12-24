@@ -202,6 +202,17 @@ impl Item {
         }
     }
 
+    /// [`Item::to_xpath_string`] as `version` writes it: from XPath 2.0 on, a
+    /// large or small `xs:double` has an exponent and an infinity is `INF`.
+    pub(crate) fn to_xpath_string_in(&self, document: &Document, version: XPathVersion) -> String {
+        match self {
+            Item::Number(number, NumericType::Double | NumericType::Float) if version.is_v2() => {
+                format_double(*number)
+            }
+            other => other.to_xpath_string(document),
+        }
+    }
+
     /// The item's numeric value.
     #[must_use]
     pub fn to_number(&self, document: &Document) -> f64 {
@@ -423,6 +434,20 @@ impl Value {
         }
     }
 
+    /// [`Value::to_xpath_string`] as `version` writes it. See
+    /// [`Item::to_xpath_string_in`].
+    pub(crate) fn to_xpath_string_in(&self, document: &Document, version: XPathVersion) -> String {
+        match self {
+            Value::Number(number, numeric_type) => {
+                Item::Number(*number, *numeric_type).to_xpath_string_in(document, version)
+            }
+            Value::Sequence(items) => items.first().map_or_else(String::new, |item| {
+                item.to_xpath_string_in(document, version)
+            }),
+            other => other.to_xpath_string(document),
+        }
+    }
+
     /// Converts a non-node-set to string.
     ///
     /// Returns the empty string for a node-set, which has no string value
@@ -548,6 +573,30 @@ fn format_typed_number(number: f64, numeric_type: NumericType) -> String {
     match super::decimal::Exact::of(numeric_type) {
         Some(exact) => super::decimal::format(exact.value),
         None => format_number(number),
+    }
+}
+
+/// Formats an `xs:double` as XPath 2.0 casts it to a string: like XPath 1.0
+/// from a millionth up to a million, and otherwise with an exponent, as
+/// `1.5E6`. Unlike 1.0 it keeps the sign of a negative zero.
+fn format_double(value: f64) -> String {
+    let magnitude = value.abs();
+    if value.is_infinite() {
+        return if value > 0.0 { "INF" } else { "-INF" }.to_string();
+    }
+    if value == 0.0 && value.is_sign_negative() {
+        return "-0".to_string();
+    }
+    if value.is_nan() || value == 0.0 || (1e-6..1e6).contains(&magnitude) {
+        return format_number(value);
+    }
+    // Rust writes `1e6`; XPath wants a digit after the point too.
+    let shortest = format!("{value:E}");
+    match shortest.split_once('E') {
+        Some((mantissa, exponent)) if !mantissa.contains('.') => {
+            format!("{mantissa}.0E{exponent}")
+        }
+        _ => shortest,
     }
 }
 

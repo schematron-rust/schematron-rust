@@ -5,6 +5,39 @@ git history; this file starts where the first output-affecting change did.
 
 ## Unreleased
 
+A new comparison with Saxon-HE evaluates thousands of generated XPath 2.0 and 3.0
+expressions in both. **The first three changes can change the result of an existing
+schema.** They affect only `xslt2` and `xslt3` schemas.
+
+- **`<`, `<=`, `>` and `>=` between two texts, such as two attributes, compare them
+  as text**, as XPath 2.0 requires. They were converted to numbers, so
+  `@start <= @end` was false for every pair of dates: an `assert` failed on valid
+  documents, and a `report` never fired. **Check tests that compare two numeric
+  attributes**: `@min <= @max` is now false for 9 and 10. Write
+  `number(@min) <= number(@max)`. A comparison with a number, such as
+  `@qty > 0`, is numeric as before.
+- **Large and small doubles print as XPath 2.0 defines**: `1.0E6` from a million
+  up, `INF` and `-0`. They printed as `1000000`, `Infinity` and `0`. Integers and
+  decimals print as before.
+- **`count()`, `position()`, `last()`, `string-length()` and functions such as
+  `year-from-date()` give an `xs:integer`**, and `seconds-from-…()` an
+  `xs:decimal`. They gave an `xs:double`, so `count(a) div 3` had fewer digits.
+- **New syntax**: a path step can be an expression, as in `line/name()`,
+  `a/(b | c)` and `sum(line/(@qty * @price))`. Comments `(: … :)`, `*:name`, numbers
+  such as `1e3`, a `+` before a value, and predicates after `..` also work.
+- **`fn:` and `xsd:` prefixes work**: `fn:exists(a)`, and `xsd:date(@d)` where the
+  schema declares `xsd`. They were unknown functions.
+- **New XPath 2.0 functions**: `compare`, `codepoint-equal`,
+  `string-to-codepoints`, `codepoints-to-string`, `round-half-to-even`,
+  `encode-for-uri`, `iri-to-uri`, `escape-html-uri`, `root`, `base-uri`,
+  `document-uri`, `doc`, `dateTime`, `error`, `lang` with a node, and
+  constructors for the types derived from `xs:integer`.
+- **New XPath 3.0 functions**: `head`, `tail`, `has-children`, `innermost`,
+  `outermost`, `round` with a number of places, and `string-join` without a
+  separator. `generate-id` works under every binding.
+- A standard function that this crate does not have is named as such, where the
+  error said that it is unknown.
+
 - `schematron fake` without `--seed` takes a random seed and prints it on standard
   error, as in `note: repeat this run with --seed 6011706257012083342`. The seed
   came from the clock and was not shown, so a run could not be repeated. The

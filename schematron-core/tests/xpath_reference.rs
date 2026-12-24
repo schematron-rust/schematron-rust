@@ -134,6 +134,38 @@ const UNTYPED: &[&str] = &[
     "max((1, xs:double('NaN')))",
 ];
 
+/// Run a stylesheet, sent over stdin, and return what it writes.
+///
+/// The implicit timezone is UTC, as it is by default in this crate.
+pub(super) fn saxon(stylesheet: &str, input: &str) -> String {
+    let jars = PathBuf::from(std::env::var_os("SCHEMATRON_SAXON").expect(
+        "set SCHEMATRON_SAXON to the directory populated by tests/differential/fetch-saxon.sh",
+    ));
+    let mut saxon = Command::new("java")
+        .arg("-Duser.timezone=UTC")
+        .arg("-cp")
+        .arg(jars.join("*"))
+        .args(["net.sf.saxon.Transform", "-xsl:-", &format!("-s:{input}")])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start Saxon-HE with java");
+    saxon
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stylesheet.as_bytes())
+        .unwrap();
+    let output = saxon.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "Saxon failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
 /// Send one stylesheet per binding over stdin, so parallel tests share no
 /// scratch files. The same select attributes go into the Schematron messages.
 fn compare(binding: &str, version: &str, input: &str, expressions: &[&str]) {
@@ -159,26 +191,7 @@ fn compare(binding: &str, version: &str, input: &str, expressions: &[&str]) {
     stylesheet.push_str("</xsl:for-each></xsl:template></xsl:stylesheet>");
     schema.push_str("</rule></pattern></schema>");
 
-    let jars = PathBuf::from(std::env::var_os("SCHEMATRON_SAXON").expect(
-        "set SCHEMATRON_SAXON to the directory populated by tests/differential/fetch-saxon.sh",
-    ));
-    let mut saxon = Command::new("java")
-        .arg("-cp")
-        .arg(jars.join("*"))
-        .args(["net.sf.saxon.Transform", "-xsl:-", &format!("-s:{input}")])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("start Saxon-HE with java");
-    saxon
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stylesheet.as_bytes())
-        .unwrap();
-    let output = saxon.wait_with_output().unwrap();
-    assert!(output.status.success(), "Saxon failed for XPath {version}");
-    let expected = String::from_utf8(output.stdout).unwrap();
+    let expected = saxon(&stylesheet, input);
     let values: Vec<_> = expected.lines().collect();
     assert_eq!(
         values.len(),
