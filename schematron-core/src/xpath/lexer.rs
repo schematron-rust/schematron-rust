@@ -265,9 +265,40 @@ impl<'a> Lexer<'a> {
             .and_then(|rest| rest.chars().next())
     }
 
-    fn skip_whitespace(&mut self) {
-        while matches!(self.peek(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
-            self.position += 1;
+    /// Skips white space and comments, which may stand between any two tokens.
+    fn skip_ignorable(&mut self) -> Result<(), LexError> {
+        let start = self.position;
+        let Some(end) = self.after_ignorable(start) else {
+            return Err(Lexer::error(start, "unterminated comment, opened by `(:`"));
+        };
+        if self.input[start..end].contains("(:") {
+            self.v2_spelling = Some("a `(: … :)` comment");
+        }
+        self.position = end;
+        Ok(())
+    }
+
+    /// Where the white space and comments that start at `from` end, or `None`
+    /// when a comment is never closed. Comments nest.
+    fn after_ignorable(&self, from: usize) -> Option<usize> {
+        let pair = |at: usize| (self.bytes.get(at).copied(), self.bytes.get(at + 1).copied());
+        let mut at = from;
+        let mut depth = 0_usize;
+        loop {
+            match pair(at) {
+                (Some(b'('), Some(b':')) => {
+                    depth += 1;
+                    at += 2;
+                }
+                (Some(b':'), Some(b')')) if depth > 0 => {
+                    depth -= 1;
+                    at += 2;
+                }
+                (None, _) => return (depth == 0).then_some(at),
+                (Some(b' ' | b'\t' | b'\r' | b'\n'), _) => at += 1,
+                _ if depth > 0 => at += 1,
+                _ => return Some(at),
+            }
         }
     }
 
@@ -333,21 +364,14 @@ impl<'a> Lexer<'a> {
         )
     }
 
-    /// The next non-whitespace byte after `from`, without consuming.
+    /// The byte that starts the next token after `from`, without consuming.
     fn next_significant(&self, from: usize) -> Option<u8> {
-        let mut i = from;
-        while matches!(self.bytes.get(i), Some(b' ' | b'\t' | b'\r' | b'\n')) {
-            i += 1;
-        }
-        self.bytes.get(i).copied()
+        self.bytes.get(self.after_ignorable(from)?).copied()
     }
 
-    /// The two next non-whitespace bytes after `from`.
+    /// That byte and the one after it.
     fn next_two_significant(&self, from: usize) -> Option<(u8, u8)> {
-        let mut i = from;
-        while matches!(self.bytes.get(i), Some(b' ' | b'\t' | b'\r' | b'\n')) {
-            i += 1;
-        }
+        let i = self.after_ignorable(from)?;
         match (self.bytes.get(i), self.bytes.get(i + 1)) {
             (Some(&a), Some(&b)) => Some((a, b)),
             _ => None,
@@ -362,7 +386,7 @@ impl<'a> Lexer<'a> {
     #[allow(clippy::too_many_lines)] // A dispatch table; splitting it hides the flow.
     fn run(&mut self) -> Result<(), LexError> {
         loop {
-            self.skip_whitespace();
+            self.skip_ignorable()?;
             let start = self.position;
             let Some(c) = self.peek() else { break };
 
@@ -492,12 +516,24 @@ impl<'a> Lexer<'a> {
                 }
                 b'*' => {
                     self.position += 1;
-                    let kind = if self.previous_allows_operator() {
-                        TokenKind::Multiply
+                    if self.previous_allows_operator() {
+                        self.push(TokenKind::Multiply, start);
+                    } else if self.peek() == Some(b':')
+                        && self.peek_char_at(1).is_some_and(crate::xml::is_name_start)
+                    {
+                        // `*:local`, the mirror image of `prefix:*`.
+                        self.position += 1;
+                        while let Some(ch) =
+                            self.peek_char().filter(|&ch| crate::xml::is_name_char(ch))
+                        {
+                            self.position += ch.len_utf8();
+                        }
+                        self.v2_spelling = Some("a `*:name` wildcard");
+                        let name = self.input[start..self.position].to_string();
+                        self.push(TokenKind::Name(name), start);
                     } else {
-                        TokenKind::Star
-                    };
-                    self.push(kind, start);
+                        self.push(TokenKind::Star, start);
+                    }
                 }
                 b'.' => {
                     if self.peek_at(1) == Some(b'.') {
@@ -562,15 +598,27 @@ impl<'a> Lexer<'a> {
         }
         // A `.` makes this XPath 2.0's DecimalLiteral rather than
         // IntegerLiteral — a lexical distinction, not a value one, so `1.0`
-        // is a decimal even though it equals the integer `1`. There is no
-        // exponent syntax in this grammar, so DoubleLiteral is never
-        // produced here.
+        // is a decimal even though it equals the integer `1`.
         let is_decimal = self.peek() == Some(b'.');
         if is_decimal {
             self.position += 1;
             while self.peek().is_some_and(|c| c.is_ascii_digit()) {
                 self.position += 1;
             }
+        }
+        // An exponent makes it XPath 2.0's DoubleLiteral. The digits are part of
+        // the test, so `1 eq 1` written without its first space still compares.
+        let signed = matches!(self.peek_at(1), Some(b'+' | b'-'));
+        let is_double = matches!(self.peek(), Some(b'e' | b'E'))
+            && self
+                .peek_at(if signed { 2 } else { 1 })
+                .is_some_and(|c| c.is_ascii_digit());
+        if is_double {
+            self.position += if signed { 2 } else { 1 };
+            while self.peek().is_some_and(|c| c.is_ascii_digit()) {
+                self.position += 1;
+            }
+            self.v2_spelling = Some("a number with an exponent");
         }
         let text = &self.input[start..self.position];
         let value = text
@@ -580,6 +628,7 @@ impl<'a> Lexer<'a> {
         // reads it as a double instead. One too large to hold exactly is an
         // `xs:double`. See "Exact decimal arithmetic" in spec/xpath2/.
         let numeric_type = match super::decimal::parse_lexical(text) {
+            _ if is_double => NumericType::Double,
             Some(exact) if is_decimal => NumericType::Decimal(exact),
             Some(exact) => NumericType::Integer(exact),
             None => NumericType::Double,

@@ -16,10 +16,12 @@ use super::numeric::{self, round_half_up};
 use super::temporal::{
     adjust_to_timezone, from_unix_seconds, Duration, DurationKind, Temporal, TemporalKind,
 };
+use super::types::integer_type_range;
 use super::uri;
 use super::value::{FunctionItem, Item, NumericType, Value};
 use super::version::XPathVersion;
 use crate::xml::{xml_tokens, Document, NodeId, NodeKind, QName};
+use rust_decimal::Decimal;
 
 /// The name and permitted argument count of every supported function.
 ///
@@ -53,6 +55,7 @@ const SIGNATURES: &[(&str, usize, Option<usize>)] = &[
     ("ceiling", 1, Some(1)),
     ("round", 1, Some(1)),
     ("current", 0, Some(0)),
+    ("generate-id", 0, Some(1)),
     ("document", 1, Some(2)),
     ("key", 2, Some(2)),
 ];
@@ -88,6 +91,34 @@ const SIGNATURES_V2: &[(&str, usize, Option<usize>)] = &[
     ("data", 1, Some(1)),
     ("deep-equal", 2, Some(2)),
     ("resolve-uri", 1, Some(2)),
+    ("compare", 2, Some(2)),
+    ("codepoint-equal", 2, Some(2)),
+    ("string-to-codepoints", 1, Some(1)),
+    ("codepoints-to-string", 1, Some(1)),
+    ("encode-for-uri", 1, Some(1)),
+    ("iri-to-uri", 1, Some(1)),
+    ("escape-html-uri", 1, Some(1)),
+    ("round-half-to-even", 1, Some(2)),
+    ("root", 0, Some(1)),
+    ("base-uri", 0, Some(1)),
+    ("document-uri", 1, Some(1)),
+    ("doc", 1, Some(1)),
+    ("lang", 1, Some(2)),
+    ("error", 0, Some(3)),
+    ("dateTime", 2, Some(2)),
+    ("xs:untypedAtomic", 1, Some(1)),
+    ("xs:long", 1, Some(1)),
+    ("xs:int", 1, Some(1)),
+    ("xs:short", 1, Some(1)),
+    ("xs:byte", 1, Some(1)),
+    ("xs:nonNegativeInteger", 1, Some(1)),
+    ("xs:positiveInteger", 1, Some(1)),
+    ("xs:nonPositiveInteger", 1, Some(1)),
+    ("xs:negativeInteger", 1, Some(1)),
+    ("xs:unsignedLong", 1, Some(1)),
+    ("xs:unsignedInt", 1, Some(1)),
+    ("xs:unsignedShort", 1, Some(1)),
+    ("xs:unsignedByte", 1, Some(1)),
     ("current-date", 0, Some(0)),
     ("current-dateTime", 0, Some(0)),
     ("current-time", 0, Some(0)),
@@ -156,7 +187,26 @@ const V2_FUNCTIONS_NEEDING_DATES: &[&str] = &["duration"];
 /// real channel — `stderr`, a caller-supplied sink — would be this engine's
 /// first debug side effect during otherwise-pure evaluation, which is an
 /// architecture decision, not a one-function addition; see `spec/roadmap/`.
-const V2_FUNCTIONS_NOT_IMPLEMENTED: &[&str] = &["trace"];
+const V2_FUNCTIONS_NOT_IMPLEMENTED: &[&str] = &[
+    "trace",
+    // These need `xs:QName` values, which this crate does not have.
+    "node-name",
+    "QName",
+    "resolve-QName",
+    "prefix-from-QName",
+    "local-name-from-QName",
+    "namespace-uri-from-QName",
+    "namespace-uri-for-prefix",
+    "in-scope-prefixes",
+    // This one needs the Unicode normalization tables.
+    "normalize-unicode",
+    "collection",
+    "default-collation",
+    "doc-available",
+    "idref",
+    "nilled",
+    "static-base-uri",
+];
 
 /// The XPath 3.0 functions this crate implements, with their arities.
 ///
@@ -183,6 +233,15 @@ const SIGNATURES_V3: &[(&str, usize, Option<usize>)] = &[
     ("function-lookup", 2, Some(2)),
     ("function-arity", 1, Some(1)),
     ("function-name", 1, Some(1)),
+    ("head", 1, Some(1)),
+    ("tail", 1, Some(1)),
+    ("has-children", 0, Some(1)),
+    ("innermost", 1, Some(1)),
+    ("outermost", 1, Some(1)),
+    // New arities of functions that earlier versions have.
+    ("round", 1, Some(2)),
+    ("string-join", 1, Some(2)),
+    ("document-uri", 0, Some(1)),
 ];
 
 /// Checks that a function exists and accepts this many arguments.
@@ -207,10 +266,11 @@ const SIGNATURES_V3: &[(&str, usize, Option<usize>)] = &[
 /// assert!(check_function("matches", 2, XPathVersion::V2).is_ok());
 /// ```
 pub fn check_function(name: &str, arity: usize, version: XPathVersion) -> Result<(), String> {
+    // The latest version comes first: it may add an arity to a function.
     let tables: &[&[(&str, usize, Option<usize>)]] = if version.is_v3() {
-        &[SIGNATURES, SIGNATURES_V2, SIGNATURES_V3]
+        &[SIGNATURES_V3, SIGNATURES_V2, SIGNATURES]
     } else if version.is_v2() {
-        &[SIGNATURES, SIGNATURES_V2]
+        &[SIGNATURES_V2, SIGNATURES]
     } else {
         &[SIGNATURES]
     };
@@ -383,10 +443,10 @@ fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<V
     check_atomized_arguments(name, args)?;
     let document = context.document;
     match name {
-        "last" => count_double(context.size),
-        "position" => count_double(context.position),
+        "last" => count(context.size, context.version),
+        "position" => count(context.position, context.version),
         "count" => aggregate_items(name, &args[0], context.version)
-            .and_then(|items| count_double(items.len())),
+            .and_then(|items| count(items.len(), context.version)),
         "id" => id_function(args, context).map(Value::NodeSet),
 
         "local-name" => Ok(Value::String(
@@ -406,17 +466,17 @@ fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<V
         )),
 
         "string" => string_function(args, context),
-        "concat" => concat_function(args, document),
+        "concat" => concat_function(args, context),
         "starts-with" => {
-            let (haystack, needle) = two_strings(args, document);
+            let (haystack, needle) = two_strings(args, context);
             Ok(Value::Boolean(haystack.starts_with(&needle)))
         }
         "contains" => {
-            let (haystack, needle) = two_strings(args, document);
+            let (haystack, needle) = two_strings(args, context);
             Ok(Value::Boolean(haystack.contains(&needle)))
         }
         "substring-before" => {
-            let (haystack, needle) = two_strings(args, document);
+            let (haystack, needle) = two_strings(args, context);
             Ok(Value::String(
                 haystack
                     .split_once(needle.as_str())
@@ -424,7 +484,7 @@ fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<V
             ))
         }
         "substring-after" => {
-            let (haystack, needle) = two_strings(args, document);
+            let (haystack, needle) = two_strings(args, context);
             Ok(Value::String(
                 haystack
                     .split_once(needle.as_str())
@@ -432,14 +492,17 @@ fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<V
             ))
         }
         "substring" => substring(args, document, context.version).map(Value::String),
-        "string-length" => count_double(string_argument(name, args, context)?.chars().count()),
+        "string-length" => count(
+            string_argument(name, args, context)?.chars().count(),
+            context.version,
+        ),
         "normalize-space" => Ok(Value::String(normalize_space(&string_argument(
             name, args, context,
         )?))),
         "translate" => Ok(Value::String(translate(
-            &args[0].to_xpath_string(document),
-            &args[1].to_xpath_string(document),
-            &args[2].to_xpath_string(document),
+            &args[0].to_xpath_string_in(document, context.version),
+            &args[1].to_xpath_string_in(document, context.version),
+            &args[2].to_xpath_string_in(document, context.version),
         ))),
 
         "boolean" | "not" => {
@@ -470,12 +533,16 @@ fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<V
                     .fold(0.0, |a, b| a + b),
             ))
         }
+        "round" | "round-half-to-even" if args.len() == 2 || name != "round" => {
+            round_to_places(name, args, context)
+        }
         "floor" | "ceiling" | "round" => {
             require_numeric(name, &args[0])?;
             Ok(rounding(name, &args[0], context))
         }
 
         "current" => Ok(Value::NodeSet(vec![context.current])),
+        "generate-id" => generate_id(args, context),
 
         "document" => document_function(args, context),
         "key" => key_function(args, context),
@@ -495,13 +562,13 @@ fn call_v2(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Valu
     match name {
         "matches" => {
             let regex = compile_regex(name, args, document)?;
-            Ok(Value::Boolean(
-                regex.is_match(&args[0].to_xpath_string(document)),
-            ))
+            Ok(Value::Boolean(regex.is_match(
+                &args[0].to_xpath_string_in(document, context.version),
+            )))
         }
         "replace" => {
             let regex = compile_regex(name, args, document)?;
-            let input = args[0].to_xpath_string(document);
+            let input = args[0].to_xpath_string_in(document, context.version);
             let replacement =
                 translate_replacement(&args[2].to_xpath_string(document), regex.captures_len())?;
             Ok(Value::String(replace_bounded(
@@ -511,16 +578,25 @@ fn call_v2(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Valu
             )?))
         }
         "upper-case" => Ok(Value::String(
-            args[0].to_xpath_string(document).to_uppercase(),
+            args[0]
+                .to_xpath_string_in(document, context.version)
+                .to_uppercase(),
         )),
         "lower-case" => Ok(Value::String(
-            args[0].to_xpath_string(document).to_lowercase(),
+            args[0]
+                .to_xpath_string_in(document, context.version)
+                .to_lowercase(),
         )),
         "ends-with" => {
-            let (haystack, needle) = two_strings(args, document);
+            let (haystack, needle) = two_strings(args, context);
             Ok(Value::Boolean(haystack.ends_with(&needle)))
         }
-        "xs:string" | "xs:boolean" | "xs:integer" | "xs:decimal" | "xs:float" | "xs:double" => {
+        "xs:string" | "xs:boolean" | "xs:integer" | "xs:decimal" | "xs:float" | "xs:double"
+        | "xs:untypedAtomic" => atomic_constructor(name, args, context),
+        _ if name
+            .strip_prefix("xs:")
+            .is_some_and(|local| integer_type_range(local).is_some()) =>
+        {
             atomic_constructor(name, args, context)
         }
         "abs" if value_is_empty(&args[0]) => Ok(Value::Sequence(Vec::new())),
@@ -540,14 +616,16 @@ fn call_v2(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Valu
         "empty" => Ok(Value::Boolean(sequence_items(&args[0]).is_empty())),
         "string-join" => {
             let items = sequence_items(&args[0]);
-            let separator = args[1].to_xpath_string(document);
+            let separator = args
+                .get(1)
+                .map_or_else(String::new, |separator| separator.to_xpath_string(document));
             let mut out = String::new();
             for (index, item) in items.iter().enumerate() {
                 if index > 0 {
                     super::eval::check_string_len(out.len().saturating_add(separator.len()))?;
                     out.push_str(&separator);
                 }
-                let part = item.to_xpath_string(document);
+                let part = item.to_xpath_string_in(document, context.version);
                 super::eval::check_string_len(out.len().saturating_add(part.len()))?;
                 out.push_str(&part);
             }
@@ -805,6 +883,17 @@ fn call_v2_rest(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result
 
         "resolve-uri" => resolve_uri_call(args, context),
 
+        "compare"
+        | "codepoint-equal"
+        | "string-to-codepoints"
+        | "codepoints-to-string"
+        | "encode-for-uri"
+        | "iri-to-uri"
+        | "escape-html-uri" => call_v2_text(name, args, context),
+        "root" | "base-uri" | "document-uri" | "doc" => call_v2_nodes(name, args, context),
+        "error" => Err(error_function(args, context)),
+        "dateTime" => date_and_time(args, context),
+
         // XPath 3.0. Reachable only under a 3.0 query binding, because
         // `check_function` above gates on the version — same pattern as
         // `call()` delegating to `call_v2` for `is_v2()`.
@@ -845,10 +934,21 @@ fn call_v3(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Valu
             let f = single_function_argument(name, args, 2)?;
             super::eval::for_each_pair(a, b, f, context)
         }
+        "head" => Ok(Value::Sequence(
+            sequence_items(&args[0]).into_iter().take(1).collect(),
+        )),
+        "tail" => {
+            super::eval::bounded_items(sequence_items(&args[0]).into_iter().skip(1).collect())
+        }
+        "has-children" => Ok(Value::Boolean(
+            node_argument(name, args, context)?
+                .is_some_and(|node| !context.document.children(node).is_empty()),
+        )),
+        "innermost" | "outermost" => nested_nodes(name, &args[0], context.document),
         "function-lookup" => function_lookup_call(args, context),
         "function-arity" => {
             let f = single_function_argument(name, args, 0)?;
-            count_double(f.arity())
+            count(f.arity(), context.version)
         }
         "function-name" => {
             let f = single_function_argument(name, args, 0)?;
@@ -946,6 +1046,352 @@ fn resolve_uri_call(args: &[Value], context: &EvalContext<'_>) -> Result<Value, 
             .to_string(),
     };
     Ok(Value::String(uri::resolve(&relative, &base)))
+}
+
+/// The XPath 2.0 functions on code points and URIs.
+fn call_v2_text(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
+    let document = context.document;
+    match name {
+        "compare" | "codepoint-equal" => {
+            if args.iter().any(value_is_empty) {
+                return Ok(Value::Sequence(Vec::new()));
+            }
+            let (a, b) = two_strings(args, context);
+            Ok(if name == "compare" {
+                integer(Decimal::from(a.cmp(&b) as i8))
+            } else {
+                Value::Boolean(a == b)
+            })
+        }
+        "string-to-codepoints" => super::eval::bounded_items(
+            args[0]
+                .to_xpath_string_in(document, context.version)
+                .chars()
+                .map(|ch| {
+                    Exact {
+                        value: Decimal::from(u32::from(ch)),
+                        integer: true,
+                    }
+                    .into_item()
+                })
+                .collect(),
+        ),
+        "codepoints-to-string" => codepoints_to_string(&args[0], context),
+        // The three that percent-encode.
+        _ => {
+            let text = args[0].to_xpath_string_in(document, context.version);
+            let escaped = uri::escape(&text, |byte| match name {
+                "encode-for-uri" => {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~')
+                }
+                "iri-to-uri" => {
+                    byte.is_ascii_graphic()
+                        && !matches!(
+                            byte,
+                            b'<' | b'>' | b'"' | b'{' | b'}' | b'|' | b'\\' | b'^' | b'`'
+                        )
+                }
+                _ => byte.is_ascii_graphic() || byte == b' ',
+            });
+            super::eval::check_string_len(escaped.len())?;
+            Ok(Value::String(escaped))
+        }
+    }
+}
+
+/// The XPath 2.0 functions that say where a node is.
+fn call_v2_nodes(
+    name: &str,
+    args: &[Value],
+    context: &EvalContext<'_>,
+) -> Result<Value, EvalError> {
+    let document = context.document;
+    match name {
+        "root" => Ok(Value::NodeSet(
+            node_argument(name, args, context)?
+                .map(|node| document.root_of(node))
+                .into_iter()
+                .collect(),
+        )),
+        "doc" => {
+            if sequence_items(&args[0]).len() > 1 {
+                return Err(EvalError::new(
+                    "XPTY0004: doc() takes one URI; use document() for several",
+                ));
+            }
+            document_function(args, context)
+        }
+        // `base-uri` and `document-uri`.
+        _ => {
+            let node = node_argument(name, args, context)?;
+            let uri = node.and_then(|node| {
+                if name == "base-uri" {
+                    base_uri(node, context)
+                } else if document.kind(node) == NodeKind::Root {
+                    document_base(node, context)
+                } else {
+                    None
+                }
+            });
+            Ok(uri.map_or_else(|| Value::Sequence(Vec::new()), Value::String))
+        }
+    }
+}
+
+/// `generate-id()`. Any string that names the node and is an XML name will do.
+fn generate_id(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
+    let node = node_argument("generate-id", args, context)?;
+    Ok(Value::String(node.map_or_else(String::new, |node| {
+        format!("n{}", context.document.order(node))
+    })))
+}
+
+/// `codepoints-to-string()`: every number has to name an XML character.
+fn codepoints_to_string(value: &Value, context: &EvalContext<'_>) -> Result<Value, EvalError> {
+    let mut out = String::new();
+    for item in sequence_items(value) {
+        let number = item.to_number_in(context.document, context.version);
+        let ch = numeric::f64_to_usize(number)
+            .and_then(|code| u32::try_from(code).ok())
+            .and_then(char::from_u32)
+            .filter(|&ch| crate::xml::is_xml_char(ch))
+            .ok_or_else(|| {
+                EvalError::new(format!(
+                    "FOCH0001: {} is not the code point of an XML character",
+                    item.to_xpath_string_in(context.document, context.version)
+                ))
+            })?;
+        // The limit on the length of a sequence limits this too.
+        out.push(ch);
+    }
+    Ok(Value::String(out))
+}
+
+/// `round()` and `round-half-to-even()` to a number of decimal places, which is
+/// negative to round to tens or hundreds. The type of the number is kept.
+fn round_to_places(
+    name: &str,
+    args: &[Value],
+    context: &EvalContext<'_>,
+) -> Result<Value, EvalError> {
+    require_numeric(name, &args[0])?;
+    if value_is_empty(&args[0]) {
+        return Ok(Value::Sequence(Vec::new()));
+    }
+    let places = args.get(1).map_or(0.0, |places| {
+        places.to_number_in(context.document, context.version)
+    });
+    let places = numeric::f64_to_i64(places).ok_or_else(|| {
+        EvalError::new(format!(
+            "XPTY0004: the precision of {name}() must be a whole number"
+        ))
+    })?;
+    let to_even = name == "round-half-to-even";
+    if let Some(exact) = Exact::of_value(&args[0]) {
+        return round_decimal(exact.value, places, to_even)
+            .map(|value| Exact { value, ..exact }.into_value())
+            .ok_or_else(|| {
+                EvalError::new(format!(
+                    "FOAR0002: {} rounded to {places} places is too large to be exact",
+                    exact.value
+                ))
+            });
+    }
+    let number = args[0].to_number_in(context.document, context.version);
+    // The exact value of the double, not the shortest text for it: `1.005` is a
+    // little less than that, so it rounds to 1.
+    let rounded = Decimal::from_f64_retain(number)
+        .filter(|_| places.unsigned_abs() <= u64::from(Decimal::MAX_SCALE))
+        .and_then(|value| round_decimal(value, places, to_even))
+        .and_then(|value| value.to_string().parse::<f64>().ok())
+        .unwrap_or_else(|| round_double(number, places, to_even));
+    Ok(double(rounded.copysign(number)))
+}
+
+/// Rounds to `places` decimal places: a tie goes to the even digit, or towards
+/// positive infinity. `None` when the result has too many digits.
+fn round_decimal(value: Decimal, places: i64, to_even: bool) -> Option<Decimal> {
+    use rust_decimal::RoundingStrategy;
+
+    if let Ok(places) = u32::try_from(places) {
+        let strategy = match (to_even, value.is_sign_negative()) {
+            (true, _) => RoundingStrategy::MidpointNearestEven,
+            (false, true) => RoundingStrategy::MidpointTowardZero,
+            (false, false) => RoundingStrategy::MidpointAwayFromZero,
+        };
+        return Some(value.round_dp_with_strategy(places, strategy).normalize());
+    }
+    // To a multiple of a power of ten. No decimal reaches 10^29, so to a larger
+    // one the result is zero, unless it is 10^29 itself, which does not fit.
+    let half = |digits: u32| Decimal::from_i128_with_scale(5 * 10_i128.pow(digits - 1), 0);
+    let digits = u32::try_from(places.unsigned_abs()).unwrap_or(u32::MAX);
+    if digits > Decimal::MAX_SCALE {
+        let is_zero = digits > 29 || value.abs() < half(29);
+        return is_zero.then_some(Decimal::ZERO);
+    }
+    let unit = Decimal::from_i128_with_scale(10_i128.pow(digits), 0);
+    let rest = value % unit;
+    let towards_zero = value - rest;
+    let is_odd = || !((towards_zero / unit) % Decimal::TWO).is_zero();
+    let away = match rest.abs().cmp(&half(digits)) {
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Equal if to_even => is_odd(),
+        std::cmp::Ordering::Equal => value.is_sign_positive(),
+    };
+    let step = match (away, value.is_sign_negative()) {
+        (false, _) => Decimal::ZERO,
+        (true, true) => -unit,
+        (true, false) => unit,
+    };
+    towards_zero
+        .checked_add(step)
+        .map(|value| value.normalize())
+}
+
+/// [`round_decimal`] for a double outside the range of a decimal.
+fn round_double(number: f64, places: i64, to_even: bool) -> f64 {
+    let scaled = shift_point(number, places);
+    if !scaled.is_finite() {
+        // Nothing to round, or no digit that far to the right.
+        return number;
+    }
+    let rounded = if to_even {
+        scaled.round_ties_even()
+    } else {
+        round_half_up(scaled)
+    };
+    shift_point(rounded, places.saturating_neg())
+}
+
+/// `number` times ten to the power of `places`, by its text, because a double
+/// cannot hold most powers of ten.
+fn shift_point(number: f64, places: i64) -> f64 {
+    let text = format!("{number:e}");
+    text.split_once('e')
+        .and_then(|(digits, exponent)| {
+            let exponent = exponent.parse::<i64>().ok()?.saturating_add(places);
+            format!("{digits}e{exponent}").parse().ok()
+        })
+        // Infinities and `NaN` have no exponent.
+        .unwrap_or(number)
+}
+
+/// The base URI of a node: its document's, changed by every `xml:base` on the
+/// way down to it.
+fn base_uri(node: NodeId, context: &EvalContext<'_>) -> Option<String> {
+    let document = context.document;
+    let mut path = document.ancestors(node);
+    path.sort_unstable_by_key(|&ancestor| document.order(ancestor));
+    path.push(node);
+    path.into_iter()
+        .flat_map(|element| document.attributes(element))
+        .filter(|&&attribute| {
+            document
+                .name(attribute)
+                .is_some_and(|name| name.matches_parts(Some(crate::xml::XML_NAMESPACE), "base"))
+        })
+        .fold(document_base(node, context), |base, &attribute| {
+            let reference = document.value(attribute);
+            Some(base.map_or_else(
+                || reference.to_string(),
+                |base| uri::resolve(reference, &base),
+            ))
+        })
+}
+
+/// Where the document a node belongs to was loaded from, when that is known.
+fn document_base(node: NodeId, context: &EvalContext<'_>) -> Option<String> {
+    let document = context.document;
+    let root = document.root_of(node);
+    context
+        .documents
+        .and_then(|registry| registry.origin_of(root))
+        .or_else(|| document.root_base(root))
+        .or_else(|| document.base_uri())
+        .map(ToString::to_string)
+}
+
+/// `error()`, which always fails: with its description, if it has one.
+fn error_function(args: &[Value], context: &EvalContext<'_>) -> EvalError {
+    let text = |index: usize| {
+        args.get(index)
+            .filter(|value| !value_is_empty(value))
+            .map(|value| value.to_xpath_string_in(context.document, context.version))
+    };
+    let code = text(0).unwrap_or_else(|| "FOER0000".to_string());
+    EvalError::new(match text(1) {
+        Some(description) => format!("{code}: {description}"),
+        None => format!("{code}: the schema called error()"),
+    })
+}
+
+/// `dateTime($date, $time)`: both in one value, in the timezone that either has.
+fn date_and_time(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
+    if args.iter().any(value_is_empty) {
+        return Ok(Value::Sequence(Vec::new()));
+    }
+    let document = context.document;
+    let split = |temporal: Temporal| {
+        let text = temporal.to_lexical();
+        // Without its timezone, which cannot move it out of range.
+        let local = adjust_to_timezone(&temporal, None)
+            .unwrap_or(temporal)
+            .to_lexical();
+        let zone = text.strip_prefix(&local).unwrap_or_default().to_string();
+        (local, zone)
+    };
+    let date = temporal_argument("dateTime", &args[0], TemporalKind::Date, document)?;
+    let time = temporal_argument("dateTime", &args[1], TemporalKind::Time, document)?;
+    let ((date, date_zone), (time, time_zone)) = (split(date), split(time));
+    if !date_zone.is_empty() && !time_zone.is_empty() && date_zone != time_zone {
+        return Err(EvalError::new(format!(
+            "FORG0008: dateTime() was given a date in the timezone {date_zone} and a time in \
+             {time_zone}"
+        )));
+    }
+    let zone = if date_zone.is_empty() {
+        time_zone
+    } else {
+        date_zone
+    };
+    Temporal::parse(&format!("{date}T{time}{zone}"), TemporalKind::DateTime)
+        .map(|value| Value::Sequence(vec![Item::Temporal(value)]))
+        .map_err(EvalError::new)
+}
+
+/// `innermost()`, the nodes with none of the others inside them, and
+/// `outermost()`, those inside none of the others. In document order, a node's
+/// descendants come directly after it, so its neighbours decide.
+fn nested_nodes(name: &str, value: &Value, document: &Document) -> Result<Value, EvalError> {
+    let mut nodes = Vec::new();
+    for item in sequence_items(value) {
+        match item {
+            Item::Node(node) => nodes.push(node),
+            other => {
+                return Err(EvalError::new(format!(
+                    "XPTY0004: {name}() takes nodes, but was given a {}",
+                    other.type_name()
+                )))
+            }
+        }
+    }
+    nodes.sort_unstable_by_key(|&node| document.order(node));
+    nodes.dedup();
+    let mut kept: Vec<NodeId> = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let inside = kept
+            .last()
+            .is_some_and(|&last| document.is_descendant_of(node, last));
+        if inside && name == "outermost" {
+            continue;
+        }
+        if inside {
+            kept.pop();
+        }
+        kept.push(node);
+    }
+    Ok(Value::NodeSet(kept))
 }
 
 /// `deep-equal($sequence, $sequence)`, split out to keep `call_v2_rest`
@@ -1161,7 +1607,7 @@ fn distinct_double_bits(number: f64) -> u64 {
 /// and string-byte limits before collecting an oversized result.
 fn tokenize_call(name: &str, args: &[Value], document: &Document) -> Result<Value, EvalError> {
     let regex = compile_regex(name, args, document)?;
-    let input = args[0].to_xpath_string(document);
+    let input = args[0].to_xpath_string_in(document, XPathVersion::V2);
     if input.is_empty() {
         return Ok(Value::Sequence(Vec::new()));
     }
@@ -1296,9 +1742,22 @@ fn index_of(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalErro
     super::eval::bounded_items(positions)
 }
 
-/// A count as an `xs:double` value, for the functions that report one.
-fn count_double(value: usize) -> Result<Value, EvalError> {
+/// A count, for the functions that report one: an `xs:integer` from XPath 2.0
+/// on, and the only type there is under 1.0.
+fn count(value: usize, version: XPathVersion) -> Result<Value, EvalError> {
+    if version.is_v2() {
+        return Ok(integer(value.into()));
+    }
     as_f64(value).map(double)
+}
+
+/// An exact whole number as an `xs:integer`.
+fn integer(value: Decimal) -> Value {
+    Exact {
+        value,
+        integer: true,
+    }
+    .into_value()
 }
 
 /// Wraps a computed number as `xs:double` — every function result is one,
@@ -1322,34 +1781,39 @@ fn reject_function_item(name: &str, value: &Value) -> Result<(), EvalError> {
 
 /// `lang()`, split out to keep `call_known` under the line-count lint.
 fn lang_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
-    if let Some(item) = &context.context_item {
+    if let (Some(item), 1) = (&context.context_item, args.len()) {
         return Err(EvalError::new(format!(
             "lang() requires a node context item, not a {}",
             item.type_name()
         )));
     }
-    Ok(Value::Boolean(lang(
-        &args[0].to_xpath_string(context.document),
-        context.document,
-        context.node,
-    )))
+    let node = match args.get(1) {
+        Some(node) => node_argument("lang", std::slice::from_ref(node), context)?,
+        None => Some(context.node),
+    };
+    let language = args[0].to_xpath_string(context.document);
+    Ok(Value::Boolean(node.is_some_and(|node| {
+        lang(&language, context.document, node)
+    })))
 }
 
 /// `string()`, split out to keep `call` under the line-count lint.
 fn string_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
     if let Some(value) = args.first() {
         reject_function_item("string()", value)?;
-        return Ok(Value::String(value.to_xpath_string(context.document)));
+        return Ok(Value::String(
+            value.to_xpath_string_in(context.document, context.version),
+        ));
     }
     Ok(Value::String(context_item_string("string()", context)?))
 }
 
 /// `concat()`, split out to keep `call` under the line-count lint.
-fn concat_function(args: &[Value], document: &Document) -> Result<Value, EvalError> {
+fn concat_function(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
     let mut total = 0_usize;
     let mut parts = Vec::with_capacity(args.len());
     for arg in args {
-        let part = arg.to_xpath_string(document);
+        let part = arg.to_xpath_string_in(context.document, context.version);
         total = total.saturating_add(part.len());
         super::eval::check_string_len(total)?;
         parts.push(part);
@@ -1479,7 +1943,7 @@ fn context_item_string(name: &str, context: &EvalContext<'_>) -> Result<String, 
                 "{name} cannot convert a function item; it has no string or numeric value"
             )));
         }
-        return Ok(item.to_xpath_string(context.document));
+        return Ok(item.to_xpath_string_in(context.document, context.version));
     }
     Ok(context.document.string_value(context.node))
 }
@@ -1490,16 +1954,14 @@ fn string_argument(
     context: &EvalContext<'_>,
 ) -> Result<String, EvalError> {
     match args.first() {
-        Some(value) => Ok(value.to_xpath_string(context.document)),
+        Some(value) => Ok(value.to_xpath_string_in(context.document, context.version)),
         None => context_item_string(&format!("{name}()"), context),
     }
 }
 
-fn two_strings(args: &[Value], document: &Document) -> (String, String) {
-    (
-        args[0].to_xpath_string(document),
-        args[1].to_xpath_string(document),
-    )
+fn two_strings(args: &[Value], context: &EvalContext<'_>) -> (String, String) {
+    let text = |value: &Value| value.to_xpath_string_in(context.document, context.version);
+    (text(&args[0]), text(&args[1]))
 }
 
 /// `current-date()` and its companions.
@@ -1563,32 +2025,44 @@ fn duration_component(name: &str, args: &[Value], document: &Document) -> Result
         )));
     }
 
-    // Each component is signed the same way as the duration as a whole.
-    let sign = if duration.is_negative() { -1.0 } else { 1.0 };
     let value = match kind {
         DurationKind::YearMonth => {
             // `unsigned_abs` cannot overflow at `i64::MIN`, unlike `abs`.
             let months = duration.to_months().unsigned_abs();
-            let figure = if component == "years" {
+            Decimal::from(if component == "years" {
                 months / 12
             } else {
                 months % 12
-            };
-            numeric::u64_to_f64(figure).ok_or_else(|| {
-                EvalError::new("a year-month duration is too large to be an exact xs:double")
-            })?
+            })
         }
         DurationKind::DayTime => {
             let total = duration.to_seconds().abs();
-            match component {
+            exact_component(match component {
                 "days" => (total / 86_400.0).floor(),
                 "hours" => ((total % 86_400.0) / 3_600.0).floor(),
                 "minutes" => ((total % 3_600.0) / 60.0).floor(),
                 _ => numeric::decimal_digits(BinaryOp::Modulo, total, 60.0),
-            }
+            })?
         }
     };
-    Ok(double(value * sign))
+    Ok(Exact {
+        // Each component is signed the same way as the duration as a whole.
+        value: if duration.is_negative() {
+            -value
+        } else {
+            value
+        },
+        integer: component != "seconds",
+    }
+    .into_value())
+}
+
+/// A component of a date, a time or a duration as an exact number. XPath 2.0
+/// gives an `xs:decimal` for the seconds and an `xs:integer` for the others.
+fn exact_component(value: f64) -> Result<Decimal, EvalError> {
+    Decimal::try_from(value)
+        .map(|value| value.normalize())
+        .map_err(|_| EvalError::new("a component is too large to be an exact number"))
 }
 
 /// Extracts a typed temporal value of `kind`, rejecting a different temporal
@@ -1661,13 +2135,13 @@ fn component_of(name: &str, args: &[Value], document: &Document) -> Result<Value
     let temporal = temporal_argument(name, &args[0], kind, document)?;
 
     let value = match component {
-        "year" => numeric::i64_to_f64(temporal.year())
-            .ok_or_else(|| EvalError::new("a year is too large to be an exact xs:double"))?,
-        "month" => f64::from(temporal.month()),
-        "day" => f64::from(temporal.day()),
-        "hours" => f64::from(temporal.hour()),
-        "minutes" => f64::from(temporal.minute()),
-        "seconds" => temporal.second(),
+        "year" => Decimal::from(temporal.year()),
+        "month" => Decimal::from(temporal.month()),
+        "day" => Decimal::from(temporal.day()),
+        "hours" => Decimal::from(temporal.hour()),
+        "minutes" => Decimal::from(temporal.minute()),
+        // Below 60, so it always fits.
+        "seconds" => exact_component(temporal.second()).unwrap_or_default(),
         other => {
             return Err(EvalError::new(format!(
                 "{other:?} is not a component of {}",
@@ -1675,7 +2149,11 @@ fn component_of(name: &str, args: &[Value], document: &Document) -> Result<Value
             )))
         }
     };
-    Ok(double(value))
+    Ok(Exact {
+        value,
+        integer: component != "seconds",
+    }
+    .into_value())
 }
 
 /// `floor()`, `ceiling()` and `round()`: exact for an exact number, keeping
@@ -2295,7 +2773,10 @@ fn substring(
     document: &Document,
     version: XPathVersion,
 ) -> Result<String, EvalError> {
-    let text: Vec<char> = args[0].to_xpath_string(document).chars().collect();
+    let text: Vec<char> = args[0]
+        .to_xpath_string_in(document, version)
+        .chars()
+        .collect();
     let start = round_half_up(args[1].to_number_in(document, version));
     let end = match args.get(2) {
         Some(length) => {
@@ -2535,7 +3016,7 @@ mod tests {
         // list and the documentation move together, which
         // `tests/docs.rs::the_xpath_two_function_list_in_the_spec_matches_the_engine`
         // enforces.
-        assert_eq!(names.len(), 65, "{names:?}");
+        assert_eq!(names.len(), 93, "{names:?}");
         for expected in [
             "matches",
             "replace",
@@ -2586,11 +3067,11 @@ mod tests {
 
     #[test]
     fn library_has_every_expected_name() {
-        // The 27 core XPath 1.0 functions, plus the three from the XSLT
+        // The 27 core XPath 1.0 functions, plus the four from the XSLT
         // library that the `xslt` query binding makes available.
         let names = function_names();
-        assert_eq!(names.len(), 30, "{names:?}");
-        for from_xslt in ["current", "document", "key"] {
+        assert_eq!(names.len(), 31, "{names:?}");
+        for from_xslt in ["current", "document", "generate-id", "key"] {
             assert!(names.contains(&from_xslt), "{from_xslt}() is missing");
         }
     }
@@ -3005,7 +3486,7 @@ mod tests {
             keep_positions(vec!['a', 'b', 'c'], 1, f64::NAN, 3.0).unwrap(),
             Vec::<char>::new()
         );
-        let counted = count_double(3).unwrap();
+        let counted = count(3, XPathVersion::V1).unwrap();
         assert_eq!(counted, double(3.0));
     }
 
@@ -3013,8 +3494,8 @@ mod tests {
     #[test]
     fn a_count_or_position_above_2_pow_53_is_an_error_not_a_rounded_number() {
         let past = (1_usize << 53) + 1;
-        assert!(count_double(past).is_err());
-        assert!(count_double(1_usize << 53).is_ok());
+        assert!(count(past, XPathVersion::V1).is_err());
+        assert!(count(1_usize << 53, XPathVersion::V1).is_ok());
         // The first position is exact, the second is not.
         assert!(keep_positions(vec!['a', 'b'], 1_usize << 53, 0.0, f64::INFINITY).is_err());
         assert_eq!(
@@ -3315,7 +3796,11 @@ mod tests {
         )
         .is_ok());
         let huge_ym = Value::Sequence(vec![Item::Duration(Duration::from_months(1_i64 << 58))]);
-        assert!(duration_component("years-from-duration", &[huge_ym], &document).is_err());
+        let years = duration_component("years-from-duration", &[huge_ym], &document).unwrap();
+        assert_eq!(
+            years.to_xpath_string_in(&document, XPathVersion::V2),
+            ((1_i64 << 58) / 12).to_string()
+        );
 
         let typed_date = Value::Sequence(vec![Item::Temporal(
             Temporal::parse("2024-01-01", TemporalKind::Date).unwrap(),
@@ -3352,7 +3837,7 @@ mod tests {
         let huge_date = Value::Sequence(vec![Item::Temporal(
             Temporal::parse("10000000000000000-01-01", TemporalKind::Date).unwrap(),
         )]);
-        assert!(component_of("year-from-date", &[huge_date], &document).is_err());
+        assert!(component_of("year-from-date", &[huge_date], &document).is_ok());
         for (name, val) in [
             ("month-from-date", "2024-01-02"),
             ("day-from-date", "2024-01-02"),

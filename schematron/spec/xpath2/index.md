@@ -9,81 +9,28 @@ crate implements, and, more importantly, **where it still behaves like XPath
 Read the divergences section before relying on this. It is short and it
 matters.
 
-## Status: phases 1 through 9
+## Status
 
 Schematron schemas in the wild declare `xslt2` far more often than they use
 the parts of XPath 2.0 that are genuinely incompatible with 1.0. The
 implementation targets that gap, in order of how much the constructs are
-actually used.
+actually used. [What is implemented](#what-is-implemented) lists all of it. The
+rules that a list does not show:
 
-**Phase 1** added the function library and conditionals on top of the XPath
-1.0 engine.
-
-**Phase 2a** adds the **sequence type**, and with it the constructs that
-needed it: sequence construction, ranges, `for`, `some`, `every`, and the
-functions that produce or consume sequences.
-
-**Phase 2b** adds the **date and time types**, which is what lets a schema
-say the thing Schematron is most often quoted saying: that a date must be in
-the past.
-
-**Phase 2c** adds the **value comparisons** — `eq`, `ne`, `lt`, `le`, `gt`,
-`ge` — which are how XPath 2.0 says "compare exactly these two values", as
-opposed to `=` and its family, which ask whether *some* pair matches.
-
-**Phase 2d** adds **durations and date arithmetic**, so a schema can measure
-the distance between two dates rather than only order them.
-
-**Phase 2e** completes the subset: node comparisons, duration scaling, and a
-configurable implicit timezone.
-
-**Phase 3** adds the **type operators**: `instance of`, `cast as`,
-`castable as` and `treat as`, with the sequence types they take.
-
-**Phase 4** adds the **numeric type hierarchy**: `instance of` and its
-companions now recognize `xs:integer`, `xs:decimal`, and `xs:float` as well
-as `xs:double`, tracked for numeric literals, explicit casts, and atomic
-constructors. See
-"Numbers, and what `instance of` reports" below for exactly what is, and
-deliberately is not, tracked.
-
-**Phase 5** adds the remaining **sequence-manipulating functions** —
-`reverse()`, `subsequence()`, `insert-before()`, `remove()`, and
-`unordered()`. None of these were blocked on the sequence type itself, which
-phase 2a already shipped; they were simply unwritten.
-
-**Phase 6** adds the **cardinality assertions and atomization** —
-`zero-or-one()`, `one-or-more()`, `exactly-one()`, and `data()`. The first
-three were an oversight rather than a deliberate gap: unlike every other
-unimplemented XPath 2.0 function, they were not named anywhere, so calling
-one reported "unknown function" rather than saying what was actually wrong.
-`data()` atomizes a node to its typed value; since this crate does no
-schema-aware processing, that value is always untyped atomic, which — like
-every other untyped value in this engine — is represented as a plain string.
-
-**Phase 7** adds **`deep-equal()`**: structural equality over sequences,
-comparing atomic items by value (`NaN` deep-equals `NaN`, unlike `eq`; a
-mismatched type is simply unequal, unlike `eq`) and nodes recursively — same
-kind, same expanded name where the kind has one, the same attribute set
-compared as a set, and the same children in the same order. This crate does
-not atomize for `deep-equal`: a node never compares equal to an atomic
-value, even one with an identical string value.
-
-Each pair of exact numbers compares at decimal precision, so
-`deep-equal(9007199254740992, 9007199254740993)` is false. Date and time
-items use the validation run's implicit timezone when an offset is absent.
-
-**Phase 8** adds **`resolve-uri()`**: RFC 3986 URI-reference resolution. The
-one-argument form falls back to the document's own base URI — this crate
-has no other notion of a query's static base URI — and is an error, naming
-what's missing, when the document doesn't have one. `resolve-uri(())` is
-`()`, matching every other function that takes `xs:string?`.
-
-**Phase 9** adds **`adjust-date-to-timezone()`, `adjust-dateTime-to-timezone()`,
-and `adjust-time-to-timezone()`**. One function,
-[`temporal::adjust_to_timezone`](../../../schematron-core/src/xpath/temporal.rs), serves all
-three: a `Date` is held at midnight and a `Time` on the reference day
-`1972-12-31`, which is how the F&O spec defines the adjustment.
+- **Atomization.** This crate does no schema-aware processing, so the typed value
+  of a node is always untyped, and is represented as a plain string.
+- **`deep-equal()`** compares atomic items by value: `NaN` equals `NaN`, and a
+  mismatched type is unequal, not an error. It compares nodes recursively: the
+  same kind, the same expanded name, the same set of attributes, and the same
+  children in the same order. A node never equals an atomic value, even one with
+  its string value. Each pair of exact numbers compares at decimal precision, so
+  `deep-equal(9007199254740992, 9007199254740993)` is false. Dates and times
+  without an offset use the run's implicit timezone.
+- **`resolve-uri()`** follows RFC 3986. With one argument it resolves against the
+  document's base URI, and is an error when the document has none.
+- **The `adjust-…-to-timezone()` functions** share
+  [`temporal::adjust_to_timezone`](../../../schematron-core/src/xpath/temporal.rs).
+  A date is held at midnight, and a time on the reference day 1972-12-31.
 
 An explicit adjustment offset must be a whole number of minutes in the
 inclusive range −14:00 to +14:00. A duration such as `PT30S` raises
@@ -104,14 +51,9 @@ The invariant that makes that safe is:
 > **A `Value::Sequence` is unreachable under XPath 1.0.** Nothing in the 1.0
 > grammar or function library can construct one.
 
-So an XPath 1.0 expression evaluates through exactly the code it did before,
-with exactly the same results. The sequence type is additive, not a
-replacement, and the 1.0 engine cannot tell it exists.
-
-A path expression still yields a node-set rather than a sequence of nodes.
-The two behave alike for every operation the crate supports, and keeping
-paths on the node-set means the whole of XPath 1.0 stays on its original,
-exact code path.
+So the sequence type cannot change an XPath 1.0 result. A path still gives a
+node-set, which behaves as a sequence of nodes does in every operation the crate
+supports.
 
 ### Effective boolean value
 
@@ -162,6 +104,26 @@ cannot accidentally acquire 2.0 behaviour.
 | `E << E`, `E >> E` | Whether one node precedes or follows another in document order |
 | `E union E`, `E intersect E`, `E except E` | The nodes in either (the same as `\|`), in both, or only in the first |
 | `E idiv E` | Division rounded toward zero, giving an `xs:integer` |
+| `E/name()`, `E/(b \| c)`, `E/(@a * 2)` | A path step that is an expression; see below |
+| `..[E]`, `.[E]` | A predicate on an abbreviated step |
+| `*:name` | A name in any namespace, or in none |
+| `(: text :)` | A comment, which may contain others |
+| `1.5e3` | An `xs:double` literal |
+| `+E` | `E` as a number |
+| `fn:name(…)`, `xsd:date(…)` | A function may have a prefix that is bound to `http://www.w3.org/2005/xpath-functions`, and a constructor one that is bound to the XML Schema namespace. `fn` and `xs` need no `ns` element. |
+
+A step that is an expression runs once for each node on its left, with that node
+as the context item, and `position()` and `last()` count those nodes. When every
+result is a node, the path gives them in document order without duplicates.
+When none is, it gives the values in the order they were made:
+`string-join(line/name(), ',')` and `sum(line/(@qty * @price))`. A mixture is the
+error `XPTY0018`.
+
+**The operators `<`, `<=`, `>` and `>=` compare two texts by code point**, as `=` does, and
+a node counts as text. So `@start <= @end` orders two ISO 8601 dates, and
+`'10' < '9'` is true. A comparison with a number is numeric: write
+`@a < number(@b)` to compare two attributes as numbers. Under XPath 1.0 both sides
+are always converted to numbers.
 
 A general comparison with a boolean casts a node's value to `xs:boolean`, so
 `@a = true()` is true for `a="true"` and `a="1"`, false for `a="false"` and
@@ -185,7 +147,12 @@ other side's duration subtype) raises `XPTY0004`.
 | `replace(input, pattern, replacement, flags)` | |
 | `upper-case(string)`, `lower-case(string)` | |
 | `ends-with(string, string)` | The counterpart of 1.0's `starts-with` |
+| `compare(string, string)` | −1, 0 or 1, by code point |
+| `codepoint-equal(string, string)` | |
+| `string-to-codepoints(string)`, `codepoints-to-string(sequence)` | `FOCH0001` for a number that is not an XML character |
+| `encode-for-uri(string)`, `iri-to-uri(string)`, `escape-html-uri(string)` | Percent-encoding, of all but unreserved characters, of what a URI cannot contain, and of all but printable ASCII |
 | `abs(number)` | |
+| `round-half-to-even(number)`, `round-half-to-even(number, places)` | A negative `places` rounds to tens or hundreds |
 | `min(sequence)`, `max(sequence)`, `avg(sequence)`, `sum(sequence)` | See [Aggregates](#aggregates) |
 | `exists(node-set)`, `empty(node-set)` | |
 | `string-join(sequence, separator)` | Joins the string values, in order |
@@ -204,6 +171,12 @@ other side's duration subtype) raises `XPTY0004`.
 | `exactly-one(sequence)` | Passes through a sequence of exactly 1 item; raises otherwise |
 | `data(sequence)` | Atomizes: a node becomes its string value, everything else passes through |
 | `deep-equal(sequence, sequence)` | Structural equality: same length, and each pair of items deep-equal — never an error, unlike `eq`; `NaN` deep-equals `NaN`; a node never deep-equals an atomic value |
+| `root()`, `root(node)` | The root of the tree that holds the node |
+| `base-uri()`, `base-uri(node)` | The document's URI, changed by every `xml:base` on the way to the node; empty when neither exists |
+| `document-uri(node)` | The document's URI, for a document node |
+| `doc(uri)` | `document()` for one URI |
+| `lang(language, node)` | Tests `node` instead of the context node |
+| `error()`, `error(code)`, `error(code, description)` | Stops the validation with an error. `code` is text here, not an `xs:QName`. |
 | `resolve-uri(relative)` | Resolves against the document's base URI; an error if it has none |
 | `resolve-uri(relative, base)` | Resolves against an explicit base, per RFC 3986 §5.2 |
 | `count`, `exists`, `empty` | Accept a sequence as well as a node-set |
@@ -214,7 +187,10 @@ other side's duration subtype) raises `XPTY0004`.
 | `hours-from-time`, `minutes-from-time`, `seconds-from-time` | Components of a time |
 | `xs:string()`, `xs:boolean()` | Atomic constructors using the same lexical conversion rules as `cast as` |
 | `xs:integer()`, `xs:decimal()`, `xs:float()`, `xs:double()` | Numeric constructors; the result retains the named numeric type tag |
-| `xs:date()`, `xs:dateTime()`, `xs:time()` | Constructors, when a prefix is bound to the XML Schema namespace |
+| `xs:untypedAtomic()` | The same as `xs:string()`, because this crate does not tell the two apart |
+| `xs:long()`, `xs:int()`, `xs:short()`, `xs:byte()`, `xs:unsignedLong()`, `xs:unsignedInt()`, `xs:unsignedShort()`, `xs:unsignedByte()`, `xs:nonNegativeInteger()`, `xs:positiveInteger()`, `xs:nonPositiveInteger()`, `xs:negativeInteger()` | An `xs:integer` in the range of that type |
+| `xs:date()`, `xs:dateTime()`, `xs:time()` | Constructors |
+| `dateTime(date, time)` | Both in one value, in the timezone that either has; `FORG0008` when they differ |
 | `xs:dayTimeDuration()`, `xs:yearMonthDuration()` | Duration constructors |
 | `days-from-duration`, `hours-from-duration`, `minutes-from-duration`, `seconds-from-duration` | Components of a dayTimeDuration |
 | `years-from-duration`, `months-from-duration` | Components of a yearMonthDuration |
@@ -402,13 +378,6 @@ other, so each matches only itself:
 | `'1.5' cast as xs:float instance of xs:float` | true |
 | `'1' castable as xs:integer` | true |
 
-That `1 instance of xs:double` row corrects a documentation mistake this
-section carried before phase 4: it used to claim real XPath 2.0 also answers
-`true` there, on the reasoning that every number here was `xs:double` and
-that happened to be a harmless-looking default. It isn't — `1` is an
-`IntegerLiteral`, typed `xs:integer`, which does not derive from `xs:double`
-— so real XPath 2.0 says `false`, and the crate now agrees.
-
 ### Text as a number
 
 Under XPath 2.0 and 3.0, text becomes a number by the rules of `xs:double`:
@@ -496,12 +465,19 @@ Exact values compare exactly in `=`, `!=`, `<`, `<=`, `>`, `>=`, `eq`, `ne`, `lt
 compared as doubles. `sum()`, `avg()`, `min()`, `max()`, `abs()`, `floor()`,
 `ceiling()` and `round()` keep an all-exact input exact: `sum()` of integers is an `xs:integer`, and `avg()` of exact values is
 an `xs:decimal`. A `to` range yields `xs:integer` items, and exact endpoints are compared and
-stepped as integers, never through a double. Other library
-functions, such as `count()` and `string-length()`, still return `xs:double`.
+stepped as integers, never through a double. `count()`, `position()`, `last()`,
+`string-length()` and the components of a date or a duration are `xs:integer`, but
+seconds are `xs:decimal`.
 
 `round()` preserves every representable exact integer, including the largest
 and smallest. An exact decimal halfway between integers rounds toward
 positive infinity.
+
+A double converts to a string as XPath 2.0 defines it: in decimal notation from
+0.000001 up to, and not including, 1000000, and otherwise with an exponent. So
+`string(1e6)` is `"1.0E6"`, infinity is `"INF"`, and negative zero is `"-0"`.
+`value-of` prints numbers in the same way. Under XPath 1.0 they are `1000000`,
+`Infinity` and `0`.
 
 An exact value converts to a string in its canonical form: no exponent, no
 trailing fractional zeros, and no decimal point when it is integral, so
@@ -594,12 +570,8 @@ number with `eq` is an error. That is not a limitation to work around; it is
 `eq` telling you the comparison you wrote is not the one you meant. Write
 `number(@n) eq 1`, or use `=`.
 
-### Chained comparisons
-
-XPath 2.0 makes comparisons non-associative, so `a eq b eq c` is a syntax
-error. This crate parses it left-associatively, as `(a eq b) eq c`, which then
-fails at evaluation as a boolean compared against something else. The outcome
-is an error either way; only the message differs.
+`a eq b eq c` is a syntax error in XPath 2.0. Here it is `(a eq b) eq c`, which
+fails at evaluation.
 
 ## Dates and times
 
@@ -682,15 +654,19 @@ functions are an error there until an instant is supplied.
 
 ## What is not implemented
 
-Every one of these is a **hard error naming the construct**, at schema-compile
-time. None of them silently does something else.
+Every one of these is a **hard error naming the construct or the function**, at
+schema-compile time. None of them silently does something else.
 
 | Construct | Why not |
 |---|---|
 | Schema-aware types — `element(name, type)`, `schema-element()` | Needs a schema processor, which is out of scope |
 | The general `xs:duration` | Only partially ordered; see above |
-| `for-each()` | Not actually XPath 2.0: it takes a function item, an XPath 3.0 feature this crate has no representation for. Unlike its five neighbours in the table above, this one isn't a matter of writing the function. |
-| `trace()` | Its destination is implementation-defined; returning the value unchanged with no actual trace output would satisfy the signature while doing nothing useful. A real one needs a debug-output channel this otherwise-pure evaluator doesn't have — an architecture decision, not a one-function addition |
+| `trace()` | It would need somewhere to write to, which the evaluator does not have; returning the value and writing nothing would be misleading |
+| `node-name()`, `QName()` and the other functions on `xs:QName` values | This crate has no `xs:QName` values. Use `name()`, `local-name()` and `namespace-uri()`. |
+| `normalize-unicode()` | Needs the Unicode normalization tables |
+| `nilled()`, `idref()` | Need a schema or a DTD |
+| `collection()`, `doc-available()`, `static-base-uri()`, `default-collation()`, and collation arguments | Not written. Text always compares by code point. |
+| `Q{uri}name(…)`, a function named by its namespace | Only names of nodes take this form |
 | `xpath31`, `xslt31` bindings | Still refused; use `allow_unknown_query_binding`. `xslt3`/`xpath3` are supported — see `spec/xpath3/` |
 
 ## Divergences: where 2.0 still behaves like 1.0
@@ -719,9 +695,7 @@ boolean or a date, and arithmetic on a date or a duration are the exceptions, an
 raise an error. A schema that depends on a type
 error to fail an assertion will pass here instead.
 
-That is a real difference and it is why this document exists rather than a
-line in a table. If it matters to you, do not declare `xslt2` — or wait for
-phase 2.
+If that matters to you, do not declare `xslt2`.
 
 ## Regular expressions
 

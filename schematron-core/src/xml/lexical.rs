@@ -2,7 +2,7 @@
 //! literal characters and the XML declaration.
 
 /// XML 1.0 `[2] Char`. Surrogates are already excluded by `char`.
-pub(super) const fn is_xml_char(ch: char) -> bool {
+pub(crate) const fn is_xml_char(ch: char) -> bool {
     matches!(
         ch,
         '\t' | '\n' | '\r' | '\u{20}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'

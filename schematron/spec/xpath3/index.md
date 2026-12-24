@@ -100,6 +100,12 @@ schema cannot accidentally acquire 3.0 behavior.
 | `fold-left(sequence, zero, f)` | Combines from the left: `f(f(f(zero, i1), i2), i3)…` |
 | `fold-right(sequence, zero, f)` | Combines from the right: `f(i1, f(i2, f(i3, zero)))` |
 | `for-each-pair(sequence1, sequence2, f)` | Applies `f` to corresponding items of both, stopping at the shorter |
+| `head(sequence)`, `tail(sequence)` | The first item, and all the others |
+| `has-children()`, `has-children(node)` | Whether the node has a child |
+| `innermost(nodes)`, `outermost(nodes)` | The nodes that contain none of the others, and those inside none of the others |
+| `round(number, places)` | To a number of decimal places; negative for tens or hundreds |
+| `string-join(sequence)` | Without a separator |
+| `document-uri()` | Of the context node |
 | `function-lookup(name, arity)` | The named built-in at that arity as a function item, or the empty sequence when there isn't one |
 | `function-arity(f)` | `f`'s arity |
 | `function-name(f)` | `f`'s name, or the empty sequence for an inline function, which has none |

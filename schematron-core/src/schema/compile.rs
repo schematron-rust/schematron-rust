@@ -18,7 +18,7 @@ use super::parse::parse_schema;
 use super::resolver::{FileResolver, SharedResolver};
 use crate::error::{Error, Result};
 use crate::xml::Document;
-use crate::xpath::types::{check_atomic_type, XML_SCHEMA_NAMESPACE};
+use crate::xpath::types::{check_atomic_type, XML_SCHEMA_NAMESPACE, XPATH_FUNCTIONS_NAMESPACE};
 use crate::xpath::{
     check_function, Axis, BinaryOp, Expr, ItemType, NameTest, Namespaces, NodeTest, PathStart,
     TypeOp, XPathVersion,
@@ -550,10 +550,28 @@ impl Schema {
         checked
     }
 
+    /// The name this crate knows a function by: `exists` for `fn:exists`, and
+    /// `xs:date` for `xsd:date` where `xsd` is bound to the XML Schema
+    /// namespace. `fn` needs no declaration, as `xs` does not. XPath 1.0 has
+    /// neither namespace.
+    fn canonical_function(&self, name: &str) -> Option<String> {
+        if !self.version.is_v2() {
+            return None;
+        }
+        let (prefix, local) = name.split_once(':')?;
+        match self.namespaces.resolve(prefix) {
+            Some(XPATH_FUNCTIONS_NAMESPACE) => Some(local.to_string()),
+            Some(XML_SCHEMA_NAMESPACE) => Some(format!("xs:{local}")),
+            None if prefix == "fn" => Some(local.to_string()),
+            _ => None,
+        }
+    }
+
     fn compile_one(&self, source: &str, location: &str) -> Result<Expr> {
-        let (expr, v2_spelling) = crate::xpath::parse_with_flags(source).map_err(|error| {
-            Error::xpath_syntax(location, source, error.position, error.message)
-        })?;
+        let (expr, v2_spelling) =
+            crate::xpath::parse_with_flags(source, &|name| self.canonical_function(name)).map_err(
+                |error| Error::xpath_syntax(location, source, error.position, error.message),
+            )?;
         if let Some(spelling) = v2_spelling {
             self.require_v2(spelling, source, location)?;
         }
@@ -855,6 +873,13 @@ impl Schema {
             BinaryOp::IntegerDivide | BinaryOp::Intersect | BinaryOp::Except
         ) {
             self.require_v2(&format!("the `{}` operator", op.as_str()), source, location)?;
+        }
+        if op == BinaryOp::PathStep {
+            self.require_v2(
+                "a function call or an expression in parentheses as a step of a path",
+                source,
+                location,
+            )?;
         }
         if op.is_string_concat() {
             self.require_v3("the `||` string concatenation operator", source, location)?;
@@ -1313,7 +1338,7 @@ fn calls_document_function(expr: &Expr) -> bool {
                     .any(|(_, operand)| calls_document_function(operand))
         }
         Expr::Function { name, args } => {
-            matches!(name.as_str(), "document" | "function-lookup")
+            matches!(name.as_str(), "document" | "doc" | "function-lookup")
                 || args.iter().any(calls_document_function)
         }
         Expr::If {
@@ -1339,7 +1364,7 @@ fn calls_document_function(expr: &Expr) -> bool {
         }
         Expr::InlineFunction { body, .. } => calls_document_function(body),
         Expr::NamedFunctionRef { name, .. } => {
-            matches!(name.as_str(), "document" | "function-lookup")
+            matches!(name.as_str(), "document" | "doc" | "function-lookup")
         }
         Expr::DynamicCall { function, args } => {
             calls_document_function(function) || args.iter().any(calls_document_function)
@@ -1469,6 +1494,7 @@ fn streaming_context_reason(expr: &Expr) -> Option<&'static str> {
                         NodeTest::Name(_)
                             | NodeTest::Wildcard
                             | NodeTest::NamespaceWildcard(_)
+                            | NodeTest::LocalNameWildcard(_)
                             | NodeTest::Kind {
                                 kind: crate::xml::NodeKind::Element,
                                 ..
@@ -1582,7 +1608,17 @@ fn wrapper_expression(expr: &Expr, on_attribute: bool) -> bool {
 /// `key()` each need the whole document too, the same reasoning
 /// [`calls_document_function`] already applies to `document()` alone.
 fn streaming_unsafe_construct(expr: &Expr) -> Option<&'static str> {
-    const UNSAFE_FUNCTIONS: [&str; 4] = ["document", "id", "key", "function-lookup"];
+    const UNSAFE_FUNCTIONS: [&str; 9] = [
+        "document",
+        "doc",
+        "id",
+        "key",
+        "function-lookup",
+        "root",
+        "base-uri",
+        "document-uri",
+        "generate-id",
+    ];
 
     match expr {
         Expr::Literal(_) | Expr::Number(_, _) | Expr::Variable(_) => None,
@@ -1667,6 +1703,11 @@ fn axis_reason(axis: Axis) -> Option<&'static str> {
 fn function_reason(name: &'static str) -> &'static str {
     match name {
         "document" => "document()",
+        "doc" => "doc()",
+        "root" => "root()",
+        "base-uri" => "base-uri()",
+        "document-uri" => "document-uri()",
+        "generate-id" => "generate-id()",
         "id" => "id()",
         "key" => "key()",
         "function-lookup" => {

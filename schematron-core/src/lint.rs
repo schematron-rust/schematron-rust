@@ -776,8 +776,12 @@ fn node_test_subsumes(broad: &NodeTest, narrow: &NodeTest) -> bool {
         (NodeTest::AnyNode | NodeTest::ContextItem, _)
         | (
             NodeTest::Wildcard,
-            NodeTest::Wildcard | NodeTest::Name(_) | NodeTest::NamespaceWildcard(_),
+            NodeTest::Wildcard
+            | NodeTest::Name(_)
+            | NodeTest::NamespaceWildcard(_)
+            | NodeTest::LocalNameWildcard(_),
         ) => true,
+        (NodeTest::LocalNameWildcard(local), NodeTest::Name(name)) => *local == name.local,
         // Anything else only subsumes itself.
         (a, b) => a == b,
     }

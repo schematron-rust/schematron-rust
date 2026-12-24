@@ -129,9 +129,11 @@ fails without the change, the specification matches the code, and the
   repository once. Add the signing key to the
   [cryptography inventory](spec/post-quantum-cryptography/inventory.md) when it
   exists. Getting into Debian itself needs a package sponsor.
-- [ ] **Coverage gate** covers the library only. The moved CLI code and
-  `schematron-fake` are tested but not held to 100%. Now E20
-  [above](#fourth-tests-ci-and-project), with measurements.
+- [x] **Coverage gate** for the other three crates: 99% of lines, as E20
+  [above](#fourth-tests-ci-and-project).
+- [ ] **ISO comparison, seed 70753.** The generated cases avoid `@x/following::a`,
+  which the reference gets wrong ([divergence 4](schematron/spec/conformance/index.md)),
+  but not `following::a` in a rule whose context is an attribute.
 - [ ] **Generator reach.** `matches()`, `key()`, `id()` and `document()`
   constraints are usually not satisfied, and mixed content is never written.
 

@@ -6,6 +6,15 @@ crate's behavior. The crate's own release notes are
 everything else that is worth a reader noticing, starting from when this file
 was created.
 
+## 2026-12-24
+
+- **`schematron` 0.25.0** compares two texts as text under `xslt2` and `xslt3`,
+  so `@start <= @end` works for dates. It was false for every pair. Read the
+  [changelog](schematron/CHANGELOG.md) before you upgrade: a test that compares
+  two numeric attributes, such as `@min <= @max`, now needs `number()`. This
+  version also adds XPath 2.0 and 3.0 syntax and functions, and
+  `schematron fake` prints the seed that repeats a run.
+
 ## 2026-12-23
 
 - **`schematron` 0.24.1** updates the XML parser's dependency and names an

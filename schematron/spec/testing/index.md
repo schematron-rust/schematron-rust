@@ -16,7 +16,8 @@ The code is in [`schematron-core/`](../../../schematron-core/): paths below that
 | CLI tests | `../schematron-cli/tests/cli.rs` | Arguments, exit codes, output formats |
 | Fuzz targets | `fuzz/` | Crash and panic freedom on hostile input |
 | Differential | `tests/differential.rs` | Agreement with the ISO reference implementation |
-| XPath reference | `tests/xpath_reference.rs` | Selected XPath 2.0 and 3.0 expression results against Saxon-HE |
+| XPath reference | `tests/xpath_reference.rs`, `tests/xpath_recorded.rs` | Selected XPath 2.0 and 3.0 expression results against Saxon-HE |
+| Generated XPath | `tests/xpath_generated.rs` | Random well-typed XPath 2.0 and 3.0 expressions against Saxon-HE |
 | Benchmarks | `benches/` | Regression tracking with criterion |
 | Coverage | `cargo llvm-cov` | Executed lines across the complete all-feature Rust suite |
 
@@ -133,10 +134,24 @@ alongside the pinned ISO skeleton tests.
 ```sh
 jars=$(mktemp -d)
 sh tests/differential/fetch-saxon.sh "$jars"
-SCHEMATRON_SAXON="$jars" cargo test --test main xpath_reference -- --ignored
+SCHEMATRON_SAXON="$jars" cargo test --test main xpath_ -- --ignored
 ```
 
-Both engines evaluate the same expressions on the same element of the
+`tests/xpath_recorded.rs` holds results that Saxon gave, with the type of each
+item. Every test run checks this crate against them, without Java, and the
+command above checks them against Saxon.
+
+`tests/xpath_generated.rs` builds expressions from a typed grammar, and compares
+the type and the value of every item they give. It leaves out the
+[known divergences](../xpath2/index.md#divergences-where-20-still-behaves-like-10).
+`SCHEMATRON_FUZZ_CASES` sets how many expressions each version gets, 2000 by
+default, and `SCHEMATRON_FUZZ_SEED` the first seed. A difference is printed with
+its seed.
+
+This found that `<` compared two texts as numbers under XPath 2.0, which made
+`@start <= @end` false for every pair of dates.
+
+In `tests/xpath_reference.rs`, both engines evaluate the same expressions on the same element of the
 `predicate-context` fixture. The test compares each scalar result from a
 Schematron message with Saxon's text output in order. Cases cover decimal
 promotion, sequences, predicates, dates, regular expressions, lexical

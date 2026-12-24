@@ -1385,7 +1385,7 @@ fn instantiate(
                         "FOTY0013: a function item cannot be atomized",
                     ));
                 }
-                out.push_str(&value.to_xpath_string(document));
+                out.push_str(&value.to_xpath_string_in(document, context.version));
             }
 
             Content::Name { path } => {
