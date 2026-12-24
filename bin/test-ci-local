@@ -1,6 +1,6 @@
 #!/bin/sh
 # Self-tests for bin/ci-changes, bin/ci-local, bin/install-hooks, .githooks/pre-push,
-# and bin/check-release.
+# bin/check-release, and bin/homebrew-formula.
 set -eu
 
 export CI_LOCAL_IN_SELF_TEST=1
@@ -358,6 +358,57 @@ chmod +x "$release_fake_bin/gh"
   check 0 "$released may be released as v1.2.3" "$passed" v1.2.3
   check 1 "already the tag of $released" "$passed" v1.2.3 HEAD
   check 1 "schematron-core is version '1.2.3'" "$passed" v1.2.4
+)
+
+# bin/homebrew-formula, with stand-ins for the released archives
+(
+  brew_dir="$tmpdir/homebrew"
+  mkdir -p "$brew_dir/dist" "$brew_dir/broken"
+  targets="aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl"
+  for target in $targets; do
+    printf 'stand-in for %s' "$target" > "$brew_dir/schematron"
+    tar -C "$brew_dir" -czf "$brew_dir/dist/schematron-1.2.3-$target.tar.gz" schematron
+  done
+  "$repo_root/bin/homebrew-formula" v1.2.3 "$brew_dir/bottles" "$brew_dir/dist" > "$brew_dir/schematron.rb"
+  formula=$(cat "$brew_dir/schematron.rb")
+  assert_contains "$formula" 'version "1.2.3"' "formula version"
+  assert_contains "$formula" 'root_url "https://github.com/schematron-rust/homebrew-tap/releases/download/schematron-1.2.3"' "bottle address"
+
+  # Each archive's checksum follows its address, and each bottle holds the
+  # binary of its own platform where Homebrew looks for it.
+  for pair in arm64_big_sur:aarch64-apple-darwin big_sur:x86_64-apple-darwin \
+    arm64_linux:aarch64-unknown-linux-musl x86_64_linux:x86_64-unknown-linux-musl; do
+    tag=${pair%%:*} target=${pair##*:}
+    archive="schematron-1.2.3-$target.tar.gz"
+    sum=$(shasum -a 256 "$brew_dir/dist/$archive" | cut -d ' ' -f 1)
+    assert_contains "$(grep -A 1 -F "/v1.2.3/$archive\"" "$brew_dir/schematron.rb")" "sha256 \"$sum\"" "archive $target"
+    bottle="$brew_dir/bottles/schematron-1.2.3.$tag.bottle.tar.gz"
+    sum=$(shasum -a 256 "$bottle" | cut -d ' ' -f 1)
+    assert_contains "$(grep " $tag: " "$brew_dir/schematron.rb")" "\"$sum\"" "bottle $tag"
+    [ "$(tar -xzOf "$bottle" schematron/1.2.3/bin/schematron)" = "stand-in for $target" ] ||
+      fail "wrong binary in the $tag bottle"
+    assert_contains "$(tar -xzOf "$bottle" schematron/1.2.3/.brew/schematron.rb)" 'version "1.2.3"' "formula in the $tag bottle"
+    if tar -tzf "$bottle" | grep -q '/\._'; then fail "macOS metadata in the $tag bottle"; fi
+    # A bottle is public, so it must not name the user who built it.
+    if tar -tvzf "$bottle" | grep -v -E ' 0(/| +)0 '; then fail "an owner in the $tag bottle"; fi
+  done
+  sleep 1
+  "$repo_root/bin/homebrew-formula" v1.2.3 "$brew_dir/again" "$brew_dir/dist" > "$brew_dir/again.rb"
+  cmp "$brew_dir/schematron.rb" "$brew_dir/again.rb" || fail "a second run makes other bottles"
+
+  # refuse EXPECTED_STATUS ARGUMENT...
+  refuse() {
+    expected=$1
+    shift
+    status=0
+    "$repo_root/bin/homebrew-formula" "$@" > /dev/null 2>&1 || status=$?
+    [ "$status" = "$expected" ] || fail "homebrew-formula $*: expected status $expected, got $status"
+  }
+  refuse 2 v1.2.3
+  refuse 2 v1.2.3 "$brew_dir/bottles" "$brew_dir/dist"
+  printf '#!/bin/sh\nexit 1\n' > "$brew_dir/broken/shasum"
+  chmod +x "$brew_dir/broken/shasum"
+  PATH="$brew_dir/broken:$PATH" refuse 1 v1.2.3 "$brew_dir/other" "$brew_dir/dist"
 )
 
 echo "All ci-local self-tests passed."

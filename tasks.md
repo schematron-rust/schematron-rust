@@ -116,7 +116,8 @@ fails without the change, the specification matches the code, and the
   ([recipe](schematron/agents/tasks.md#release)).
 - [x] **Homebrew.** `brew install schematron-rust/tap/schematron`, from the
   formula `bin/homebrew-formula` writes. It installs the binaries that the
-  release workflow attaches to each GitHub release.
+  release workflow attaches to each GitHub release, from bottles attached to the
+  tap repository's releases, so it needs no developer tools.
 - [ ] **winget package.** The release workflow builds Windows binaries, and
   `bin/winget-manifest` writes the manifest. `winget install` works once
   [`microsoft/winget-pkgs#515173`](https://github.com/microsoft/winget-pkgs/pull/515173)

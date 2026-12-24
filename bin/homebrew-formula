@@ -1,26 +1,43 @@
 #!/bin/sh
 # Print the Homebrew formula for a release, for the tap repository
-# schematron-rust/homebrew-tap (Formula/schematron.rb).
+# schematron-rust/homebrew-tap (Formula/schematron.rb), and write its bottles.
 #
-#   bin/homebrew-formula TAG [DIR]
+#   bin/homebrew-formula TAG BOTTLES [DIR]
 #
 # The formula installs the binaries that .github/workflows/release.yml attached
-# to TAG's GitHub release. They are downloaded to compute their checksums,
-# unless DIR already holds them.
+# to TAG's GitHub release. They are downloaded, unless DIR already holds them.
+#
+# BOTTLES is a new directory for the bottles: the same binaries, laid out as
+# Homebrew installs them. Without bottles Homebrew treats the formula as a build
+# from source, and refuses it on a Mac whose Command Line Tools are out of date.
+# Attach them to the release schematron-VERSION of the tap repository before
+# pushing the formula, which names them.
 set -eu
 
-if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
-  echo "usage: bin/homebrew-formula TAG [DIR]" >&2
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+  echo "usage: bin/homebrew-formula TAG BOTTLES [DIR]" >&2
   exit 2
 fi
 
 tag=$1
+bottles=$2
+if [ -e "$bottles" ]; then
+  echo "homebrew-formula: already exists: $bottles" >&2
+  exit 2
+fi
 version=${tag#v}
 base="https://github.com/schematron-rust/schematron-rust/releases/download/$tag"
+tap="https://github.com/schematron-rust/homebrew-tap/releases/download/schematron-$version"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-dir=${2:-$work}
+dir=${3:-$work}
+
+# Assigned first, because a pipe would hide that shasum failed.
+checksum() {
+  line=$(shasum -a 256 "$1")
+  echo "${line%% *}"
+}
 
 # One `url` and `sha256` pair for the given target.
 source_for() {
@@ -28,7 +45,7 @@ source_for() {
   if [ ! -f "$dir/$archive" ]; then
     curl -fsSL -o "$dir/$archive" "$base/$archive"
   fi
-  sum=$(shasum -a 256 "$dir/$archive" | cut -d ' ' -f 1)
+  sum=$(checksum "$dir/$archive")
   printf '      url "%s/%s"\n      sha256 "%s"' "$base" "$archive" "$sum"
 }
 
@@ -38,7 +55,9 @@ mac_intel=$(source_for x86_64-apple-darwin)
 linux_arm=$(source_for aarch64-unknown-linux-musl)
 linux_intel=$(source_for x86_64-unknown-linux-musl)
 
-cat <<EOF
+# The formula, with the given lines after its licence.
+formula() {
+  cat <<EOF
 class Schematron < Formula
   desc "Validate XML against Schematron schemas and generate fake documents"
   homepage "https://schematron-rust.github.io"
@@ -52,7 +71,7 @@ class Schematron < Formula
     "OGL-UK-3.0",
     "CC-BY-SA-4.0",
   ]
-
+$1
   on_macos do
     on_arm do
 $mac_arm
@@ -90,3 +109,50 @@ $linux_intel
   end
 end
 EOF
+}
+
+# The two kinds of tar name the options for an owner without a name differently.
+if tar --version | grep -q bsdtar; then
+  no_owner="--uid 0 --gid 0 --numeric-owner"
+else
+  no_owner="--owner=0 --group=0 --numeric-owner"
+fi
+
+# Write the bottle of one platform, and print its line of the formula. The
+# owner, modes, dates and order are fixed, so that a bottle does not name the
+# user who built it, and a second run makes the same file.
+bottle_for() {
+  keg="$work/$1/schematron/$version"
+  mkdir -p "$keg/bin" "$keg/.brew"
+  tar -xzf "$dir/schematron-$version-$2.tar.gz" -C "$keg"
+  mv "$keg/schematron" "$keg/bin/schematron"
+  cp "$work/schematron.rb" "$keg/.brew/schematron.rb"
+  bottle="$bottles/schematron-$version.$1.bottle.tar.gz"
+  chmod -R u=rwX,go=rX "$work/$1/schematron"
+  find "$work/$1/schematron" -exec env TZ=UTC touch -t 202001010000 {} +
+  (cd "$work/$1" && find schematron | LC_ALL=C sort) > "$work/files"
+  # The variable keeps macOS metadata files out of the archive.
+  # shellcheck disable=SC2086 # the options are separate words
+  COPYFILE_DISABLE=1 tar $no_owner --no-recursion -cf "$work/bottle.tar" -C "$work/$1" -T "$work/files"
+  gzip -nc "$work/bottle.tar" > "$bottle"
+  sum=$(checksum "$bottle")
+  printf '    sha256 cellar: :any_skip_relocation, %-14s "%s"' "$1:" "$sum"
+}
+
+formula "" > "$work/schematron.rb"
+mkdir -p "$bottles"
+# Big Sur is the oldest macOS that Homebrew names. Newer ones use its bottles.
+bottle_mac_arm=$(bottle_for arm64_big_sur aarch64-apple-darwin)
+bottle_mac_intel=$(bottle_for big_sur x86_64-apple-darwin)
+bottle_linux_arm=$(bottle_for arm64_linux aarch64-unknown-linux-musl)
+bottle_linux_intel=$(bottle_for x86_64_linux x86_64-unknown-linux-musl)
+
+formula "
+  bottle do
+    root_url \"$tap\"
+$bottle_mac_arm
+$bottle_mac_intel
+$bottle_linux_arm
+$bottle_linux_intel
+  end
+"
