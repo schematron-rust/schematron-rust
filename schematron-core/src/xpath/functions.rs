@@ -1268,13 +1268,13 @@ fn round_double(number: f64, places: i64, to_even: bool) -> f64 {
 /// cannot hold most powers of ten.
 fn shift_point(number: f64, places: i64) -> f64 {
     let text = format!("{number:e}");
-    text.split_once('e')
-        .and_then(|(digits, exponent)| {
-            let exponent = exponent.parse::<i64>().ok()?.saturating_add(places);
-            format!("{digits}e{exponent}").parse().ok()
-        })
-        // Infinities and `NaN` have no exponent.
-        .unwrap_or(number)
+    let (digits, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+    let exponent = exponent
+        .parse::<i64>()
+        .unwrap_or_default()
+        .saturating_add(places);
+    // Infinities and `NaN` have no exponent, and stay as they are.
+    format!("{digits}e{exponent}").parse().unwrap_or(number)
 }
 
 /// The base URI of a node: its document's, changed by every `xml:base` on the

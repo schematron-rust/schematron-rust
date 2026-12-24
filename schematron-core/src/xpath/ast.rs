@@ -809,6 +809,7 @@ mod tests {
             (BinaryOp::NodeAfter, ">>"),
             (BinaryOp::Concat, "||"),
             (BinaryOp::SimpleMap, "!"),
+            (BinaryOp::PathStep, "/"),
         ];
         for (operator, written) in operators {
             assert_eq!(operator.as_str(), written);
