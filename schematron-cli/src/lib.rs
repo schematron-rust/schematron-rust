@@ -182,7 +182,8 @@ struct FakeArgs {
     #[arg(short = 'n', long, value_name = "N", default_value_t = 1)]
     count: u64,
 
-    /// Repeat an earlier run; without it each run differs.
+    /// Repeat an earlier run exactly. Without it the seed is random, and is
+    /// printed on standard error.
     #[arg(long, value_name = "N")]
     seed: Option<u64>,
 
@@ -255,6 +256,15 @@ fn load_schema(path: &str, allow_unknown_query_binding: bool) -> Result<Schema, 
     Schema::from_document(&source, &options).map_err(|e| Exit::new(EXIT_SCHEMA, e.to_string()))
 }
 
+/// A seed from the operating system's randomness, which is where the standard
+/// library gets the keys of a `RandomState`.
+fn random_seed() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish()
+}
+
 fn fake(args: &FakeArgs) -> Result<u8, Exit> {
     if args.count != 1 && args.output_dir.is_none() {
         return Err(Exit::new(
@@ -267,11 +277,11 @@ fn fake(args: &FakeArgs) -> Result<u8, Exit> {
         std::fs::create_dir_all(directory)
             .map_err(|e| Exit::new(EXIT_USAGE, format!("cannot create {directory}: {e}")))?;
     }
-    // The clock is variety enough for test data; --seed repeats a run.
+    // Before the first document, so that a run that fails can be repeated too.
     let seed = args.seed.unwrap_or_else(|| {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| u64::from(since.subsec_nanos()) ^ since.as_secs())
+        let seed = random_seed();
+        warn(&format!("note: repeat this run with --seed {seed}"));
+        seed
     });
     let options = schematron_fake::Options::new().with_phase(
         args.phase

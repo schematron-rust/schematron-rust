@@ -3,6 +3,13 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## Unreleased
+
+- `schematron fake` without `--seed` takes a random seed and prints it on standard
+  error, as in `note: repeat this run with --seed 6011706257012083342`. The seed
+  came from the clock and was not shown, so a run could not be repeated. The
+  documents for a given `--seed` are the same as before.
+
 ## 0.24.1 - 2026-12-23
 
 - A document in an encoding other than UTF-8 or UTF-16, such as `ISO-8859-1`, is

@@ -46,10 +46,25 @@ own `Resolver`.
 | `-s, --schema <PATH>` | Schema the documents must satisfy. Required. |
 | `-p, --phase <NAME>` | Phase they must satisfy. `#ALL`, `#DEFAULT`, or a phase id. |
 | `-n, --count <N>` | How many documents. More than one needs `--output-dir`. |
-| `--seed <N>` | Repeat a run: the same seed, schema and version give the same documents. Without it each run differs. |
+| `--seed <N>` | Repeat an earlier run exactly. Without it the seed is random, and is printed on stderr. |
 | `-o, --output <PATH>` | Write the document here instead of stdout |
 | `--output-dir <DIR>` | Write `fake-1.xml`, `fake-2.xml`, … into this directory, creating it and overwriting files of those names |
 | `--allow-unknown-query-binding` | As for validation |
+
+**Each run is different unless you give it a seed.** A run without `--seed` takes
+a random one and, before it writes anything, says how to repeat itself, also when
+it then finds no valid document:
+
+```text
+schematron: note: repeat this run with --seed 6011706257012083342
+```
+
+The same seed gives the same documents, byte for byte, with the same schema,
+phase and version of this tool. Document *i* of a run depends on the seed and *i*
+only, so a larger `--count` adds documents and leaves the earlier ones as they
+were. The exception is a schema that reads the clock, as in
+`xs:date(@due) > current-date()`: a document that was valid on one day may not be
+valid on another, and then the seed gives a different one.
 
 The guarantee is one-sided. **A document is written only if it has no failed
 assertion** in the chosen phase. Not every satisfiable schema can be satisfied:

@@ -60,6 +60,40 @@ fn a_seed_repeats_a_document_on_standard_output() {
     assert_contains!(String::from_utf8_lossy(&first.stdout), "<invoice");
 }
 
+/// The seed that a run without `--seed` printed.
+fn printed_seed(output: &Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (_, seed) = stderr
+        .split_once("note: repeat this run with --seed ")
+        .unwrap_or_else(|| panic!("no seed in {stderr:?}"));
+    seed.lines().next().unwrap().to_string()
+}
+
+#[test]
+fn a_run_without_a_seed_prints_a_random_one_that_repeats_it() {
+    let dir = scratch("seed");
+    let schema = invoice();
+    let files = |name: &str, seed: Option<&str>| {
+        let out = dir.join(name).display().to_string();
+        let mut args = vec!["fake", "-s", &schema, "-n", "3", "--output-dir", &out];
+        args.extend(seed.map(|seed| ["--seed", seed]).into_iter().flatten());
+        let made = run(&args);
+        assert_eq!(made.status.code(), Some(0), "{made:?}");
+        let read = |index| std::fs::read(dir.join(name).join(format!("fake-{index}.xml"))).unwrap();
+        (made, [1, 2, 3].map(read))
+    };
+    let (first, documents) = files("first", None);
+    let seed = printed_seed(&first);
+    let (repeated, same) = files("repeated", Some(&seed));
+    assert_eq!(documents, same);
+    // The seed is not news to whoever gave it.
+    assert!(!String::from_utf8_lossy(&repeated.stderr).contains("--seed"));
+
+    let (other, _) = files("other", None);
+    assert_ne!(printed_seed(&other), seed);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn fake_reports_usage_schema_and_unsatisfiable_errors() {
     let several = run(&["fake", "-s", &invoice(), "-n", "2"]);
@@ -85,6 +119,11 @@ fn fake_reports_usage_schema_and_unsatisfiable_errors() {
         "no invalid document may be written"
     );
     assert_contains!(String::from_utf8_lossy(&never.stderr), "never");
+    // A run that fails can be repeated too.
+    let schema_path = schema.display().to_string();
+    let again = run(&["fake", "-s", &schema_path, "--seed", &printed_seed(&never)]);
+    assert_eq!(again.status.code(), Some(1), "{again:?}");
+    assert!(never.stderr.ends_with(&again.stderr), "{never:?} {again:?}");
 
     // The rules can be met, but the phase does not exist.
     let unknown = run(&["fake", "-s", &invoice(), "-p", "no-such-phase"]);

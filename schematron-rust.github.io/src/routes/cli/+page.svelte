@@ -156,7 +156,13 @@ schematron fake [OPTIONS] --schema <SCHEMA>`}</code></CodeBlock>
   <CodeBlock label="Generate documents"><code>{`schematron fake -s rules.sch                              # one document
 schematron fake -s rules.sch -p strict -o sample.xml      # one phase
 schematron fake -s rules.sch -n 100 --output-dir fixtures # many
-schematron fake -s rules.sch --seed 7                     # repeatable`}</code></CodeBlock>
+schematron fake -s rules.sch --seed 7                     # repeat a run exactly`}</code></CodeBlock>
+
+  <p>
+    Each run is different: it takes a random seed and prints it on standard
+    error. Give that number to <code>--seed</code> to get the same documents
+    again.
+  </p>
 </section>
 
 <section class="section prose">
