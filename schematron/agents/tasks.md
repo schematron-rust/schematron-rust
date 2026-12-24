@@ -310,9 +310,12 @@ checks it): `schematron-core`, `schematron-fake`, `schematron-cli`,
    [`release.yml`](../../.github/workflows/release.yml), which attaches macOS,
    Linux and Windows binaries to the GitHub release, then installs the Windows
    one with winget as a test.
-8. Homebrew, once that run has succeeded: `bin/homebrew-formula v<version>` >
-   `Formula/schematron.rb` in `schematron-rust/homebrew-tap`, then commit and
-   push there.
+8. Homebrew, once that run has succeeded:
+   `bin/homebrew-formula v<version> BOTTLES > schematron.rb`. Attach the files in
+   `BOTTLES` to a new release `schematron-<version>` of
+   `schematron-rust/homebrew-tap` first, because the formula names them. Then
+   commit the formula there as `Formula/schematron.rb` and push. Check that
+   `brew install schematron-rust/tap/schematron` says `Pouring`.
 9. winget, once that run has succeeded: `bin/winget-manifest v<version> OUT`,
    then a pull request to `microsoft/winget-pkgs` that adds only those three
    files, under `manifests/s/schematron-rust/schematron/<version>/`. Microsoft
