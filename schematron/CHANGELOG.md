@@ -3,7 +3,7 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
-## Unreleased
+## 0.26.0 - 2026-12-25
 
 These fixes can change validation results under `xslt2` and `xslt3`.
 
