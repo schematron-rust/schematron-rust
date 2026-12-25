@@ -458,3 +458,89 @@ fn keys_and_text_variables_are_left_to_chance() {
     let fake = generate(&schema, &Options::new()).unwrap();
     assert!(fake.xml.contains("b="), "{}", fake.xml);
 }
+
+#[test]
+fn shared_contexts_keep_their_own_variables() {
+    let schema = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+        <pattern id="first"><rule context="r">
+        <let name="x" value="concat('red','fox')"/>
+        <assert test="@a = $x">wrong a</assert></rule></pattern>
+        <pattern id="second"><rule context="r">
+        <let name="x" value="concat('blue','cat')"/>
+        <assert test="@b = $x">wrong b</assert></rule></pattern>
+        </schema>"#,
+    )
+    .unwrap();
+    for seed in [1, 77] {
+        let xml = check(&schema, "#ALL", seed);
+        assert!(xml.contains("redfox") && xml.contains("bluecat"));
+    }
+}
+
+#[test]
+fn outer_bindings_use_the_document_root_and_selected_phase() {
+    let schema = Schema::from_str(r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2" defaultPhase="day">
+        <let name="start" value="name(/*)"/>
+        <phase id="day"><let name="word" value="concat($start,'ed')"/><active pattern="p"/></phase>
+        <pattern id="p"><let name="x" value="concat($word,'fox')"/>
+        <rule context="r"><assert test="@a = $x">wrong a</assert></rule></pattern>
+        </schema>"#).unwrap();
+    assert!(check(&schema, "#DEFAULT", 1).contains("redfox"));
+}
+
+#[test]
+fn coverage_is_per_pattern_even_for_anonymous_patterns() {
+    for (first, label) in [(r#"id="first""#, "first"), ("", "1")] {
+        let schema = Schema::from_str(&format!(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+        <pattern {first}><rule context="*"><assert test="true()">any</assert></rule>
+        <rule context="r"><assert test="true()">hidden</assert></rule></pattern>
+        <pattern><rule context="r"><assert test="true()">other</assert></rule></pattern>
+        </schema>"#
+        ))
+        .unwrap();
+        let fake = generate(&schema, &Options::new().with_seed(1)).unwrap();
+        assert_eq!(fake.unfired, [format!("r (pattern {label})")]);
+    }
+}
+
+#[test]
+fn external_targets_do_not_shift_primary_rule_indices() {
+    use schematron_core::schema::{MemoryResolver, SchemaOptions};
+    let resolver = MemoryResolver::new().with("other.xml", "<r/>");
+    let options = SchemaOptions::new().with_resolver(std::sync::Arc::new(resolver));
+    let schema = Schema::from_str_with(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+        <pattern id="external" documents="'other.xml'"><rule context="r">
+            <assert test="empty(@a)">unexpected a</assert></rule></pattern>
+        <pattern><rule context="r">
+            <let name="x" value="concat('red','fox')"/>
+            <assert test="@a = $x">wrong a</assert></rule></pattern>
+        </schema>"#,
+        &options,
+    )
+    .unwrap();
+    assert!(check(&schema, "#ALL", 1).contains("redfox"));
+}
+
+#[test]
+fn each_destination_has_its_own_document_uri() {
+    let schema = schema("xslt2", &[("r", &["document-uri(root(.)) = 'one.xml'"])]);
+    let options = Options::new().with_attempts(3);
+    assert!(generate(&schema, &options.clone().with_base_uri("one.xml")).is_ok());
+    assert!(generate(&schema, &options.clone().with_base_uri("two.xml")).is_err());
+    assert!(generate(&schema, &options).is_err());
+}
+
+#[test]
+fn rule_text_hides_the_outer_value_during_repair() {
+    let schema = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+        <let name="x" value="'outer'"/>
+        <pattern><rule context="r"><let name="x">inner</let>
+        <assert test="@a = $x">wrong a</assert></rule></pattern></schema>"#,
+    )
+    .unwrap();
+    assert!(check(&schema, "#ALL", 77).contains("inner"));
+}

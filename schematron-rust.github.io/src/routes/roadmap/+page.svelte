@@ -28,6 +28,7 @@
     'Limits in 0.20.0 on namespace nodes, collected strings and XPath work per pattern, with further XML and XPath conformance fixes',
     'Checked XML encoding declarations, XML Schema regular expression classes, and further XPath 2.0 and 3.0 conformance fixes in 0.21.0',
     'Text comparison by code point, expressions as path steps, comments, and more of the XPath 2.0 and 3.0 function library, checked against Saxon-HE with generated expressions, in 0.25.0',
+    'Path steps that preserve repeated inputs, decimal duration arithmetic, linear string sequence comparisons and destination-aware validation of generated files in 0.26.0',
     'Document identity fixes, rejection of duplicate UTF-16 byte-order marks, incremental sequence limits across tokenize(), data() and distinct-values(), and checks against Saxon-HE for selected XPath expressions in 0.21.2–0.21.3',
     'Five more lints — unused variables, empty rules, empty patterns, duplicate assertion tests, phases that activate nothing — and rule shadowing generalised from three special cases to pairwise subsumption',
     'extends href, with fragment identifiers on both it and include',

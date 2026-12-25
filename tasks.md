@@ -1,15 +1,28 @@
 # Production readiness tasks
 
-## Next, in priority order (2026-12-22)
+## Next, in priority order (2026-12-25)
 
-1. [ ] **Audit 2026-12-22**, in the [order below](#audit-2026-12-22): the high
-   findings E01 to E05 first, as a release of their own.
-2. [ ] **G08** Decide whether to make `SvrlOptions` and `TextOptions`
+1. [ ] **G08** Decide whether to make `SvrlOptions` and `TextOptions`
    `#[non_exhaustive]` before 1.0. The builders are ready. This breaks
    struct literals and exhaustive destructuring, so schedule it with a
    breaking release if adopted.
-3. [ ] **Publish from CI with OIDC** remains subject to the
+2. [ ] **Publish from CI with OIDC** remains subject to the
    [all-forges requirement](spec/trusted-publishing/index.md).
+
+## Audit 2026-12-25
+
+See the [reproductions and measurements](docs/audits/2026-12-25.md).
+
+- [x] **E40–E42** Preserve path input order and duplicates, return integer zero
+  for an empty sum and exclude both line endings from regex dot.
+- [x] **E43, E47, E52, E53** Validate generated files at their destination URI,
+  track coverage and bindings per rule, and require a positive count.
+- [x] **E44–E46** Keep decimal duration totals, handle large rounding precision
+  and filter sequences in an atomic map context.
+- [x] **E48–E49** Compare string sequences in linear time and compare exact
+  integer results with Saxon without floating-point tolerance.
+- [x] **E50–E51** Exercise both older Rust minors, feature-gated examples and
+  core without defaults in CI. Check the streaming table against the compiler.
 
 ## Audit 2026-12-22
 
@@ -81,8 +94,8 @@ fails without the change, the specification matches the code, and the
   themselves, when Homebrew's `cargo` comes first.
 - [x] **E31 Release workflow**: `bin/check-release` compares the tag with the
   crate versions and requires a green commit. Published files are never replaced.
-- [ ] **E36 Green CI**: a run needs one macOS runner, an Intel one. Tick this when
-  runs on `main` pass without a rerun.
+- [x] **E36 Green CI** Two consecutive runs on `main` passed on the first
+  attempt. See the [December 25 audit](docs/audits/2026-12-25.md#coverage-and-ci).
 - [x] **E37 Codeberg mirror**: replaced by Codefloe. Its push URL is removed, and
   the documents and the website name the three mirrors in use.
 - [x] **E38 Self-tests and commit signing**: `bin/test-ci-local` passes when the

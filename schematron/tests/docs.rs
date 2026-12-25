@@ -1117,3 +1117,41 @@ fn every_crate_has_the_same_version_and_msrv() {
         }
     }
 }
+
+#[test]
+fn streaming_table_lists_the_functions_refused_by_the_compiler() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    if !root.join("spec/index.md").is_file() {
+        return; // The published wrapper omits the compiler source.
+    }
+    let source = fs::read_to_string(root.join("schematron-core/src/schema/compile.rs")).unwrap();
+    let functions = source
+        .split_once("const UNSAFE_FUNCTIONS:")
+        .unwrap()
+        .1
+        .split_once("= [")
+        .unwrap()
+        .1
+        .split_once("];")
+        .unwrap()
+        .0;
+    let spec = fs::read_to_string(root.join("schematron/spec/streaming/index.md")).unwrap();
+    let table = spec
+        .split_once("| Disqualifies streaming |")
+        .unwrap()
+        .1
+        .split_once("\n\n")
+        .unwrap()
+        .0;
+    let names: Vec<_> = functions.split('"').skip(1).step_by(2).collect();
+    assert!(!names.is_empty());
+    for name in names {
+        assert!(
+            table
+                .lines()
+                .filter_map(|row| row.split('|').nth(1))
+                .any(|cell| cell.contains(&format!("`{name}()`"))),
+            "streaming eligibility table omits {name}()"
+        );
+    }
+}

@@ -50,7 +50,8 @@ The compiler checks the following schema constructs before reading the input.
 | Disqualifies streaming | Why |
 |---|---|
 | Any `<key>` declared | A key indexes the *whole* document; a per-record index would silently answer `key()` differently than a real one would, whether or not an active pattern actually calls it |
-| `key()`, `id()`, or `document()`, anywhere in any expression | Each needs the whole document, or another one entirely |
+| `root()`, `base-uri()`, `document-uri()` or `generate-id()` | A streamed record lacks the full tree, file URI or stable node identity. |
+| `key()`, `id()`, `doc()` or `document()`, anywhere in any expression | Each needs the whole document, or another one entirely |
 | `function-lookup()` or one-argument `resolve-uri()` | Dynamic lookup can hide a document-wide call. A streamed reader has no file base URI. |
 | `following::`, `preceding::`, `following-sibling::` or `preceding-sibling::`, including inside predicates | Each can read a record the streaming reader has discarded or has yet to parse |
 | Absolute paths in rule expressions, or parent and ancestor axes | A path can leave the current record and inspect other records. Absolute paths remain available as rule contexts. |

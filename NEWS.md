@@ -6,6 +6,13 @@ crate's behavior. The crate's own release notes are
 everything else that is worth a reader noticing, starting from when this file
 was created.
 
+## 2026-12-25
+
+- **`schematron` 0.26.0** fixes checks that could miss repeated nodes,
+  fractional seconds or carriage returns. The `fake` command validates each
+  generated file with its destination path. Read the
+  [changelog](schematron/CHANGELOG.md) for changes to existing schemas.
+
 ## 2026-12-24
 
 - **`schematron` 0.25.0** compares two texts as text under `xslt2` and `xslt3`,

@@ -9,7 +9,7 @@
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use schematron_core::xml::Document;
-use schematron_core::xpath::{evaluate, parse, EvalContext, Namespaces, Variables};
+use schematron_core::xpath::{evaluate, parse, EvalContext, Namespaces, Variables, XPathVersion};
 use std::hint::black_box;
 
 /// Expressions from trivial to the kind of thing real schemas contain.
@@ -120,12 +120,15 @@ fn bench_scaling(c: &mut Criterion) {
             ("preceding-sibling::*[1]", document.children(list)),
             ("i/@id = i", std::slice::from_ref(&list)),
             ("i/@id < i/@ref", std::slice::from_ref(&list)),
+            ("i/@id < i", std::slice::from_ref(&list)),
+            ("data(i/@id) < data(i)", std::slice::from_ref(&list)),
         ] {
             let expr = parse(expression).unwrap();
             group.bench_function(BenchmarkId::new(expression, count), |b| {
                 b.iter(|| {
                     for &node in nodes {
-                        let context = EvalContext::new(&document, node, &variables, &namespaces);
+                        let context = EvalContext::new(&document, node, &variables, &namespaces)
+                            .with_version(XPathVersion::V2);
                         black_box(evaluate(&expr, &context).unwrap());
                     }
                 });

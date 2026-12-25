@@ -60,6 +60,9 @@ jobs:
       - name: Test
         run: cargo --config 'profile.test.package.schematron-core.opt-level=1' test --locked --all-features
 
+      - name: Test without default features
+        run: cargo --config 'profile.test.package.schematron-core.opt-level=1' test --locked --no-default-features
+
       # The fuzz crate is outside the workspace and needs nightly to run, but
       # type-checks on stable: enough to catch a target that no longer compiles.
       - name: Check fuzz targets
@@ -260,7 +263,15 @@ jobs:
       # rots. See spec/rust-msrv-n-minus-2/index.md.
       - name: Read the declared MSRV
         id: msrv
-        run: echo "version=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "next=1.$((${version#1.} + 1))" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust ${{ steps.msrv.outputs.next }}
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ steps.msrv.outputs.next }}
 
       - name: Install Rust ${{ steps.msrv.outputs.version }}
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -272,18 +283,20 @@ jobs:
         with:
           workspaces: schematron-core
 
-      - name: Test
-        run: cargo --config 'profile.test.package.schematron-core.opt-level=1' test --locked --all-targets --all-features
+      - name: Test all crates on both supported older Rust minors
         env:
-          RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
-
-      - name: Test the tool crates
+          MSRV: ${{ steps.msrv.outputs.version }}
+          NEXT: ${{ steps.msrv.outputs.next }}
         run: |
-          cargo test --locked --manifest-path ../schematron/Cargo.toml
-          cargo test --locked --manifest-path ../schematron-fake/Cargo.toml
-          cargo test --locked --manifest-path ../schematron-cli/Cargo.toml
-        env:
-          RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
+          for version in "$MSRV" "$NEXT"; do
+            export RUSTUP_TOOLCHAIN="$version"
+            cargo --version
+            cargo --config 'profile.test.package.schematron-core.opt-level=1' test --locked --all-targets --all-features
+            cargo check --locked --all-targets --all-features --manifest-path ../schematron/Cargo.toml
+            cargo test --locked --manifest-path ../schematron/Cargo.toml
+            cargo test --locked --manifest-path ../schematron-fake/Cargo.toml
+            cargo test --locked --manifest-path ../schematron-cli/Cargo.toml
+          done
 
   site:
     name: Site

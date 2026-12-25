@@ -23,7 +23,11 @@ pub(super) fn aggregate(
         // An aggregate of nothing is nothing, so `exists()` of it is false.
         // `sum()` differs, and is zero.
         return Ok(if name == "sum" {
-            double(0.0)
+            Exact {
+                value: rust_decimal::Decimal::ZERO,
+                integer: true,
+            }
+            .into_value()
         } else {
             Value::Sequence(Vec::new())
         });
@@ -190,17 +194,22 @@ fn out_of_range(name: &str) -> EvalError {
     ))
 }
 
-/// `min()` or `max()` of exact numbers. The result is an `xs:integer` only when
-/// every input is one, as XPath 2.0's promotion to a common type gives.
+/// Preserve the selected item's numeric type, including in a mixed sequence.
 fn exact_extreme(name: &str, numbers: &[Exact]) -> Value {
-    let integer = numbers.iter().all(|number| number.integer);
-    let values = numbers.iter().map(|number| number.value);
-    let chosen = if name == "min" {
-        values.min()
+    let wanted = if name == "min" {
+        Ordering::Less
     } else {
-        values.max()
+        Ordering::Greater
     };
-    chosen.map_or(Value::Sequence(Vec::new()), |value| {
-        Exact { value, integer }.into_value()
-    })
+    numbers
+        .iter()
+        .copied()
+        .reduce(|a, b| {
+            if b.value.cmp(&a.value) == wanted {
+                b
+            } else {
+                a
+            }
+        })
+        .map_or(Value::Sequence(Vec::new()), Exact::into_value)
 }

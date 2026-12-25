@@ -105,3 +105,10 @@ fn escape(text: &str) -> String {
         .replace('"', "&quot;")
         .replace('\r', "&#13;")
 }
+
+#[test]
+fn a_missing_child_keeps_the_current_node() {
+    let mut root = Node::new("root");
+    root.children.push(Node::new("child"));
+    assert_eq!(root.at_mut(&[0, 1]).name, "child");
+}

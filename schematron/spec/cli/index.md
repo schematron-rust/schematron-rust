@@ -45,7 +45,7 @@ own `Resolver`.
 |---|---|
 | `-s, --schema <PATH>` | Schema the documents must satisfy. Required. |
 | `-p, --phase <NAME>` | Phase they must satisfy. `#ALL`, `#DEFAULT`, or a phase id. |
-| `-n, --count <N>` | How many documents. More than one needs `--output-dir`. |
+| `-n, --count <N>` | How many documents. At least one is required. More than one needs `--output-dir`. |
 | `--seed <N>` | Repeat an earlier run exactly. Without it the seed is random, and is printed on stderr. |
 | `-o, --output <PATH>` | Write the document here instead of stdout |
 | `--output-dir <DIR>` | Write `fake-1.xml`, `fake-2.xml`, … into this directory, creating it and overwriting files of those names |
@@ -59,10 +59,13 @@ it then finds no valid document:
 schematron: note: repeat this run with --seed 6011706257012083342
 ```
 
-The same seed gives the same documents, byte for byte, with the same schema,
-phase and version of this tool. Document *i* of a run depends on the seed and *i*
-only, so a larger `--count` adds documents and leaves the earlier ones as they
-were. The exception is a schema that reads the clock, as in
+File output validates each candidate with the destination path as its base
+URI, just as reading the file does. Standard output uses no base URI.
+When a schema inspects the document URI, use the same path to repeat a run.
+
+For a fixed schema, phase, destination and tool version, the same seed gives
+the same documents byte for byte. A larger `--count` adds documents and
+leaves the earlier ones as they were. The exception is a schema that reads the clock, as in
 `xs:date(@due) > current-date()`: a document that was valid on one day may not be
 valid on another, and then the seed gives a different one.
 
@@ -76,7 +79,10 @@ Documents already written by the same run remain. A value that makes an
 expression raise, such as text in `xs:date(@d)`, is replaced like any other bad
 value; exit code 3 is for a schema that does not compile and a phase it does not
 have. A rule that matched no node is named in a note on stderr, and so is one
-that never can, because an earlier rule in its pattern has the same context. Constraints through `matches()`, `key()`, `id()`,
+that never can, because an earlier rule in its pattern has the same context.
+When a context occurs in multiple patterns, the note identifies the pattern.
+The generator tracks coverage and resolves variables separately for each rule,
+even when two rules have the same context text. Constraints through `matches()`, `key()`, `id()`,
 `document()` or checksums are usually out of reach.
 
 ## Exit codes

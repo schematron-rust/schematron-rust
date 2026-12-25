@@ -8,7 +8,6 @@
 //! validated, so `contains(@x)` is an error the moment the schema loads.
 
 use super::aggregate::aggregate;
-use super::ast::BinaryOp;
 use super::context::EvalContext;
 use super::decimal::Exact;
 use super::eval::{cast_item, compare_atomic_items, require_numeric, value_is_empty, EvalError};
@@ -744,8 +743,10 @@ fn adjust_to_timezone_call(
             [] => None,
             [Item::Duration(duration)] if duration.kind() == DurationKind::DayTime => {
                 let seconds = duration.to_seconds();
-                let Some(minutes) = numeric::f64_to_i64(seconds)
-                    .filter(|seconds| seconds % 60 == 0)
+                let Some(minutes) = duration
+                    .decimal_seconds()
+                    .filter(|total| (*total % Decimal::from(60)).is_zero())
+                    .map(|total| total.trunc().mantissa())
                     .and_then(|seconds| i32::try_from(seconds / 60).ok())
                     .filter(|minutes| (-840..=840).contains(minutes))
                 else {
@@ -1213,6 +1214,9 @@ fn round_to_places(
 fn round_decimal(value: Decimal, places: i64, to_even: bool) -> Option<Decimal> {
     use rust_decimal::RoundingStrategy;
 
+    if places >= i64::from(value.scale()) {
+        return Some(value);
+    }
     if let Ok(places) = u32::try_from(places) {
         let strategy = match (to_even, value.is_sign_negative()) {
             (true, _) => RoundingStrategy::MidpointNearestEven,
@@ -1650,7 +1654,7 @@ fn distinct_values(value: &Value, context: &EvalContext<'_>) -> Result<Value, Ev
         Double(u64),
         Temporal(TemporalKind, i128, u64),
         TemporalLexical(TemporalKind, String),
-        Duration(i64, u64),
+        Duration(i64, Result<Decimal, u64>),
     }
 
     let _bytes = super::eval::ByteScope::enter();
@@ -1688,7 +1692,10 @@ fn distinct_values(value: &Value, context: &EvalContext<'_>) -> Result<Value, Ev
             Item::Duration(d) => {
                 let seconds = d.to_seconds();
                 seconds.is_nan()
-                    || seen.insert(Key::Duration(d.to_months(), distinct_double_bits(seconds)))
+                    || seen.insert(Key::Duration(
+                        d.to_months(),
+                        d.decimal_seconds().ok_or(distinct_double_bits(seconds)),
+                    ))
             }
             other => {
                 return Err(EvalError::new(format!(
@@ -2036,13 +2043,15 @@ fn duration_component(name: &str, args: &[Value], document: &Document) -> Result
             })
         }
         DurationKind::DayTime => {
-            let total = duration.to_seconds().abs();
-            exact_component(match component {
-                "days" => (total / 86_400.0).floor(),
-                "hours" => ((total % 86_400.0) / 3_600.0).floor(),
-                "minutes" => ((total % 3_600.0) / 60.0).floor(),
-                _ => numeric::decimal_digits(BinaryOp::Modulo, total, 60.0),
-            })?
+            let [days, hours, minutes, seconds] = duration.components().ok_or_else(|| {
+                EvalError::new("a duration component is outside the decimal range")
+            })?;
+            match component {
+                "days" => days,
+                "hours" => hours,
+                "minutes" => minutes,
+                _ => seconds,
+            }
         }
     };
     Ok(Exact {
@@ -2292,12 +2301,13 @@ fn remove_pattern_whitespace(pattern: &str) -> String {
 /// - Unescaped `[` inside a class (other than `-[`), empty classes (`[]`,
 ///   `[^]`), missing subtraction bases (`[-[a]]`), and range endpoints that
 ///   name a class (`[a-\s]`, `[\d-z]`) are rejected with `FORX0002`.
-fn translate_xpath_regex(pattern: &str) -> Result<String, String> {
+fn translate_xpath_regex(pattern: &str, dot_all: bool) -> Result<String, String> {
     let mut out = String::with_capacity(pattern.len());
     let mut chars = pattern.chars();
     while let Some(ch) = chars.next() {
         match ch {
             '\\' => out.push_str(&translate_escape(&mut chars)?.text),
+            '.' if !dot_all => out.push_str(r"[^\r\n]"),
             '[' => translate_char_class(&mut chars, &mut out)?,
             '(' if chars.as_str().starts_with('?') && !chars.as_str().starts_with("?:") => {
                 return Err("the only group that may start with '(?' is '(?:...)'".to_string());
@@ -2495,7 +2505,8 @@ fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
     };
     let compile_error =
         |error| format!("FORX0002: the regular expression {pattern:?} did not compile: {error}");
-    let translated = translate_xpath_regex(&without_ws).map_err(compile_error)?;
+    let translated =
+        translate_xpath_regex(&without_ws, flags.contains('s')).map_err(compile_error)?;
     let mut builder = regex::RegexBuilder::new(&translated);
     for flag in flags.chars() {
         match flag {
@@ -2933,6 +2944,14 @@ mod tests {
         }
         // Still an XPath 2.0 function, so an XPath 1.0 binding refuses it.
         assert!(check_function("current-date", 0, XPathVersion::V1).is_err());
+    }
+
+    #[test]
+    fn out_of_range_components_are_errors() {
+        let document = Document::from_str("<r/>").unwrap();
+        let huge = Value::Sequence(vec![Item::Duration(Duration::from_seconds(f64::MAX))]);
+        assert!(duration_component("days-from-duration", &[huge], &document).is_err());
+        assert!(exact_component(f64::MAX).is_err());
     }
 
     #[test]

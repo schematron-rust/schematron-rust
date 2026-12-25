@@ -14,6 +14,13 @@ const UNTYPED_INPUT: &str = "tests/differential/untyped.xml";
 // Each expression produces one scalar without a line break. Include both
 // boolean outcomes and ordered values so a constant or reordered result fails.
 const XPATH2: &[&str] = &[
+    "sum((order,order)/position())",
+    "sum(missing) instance of xs:integer",
+    "9007199254740993 + sum(missing) = 9007199254740992",
+    "min((2,3.0)) instance of xs:integer",
+    "matches(codepoints-to-string(13),'.')",
+    "xs:dayTimeDuration('P365DT0.000000001S') - xs:dayTimeDuration('P365D')",
+    "round-half-to-even(123,4294967296)",
     "0.1 + 0.2 eq 0.3",
     "(0.1 + 0.2) instance of xs:decimal",
     "xs:decimal('0.1') + xs:decimal('0.2') eq xs:decimal('0.3')",
@@ -67,6 +74,7 @@ const XPATH2: &[&str] = &[
 ];
 
 const XPATH3: &[&str] = &[
+    "string-join((1,2) ! (string(.))[1], ',')",
     "let $a := 3, $b := $a + 1 return $a * $b",
     "let $x := 2, $f := function($n) { $x * $n } return $f(5)",
     "string-join(order ! (position() || '/' || last() || ':' || count(line)), ',')",

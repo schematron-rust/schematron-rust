@@ -3,6 +3,24 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## 0.26.0 - 2026-12-25
+
+These fixes can change validation results under `xslt2` and `xslt3`.
+
+- A path such as `(i,i)/string()` now visits every input in sequence order.
+  A step returning nodes still removes duplicates and sorts in document order.
+  Filters in XPath 3.0 simple maps also work on atomic values.
+- An empty `sum()` returns integer zero. Exact `min()` and `max()` keep the
+  selected value's type. Large positive rounding precisions preserve the value.
+- Day-time duration totals use the precision and range of `xs:decimal`, so a
+  nanosecond survives addition to 365 days. Totals outside that range fail.
+- In regular expressions, `.` excludes CR and LF unless the `s` flag is set.
+- Comparing two sequences of strings with `<`, `<=`, `>` or `>=` takes
+  linear time, including after `data()`.
+- `fake` validates with each output file's path, rejects a zero count and
+  distinguishes rules with the same context in different patterns when
+  reporting coverage and resolving variables.
+
 ## 0.25.0 - 2026-12-24
 
 A new comparison with Saxon-HE evaluates thousands of generated XPath 2.0 and 3.0

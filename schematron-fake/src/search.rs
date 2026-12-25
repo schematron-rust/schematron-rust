@@ -2,9 +2,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use schematron_core::schema::{LetValue, Pattern};
+use schematron_core::schema::{Content, Let, LetValue, Pattern};
 use schematron_core::xpath::{
-    evaluate, parse, BinaryOp, EvalContext, Expr, PathExpr, PathStart, Variables,
+    evaluate, parse, BinaryOp, EvalContext, Expr, PathExpr, PathStart, Value, Variables,
 };
 use schematron_core::xpath::{Axis, NodeTest};
 use schematron_core::Error as CoreError;
@@ -25,8 +25,8 @@ const MAX_NODES: usize = 200;
 struct Failure {
     /// The node the rule fired on, in the validator's location syntax.
     location: String,
-    /// The context of that rule.
-    context: String,
+    /// The active pattern and rule. External documents cannot be repaired here.
+    rule: Option<(usize, usize)>,
     test: String,
     message: String,
 }
@@ -55,26 +55,16 @@ struct Search<'a> {
     schema: &'a Schema,
     model: Model,
     active: Vec<&'a Pattern>,
+    /// First competing rule per context, indexed once for all candidates.
+    rules: Vec<HashMap<&'a str, usize>>,
+    phase_lets: &'a [Let],
+    base_uri: Option<&'a str>,
     validate: ValidateOptions,
     rng: Rng,
 }
 
 pub(crate) fn search(schema: &Schema, options: &Options) -> Result<Fake, Error> {
-    let active = active_patterns(schema, &options.phase);
-    let mut model = Model::new(&schema.model().namespaces);
-    for pattern in &active {
-        model.read_pattern(pattern, &schema.model().lets);
-    }
-    if model.elements.is_empty() {
-        return Err(Error::NoElements);
-    }
-    let mut search = Search {
-        schema,
-        model,
-        active,
-        validate: ValidateOptions::new().with_phase(options.phase.clone()),
-        rng: Rng::new(options.seed),
-    };
+    let mut search = Search::new(schema, options)?;
     let shadowed = shadowed_rules(&search.active);
     let root = search.root_name();
 
@@ -169,18 +159,38 @@ pub(crate) fn search(schema: &Schema, options: &Options) -> Result<Fake, Error> 
 /// from ever firing. The search cannot do anything about these.
 fn shadowed_rules(active: &[&Pattern]) -> Vec<String> {
     let mut shadowed = Vec::new();
-    for pattern in active {
+    for (index, pattern) in active.iter().enumerate() {
         let mut seen = BTreeSet::new();
         for context in pattern.rules.iter().filter_map(|r| r.context.as_ref()) {
             if !seen.insert(context) {
-                shadowed.push(context.clone());
+                shadowed.push(rule_label(active, index, context));
             }
         }
     }
     shadowed
 }
 
-fn active_patterns<'a>(schema: &'a Schema, phase: &PhaseSelection) -> Vec<&'a Pattern> {
+fn rule_label(active: &[&Pattern], index: usize, context: &str) -> String {
+    if active.iter().enumerate().any(|(other, p)| {
+        other != index
+            && p.rules
+                .iter()
+                .any(|r| r.context.as_deref() == Some(context))
+    }) {
+        let label = active[index]
+            .id
+            .clone()
+            .unwrap_or_else(|| (index + 1).to_string());
+        format!("{context} (pattern {label})")
+    } else {
+        context.to_string()
+    }
+}
+
+fn active_patterns<'a>(
+    schema: &'a Schema,
+    phase: &PhaseSelection,
+) -> (Vec<&'a Pattern>, &'a [Let]) {
     let named = match phase {
         PhaseSelection::All => None,
         PhaseSelection::Named(name) if name == "#ALL" => None,
@@ -188,7 +198,7 @@ fn active_patterns<'a>(schema: &'a Schema, phase: &PhaseSelection) -> Vec<&'a Pa
         _ => schema.default_phase(),
     };
     let phase = named.and_then(|name| schema.model().phase(name));
-    schema
+    let active = schema
         .patterns()
         .iter()
         .filter(|pattern| !pattern.is_abstract)
@@ -200,10 +210,40 @@ fn active_patterns<'a>(schema: &'a Schema, phase: &PhaseSelection) -> Vec<&'a Pa
                     .is_some_and(|id| phase.actives.contains(id))
             })
         })
-        .collect()
+        .collect();
+    (active, phase.map_or(&[], |p| p.lets.as_slice()))
 }
 
-impl Search<'_> {
+impl<'a> Search<'a> {
+    fn new(schema: &'a Schema, options: &'a Options) -> Result<Self, Error> {
+        let (active, phase_lets) = active_patterns(schema, &options.phase);
+        let mut model = Model::new(&schema.model().namespaces);
+        let mut rules = Vec::new();
+        for (index, pattern) in active.iter().enumerate() {
+            model.read_pattern(index, pattern, &schema.model().lets, phase_lets);
+            let mut first = HashMap::new();
+            for (r, rule) in pattern.rules.iter().enumerate() {
+                if let Some(context) = &rule.context {
+                    first.entry(context.as_str()).or_insert(r);
+                }
+            }
+            rules.push(first);
+        }
+        if model.elements.is_empty() {
+            return Err(Error::NoElements);
+        }
+        Ok(Self {
+            schema,
+            model,
+            active,
+            rules,
+            phase_lets,
+            base_uri: options.base_uri.as_deref(),
+            validate: ValidateOptions::new().with_phase(options.phase.clone()),
+            rng: Rng::new(options.seed),
+        })
+    }
+
     /// Picks the document element, and hangs everything else under it so that
     /// each rule has somewhere to match.
     fn root_name(&mut self) -> String {
@@ -360,31 +400,55 @@ impl Search<'_> {
     }
 
     fn judge(&self, tree: &Node) -> schematron_core::Result<Judged> {
-        let document = Document::from_str(&tree.to_xml(&self.model.namespaces))?;
+        let mut document = Document::from_str(&tree.to_xml(&self.model.namespaces))?;
+        if let Some(uri) = self.base_uri {
+            document.set_base_uri(uri);
+        }
         let report = self.schema.validate_with(&document, &self.validate)?;
         let mut fired = BTreeSet::new();
         let mut failures = Vec::new();
-        for rule in report.patterns.iter().flat_map(|p| &p.rules) {
-            fired.insert(rule.context.as_str());
-            for assertion in &rule.assertions {
-                if assertion.kind == schematron_core::validate::ResultKind::FailedAssert {
-                    failures.push(Failure {
-                        location: rule.location.clone(),
-                        context: rule.context.clone(),
-                        test: assertion.test.clone(),
-                        message: assertion.text.trim().to_string(),
-                    });
+        // Each primary pattern produces exactly one report, in schema order.
+        // A documents expression can instead produce zero or many reports.
+        let mut primary = self
+            .active
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.documents.is_none());
+        for run in &report.patterns {
+            let pattern = if run.documents.is_some() {
+                self.active
+                    .iter()
+                    .enumerate()
+                    .find(|(_, p)| p.documents.is_some() && p.id == run.id)
+            } else {
+                primary.next()
+            };
+            for rule in &run.rules {
+                let identity = pattern.and_then(|(index, _)| {
+                    let &r = self.rules[index].get(rule.context.as_str())?;
+                    fired.insert((index, r));
+                    run.documents.is_none().then_some((index, r))
+                });
+                for assertion in &rule.assertions {
+                    if assertion.kind == schematron_core::validate::ResultKind::FailedAssert {
+                        failures.push(Failure {
+                            location: rule.location.clone(),
+                            rule: identity,
+                            test: assertion.test.clone(),
+                            message: assertion.text.trim().to_string(),
+                        });
+                    }
                 }
             }
         }
-        let unfired = self
-            .active
-            .iter()
-            .flat_map(|p| &p.rules)
-            .filter_map(|r| r.context.as_deref())
-            .filter(|context| !fired.contains(context))
-            .map(str::to_string)
-            .collect();
+        let mut unfired = Vec::new();
+        for (index, rules) in self.rules.iter().enumerate() {
+            for (&context, &r) in rules {
+                if !fired.contains(&(index, r)) {
+                    unfired.push(rule_label(&self.active, index, context));
+                }
+            }
+        }
         Ok(Judged {
             failures,
             unfired,
@@ -412,7 +476,7 @@ impl Search<'_> {
 
     /// Changes something the failing test reads.
     fn repair(&mut self, tree: &mut Node, judged: &Judged, failure: &Failure) -> bool {
-        let Ok(test) = parse(&failure.test) else {
+        let (Some(rule), Ok(test)) = (failure.rule, parse(&failure.test)) else {
             return false;
         };
         let addresses = locations(tree, &judged.document);
@@ -420,7 +484,7 @@ impl Search<'_> {
             return false;
         };
         let mut reads = Reads::default();
-        let bindings = self.model.bindings.get(&failure.context);
+        let bindings = self.model.bindings.get(&rule);
         reads.collect(&test, bindings.map_or(&[], Vec::as_slice));
         if failure.location == "/" {
             let sides = reads.comparisons.iter_mut().flat_map(|(a, b)| [a, b]);
@@ -467,22 +531,36 @@ impl Search<'_> {
         let version = self.schema.query_binding().version();
         let model = self.schema.model();
         let mut variables = Variables::new();
-        let lets = model.lets.iter().chain(self.active.iter().flat_map(|p| {
-            p.lets.iter().chain(
-                p.rules
-                    .iter()
-                    .filter(|r| r.context.as_ref() == Some(&failure.context))
-                    .flat_map(|r| r.lets.iter()),
-            )
-        }));
-        for binding in lets {
-            if let LetValue::Expression(source) = &binding.value {
-                let context =
-                    EvalContext::new(document, node, &variables, namespaces).with_version(version);
-                if let Some(value) = parse(source).ok().and_then(|e| evaluate(&e, &context).ok()) {
-                    variables.bind(binding.name.clone(), value);
+        let (index, rule) = failure.rule?;
+        let pattern = self.active[index];
+        let outer = model
+            .lets
+            .iter()
+            .chain(self.phase_lets)
+            .chain(&pattern.lets);
+        let bindings = outer.map(|binding| (document.root(), binding)).chain(
+            pattern.rules[rule]
+                .lets
+                .iter()
+                .map(|binding| (node, binding)),
+        );
+        for (focus, binding) in bindings {
+            let value = match &binding.value {
+                LetValue::Expression(source) => {
+                    let context = EvalContext::new(document, focus, &variables, namespaces)
+                        .with_version(version);
+                    evaluate(&parse(source).ok()?, &context).ok()?
                 }
-            }
+                LetValue::Content(content) => {
+                    // A rich message needs the validator's rendering context.
+                    // Never let an outer variable of the same name leak through.
+                    let [Content::Text(text)] = content.as_slice() else {
+                        return None;
+                    };
+                    Value::String(text.clone())
+                }
+            };
+            variables.bind(binding.name.clone(), value);
         }
         let context =
             EvalContext::new(document, node, &variables, namespaces).with_version(version);
@@ -724,4 +802,53 @@ impl Reads {
             _ => {}
         }
     }
+}
+
+#[test]
+fn repair_declines_missing_locations_and_failed_bindings() {
+    let schema = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+        <pattern><rule context="r"><let name="x" value="xs:integer(@a)"/>
+        <assert test="@b = $x">wrong b</assert></rule></pattern></schema>"#,
+    )
+    .unwrap();
+    let options = Options::new();
+    let mut search = Search::new(&schema, &options).unwrap();
+    let mut tree = Node::new("r");
+    tree.attributes.push(("a".into(), "42".into()));
+    let mut judged = search.judge(&tree).unwrap();
+    let mut failure = judged.failures.pop().unwrap();
+    judged.document = Document::from_str("<r a='unknown'/>").unwrap();
+    assert!(search
+        .compute(&parse("$x").unwrap(), &failure, &judged)
+        .is_none());
+    let rule = failure.rule.take();
+    assert!(search
+        .compute(&parse("$x").unwrap(), &failure, &judged)
+        .is_none());
+    failure.rule = rule;
+    failure.location = "/missing".into();
+    assert!(search
+        .compute(&parse("$x").unwrap(), &failure, &judged)
+        .is_none());
+    assert!(!search.repair(&mut tree, &judged, &failure));
+    failure.test = "(".into();
+    assert!(!search.repair(&mut tree, &judged, &failure));
+}
+
+#[test]
+fn a_variant_cannot_exceed_the_remaining_tree_budget() {
+    let schema = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+        <pattern><rule context="r/i[@code='x']"><assert test="true()">ok</assert></rule></pattern>
+        </schema>"#,
+    )
+    .unwrap();
+    let options = Options::new();
+    let mut search = Search::new(&schema, &options).unwrap();
+    let mut budget = 1;
+    let tree = search.element("r", &mut Vec::new(), &mut budget);
+    assert_eq!(tree.children.len(), 1);
+    assert_eq!(budget, 0);
+    assert!(search.judge(&Node::new("bad name")).is_err());
 }

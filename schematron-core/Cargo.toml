@@ -1,6 +1,6 @@
 [package]
 name = "schematron-core"
-version = "0.25.0"
+version = "0.26.0"
 edition = "2021"
 autotests = false
 rust-version = "1.98"  # Policy: current stable minus two. See spec/rust-msrv-n-minus-2/index.md.

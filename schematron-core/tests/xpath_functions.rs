@@ -321,3 +321,103 @@ fn a_rule_that_a_local_name_wildcard_shadows_is_reported() {
     assert!(rules("*", "*:b"));
     assert!(!rules("*:b", "c"));
 }
+
+#[test]
+fn audit_path_focus_and_sequence_filters() {
+    for (expression, expected) in [
+        ("string-join((a,c,a)/name(), ',')", "a,c,a"),
+        ("string-join(reverse(*)/name(), ',')", "c,a"),
+        ("string-join((a,c,a)/./name(), ',')", "a,c"),
+        (
+            "string-join((c,a,a)/concat(name(),position(),last()), ',')",
+            "c13,a23,a33",
+        ),
+        ("string-join((1,2) ! (string(.))[1], ',')", "1,2"),
+        ("sum((1,2) ! (3,4)[. > 3])", "8"),
+    ] {
+        assert_eq!(value(expression, None).unwrap(), expected, "{expression}");
+    }
+}
+
+#[test]
+fn audit_numeric_results_keep_their_types() {
+    for test in [
+        "sum(missing) instance of xs:integer",
+        "0.1 + sum(missing) + 0.2 = 0.3",
+        "9007199254740993 + sum(()) != 9007199254740992",
+        "(sum(()) + 0e0) instance of xs:double",
+        "min((2,3.0)) instance of xs:integer",
+        "max((2.0,3)) instance of xs:integer",
+        "round-half-to-even(123,4294967296) = 123",
+        "round(42,4294967295) = 42",
+        "round(42,4294967296) = 42",
+    ] {
+        assert_eq!(value(test, None).unwrap(), "true", "{test}");
+    }
+}
+
+#[test]
+fn audit_dot_excludes_both_line_endings() {
+    for test in [
+        "not(matches(codepoints-to-string(13),'.'))",
+        "not(matches(codepoints-to-string(10),'.'))",
+        "matches(codepoints-to-string(13),'.','s')",
+        r"matches('.','\.') and not(matches('x','\.'))",
+        "matches('.','[.]') and not(matches('x','[.]'))",
+        "replace(codepoints-to-string(13),'.','x') = codepoints-to-string(13)",
+        "count(tokenize(codepoints-to-string(13),'.')) = 1",
+    ] {
+        assert_eq!(value(test, None).unwrap(), "true", "{test}");
+    }
+    let rules = Schema::from_str(&schema("xslt2", "", "matches(@code,@pattern)")).unwrap();
+    let doc = Document::from_str("<r code='A&#13;B' pattern='^A.B$'/>").unwrap();
+    assert_eq!(
+        rules.validate(&doc).unwrap().reports().next().unwrap().text,
+        "false"
+    );
+}
+
+#[test]
+fn audit_duration_retains_fractional_seconds() {
+    assert!(value(
+        "xs:date('2025-01-01') + xs:dayTimeDuration('P100000000000000000000D')",
+        None
+    )
+    .is_err());
+    let d = "xs:dayTimeDuration('P365DT0.000000001S')";
+    let year = "xs:dayTimeDuration('P365D')";
+    for (expr, expected) in [
+        (format!("{d} gt {year}"), "true"),
+        (format!("{d} - {year}"), "PT0.000000001S"),
+        (format!("count(distinct-values(({d},{year},{d})))"), "2"),
+        (format!("seconds-from-duration({d})"), "0.000000001"),
+        (format!("{d} * 2 div 2"), "P365DT0.000000001S"),
+        (format!("{d} div {year} gt 1"), "true"),
+        (
+            format!("xs:dateTime('2024-01-01T00:00:00Z') + {d}"),
+            "2024-12-31T00:00:00.000000001Z",
+        ),
+        (
+            "xs:dateTime('2024-12-31T00:00:00.000000001Z') - xs:dateTime('2024-01-01T00:00:00Z')"
+                .into(),
+            "P365DT0.000000001S",
+        ),
+    ] {
+        assert_eq!(value(&expr, None).unwrap(), expected, "{expr}");
+    }
+}
+
+#[test]
+fn audit_text_extrema_include_empty_sequences_and_equal_endpoints() {
+    for test in [
+        "not(data(missing) &lt; data(*))",
+        "not(data(*) > data(missing))",
+        "('a','z') &lt;= ('a','a')",
+        "('a','z') >= ('z','z')",
+        "not(('z','z') &lt; ('a','z'))",
+        "not(('a','a') > ('a','z'))",
+        "('2',9) > (3,'0')",
+    ] {
+        assert_eq!(value(test, None).unwrap(), "true", "{test}");
+    }
+}
