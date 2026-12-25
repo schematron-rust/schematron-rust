@@ -38,8 +38,8 @@ pub(crate) struct Model {
     pub repeated: BTreeSet<String>,
     /// Elements an absolute context such as `/order` requires at the root.
     pub absolute: BTreeSet<String>,
-    /// The variables each rule sees, by the text of its context.
-    pub bindings: BTreeMap<String, Bindings>,
+    /// The variables each rule sees, indexed by active pattern and rule.
+    pub bindings: BTreeMap<(usize, usize), Bindings>,
     /// The ones for the rule being read.
     bound: Bindings,
     /// Attributes that a context such as `@x` names without an element.
@@ -113,22 +113,30 @@ impl Model {
     }
 
     /// Reads `pattern`, whose rules also see the variables in `outer`.
-    pub(crate) fn read_pattern(&mut self, pattern: &Pattern, outer: &[Let]) {
+    pub(crate) fn read_pattern(
+        &mut self,
+        index: usize,
+        pattern: &Pattern,
+        outer: &[Let],
+        phase: &[Let],
+    ) {
         // A path in these starts somewhere else, so only constants help.
         let constants: Bindings = outer
             .iter()
+            .chain(phase)
             .chain(&pattern.lets)
             .filter_map(bound)
             .filter(|(_, expression)| literal(expression, &[]).is_some())
             .collect();
-        let rules = pattern.rules.iter();
-        for (rule, context) in rules.filter_map(|rule| Some((rule, rule.context.as_ref()?))) {
+        for (rule_index, rule) in pattern.rules.iter().enumerate() {
+            let Some(context) = &rule.context else {
+                continue;
+            };
             self.bound.clone_from(&constants);
             self.bound.extend(rule.lets.iter().filter_map(bound));
             self.read_rule(rule, context);
             self.bindings
-                .entry(context.clone())
-                .or_insert_with(|| self.bound.clone());
+                .insert((index, rule_index), self.bound.clone());
         }
     }
 
@@ -573,4 +581,16 @@ fn examples_of(name: &str) -> &'static [&'static str] {
         }
         _ => &[],
     }
+}
+
+#[test]
+fn only_match_patterns_and_resolvable_casts_contribute_hints() {
+    let mut model = Model::new(&[]);
+    for source in ["1 + 1", "parent::r"] {
+        assert_eq!(model.read_context(&parse(source).unwrap()), Vec::new());
+    }
+    model.read_source("(", None);
+    assert!(model.elements.is_empty());
+    assert!(target_path(&parse("string()").unwrap(), &[]).is_none());
+    assert!(literal(&parse("xs:date()").unwrap(), &[]).is_none());
 }

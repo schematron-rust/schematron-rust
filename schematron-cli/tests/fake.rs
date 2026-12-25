@@ -157,3 +157,55 @@ fn a_rule_that_matched_nothing_is_named_on_standard_error() {
     assert_contains!(String::from_utf8_lossy(&made.stderr), note);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn zero_count_is_a_usage_error_before_creating_any_directory() {
+    let dir = scratch("zero");
+    let schema = invoice();
+    for extra in [vec![], vec!["--output-dir", dir.to_str().unwrap()]] {
+        let mut args = vec!["fake", "-s", &schema, "--count", "0", "--phase", "absent"];
+        args.extend(extra);
+        let result = run(&args);
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains("--count"));
+        assert!(!dir.exists());
+    }
+}
+
+#[test]
+fn candidates_use_the_uri_of_each_destination() {
+    let dir = scratch("uri");
+    std::fs::create_dir_all(&dir).unwrap();
+    let schema = dir.join("uri.sch");
+    let path = dir.join("out.xml");
+    let require = |test: &str| {
+        std::fs::write(
+            &schema,
+            format!(
+                r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+        <pattern><rule context="r"><assert test="{test}">uri</assert></rule></pattern></schema>"#
+            ),
+        )
+        .unwrap();
+    };
+    let schema_path = schema.to_str().unwrap();
+    let make = |extra: &[&str]| {
+        let mut args = vec!["fake", "-s", schema_path, "--seed", "1"];
+        args.extend_from_slice(extra);
+        run(&args)
+    };
+    require("empty(document-uri(root(.)))");
+    assert_eq!(make(&[]).status.code(), Some(0));
+    let single = ["-o", path.to_str().unwrap()];
+    assert_eq!(make(&single).status.code(), Some(1));
+    assert!(!path.exists());
+    require("exists(document-uri(root(.)))");
+    assert_eq!(make(&single).status.code(), Some(0));
+    let many = make(&["-n", "2", "--output-dir", dir.to_str().unwrap()]);
+    assert_eq!(many.status.code(), Some(0), "{many:?}");
+    for file in [path, dir.join("fake-1.xml"), dir.join("fake-2.xml")] {
+        let result = run(&["-s", schema_path, file.to_str().unwrap()]);
+        assert_eq!(result.status.code(), Some(0), "{result:?}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -42,6 +42,8 @@ pub struct Options {
     pub seed: u64,
     /// The phase the document must satisfy.
     pub phase: PhaseSelection,
+    /// The base URI the generated document will have when read.
+    pub base_uri: Option<String>,
     /// How many candidate documents to validate before giving up.
     pub attempts: usize,
 }
@@ -51,6 +53,7 @@ impl Default for Options {
         Self {
             seed: 0,
             phase: PhaseSelection::Default,
+            base_uri: None,
             attempts: 4000,
         }
     }
@@ -77,6 +80,13 @@ impl Options {
         self
     }
 
+    /// Validates candidates with this base URI. For a file, use its path.
+    #[must_use]
+    pub fn with_base_uri(mut self, uri: impl Into<String>) -> Self {
+        self.base_uri = Some(uri.into());
+        self
+    }
+
     /// Sets the search budget.
     #[must_use]
     pub fn with_attempts(mut self, attempts: usize) -> Self {
@@ -92,7 +102,7 @@ pub struct Fake {
     /// The document, which has no failed assertion under the chosen phase.
     pub xml: String,
     /// Contexts of rules that matched nothing in this document, so that it
-    /// says nothing about them.
+    /// says nothing about them. Shared contexts include the pattern name or number.
     pub unfired: Vec<String>,
 }
 

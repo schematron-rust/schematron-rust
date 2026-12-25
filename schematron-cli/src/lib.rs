@@ -178,8 +178,8 @@ struct FakeArgs {
     #[arg(short, long, value_name = "NAME")]
     phase: Option<String>,
 
-    /// How many documents; more than one needs --output-dir.
-    #[arg(short = 'n', long, value_name = "N", default_value_t = 1)]
+    /// Generate at least one document. More than one needs --output-dir.
+    #[arg(short = 'n', long, value_name = "N", default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
     count: u64,
 
     /// Repeat an earlier run exactly. Without it the seed is random, and is
@@ -289,7 +289,22 @@ fn fake(args: &FakeArgs) -> Result<u8, Exit> {
             .map_or(PhaseSelection::Default, PhaseSelection::from),
     );
     for index in 0..args.count {
-        let options = options.clone().with_seed(seed.wrapping_add(index));
+        let path = match &args.output_dir {
+            Some(directory) => {
+                let file = format!("fake-{}.xml", index.saturating_add(1));
+                Some(
+                    std::path::Path::new(directory)
+                        .join(file)
+                        .display()
+                        .to_string(),
+                )
+            }
+            None => args.output.clone(),
+        };
+        let mut options = options.clone().with_seed(seed.wrapping_add(index));
+        if let Some(path) = &path {
+            options = options.with_base_uri(path);
+        }
         let document = schematron_fake::generate(&schema, &options).map_err(|error| {
             let code = match error {
                 schematron_fake::Error::Schematron(_) => EXIT_SCHEMA,
@@ -303,18 +318,6 @@ fn fake(args: &FakeArgs) -> Result<u8, Exit> {
                 document.unfired.join(", ")
             ));
         }
-        let path = match &args.output_dir {
-            Some(directory) => {
-                let file = format!("fake-{}.xml", index.saturating_add(1));
-                Some(
-                    std::path::Path::new(directory)
-                        .join(file)
-                        .display()
-                        .to_string(),
-                )
-            }
-            None => args.output.clone(),
-        };
         write_output(path.as_deref(), &document.xml)?;
     }
     Ok(EXIT_VALID)
@@ -749,6 +752,13 @@ fn explain(schema: &Schema) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn execute_requires_a_schema_even_without_clap() {
+        let mut cli = Cli::try_parse_from(["schematron", "-s", "unused.sch", "input.xml"]).unwrap();
+        cli.schema = None;
+        assert_eq!(execute(&cli).unwrap_err().code, EXIT_USAGE);
+    }
 
     struct FailingIo;
 
