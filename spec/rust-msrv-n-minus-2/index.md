@@ -64,7 +64,8 @@ justified in the commit that does it.
 
 CI MUST verify the MSRV, not merely declare it. The `msrv` job installs the
 exact toolchain named by `schematron-core/Cargo.toml`'s `rust-version` and runs
-the tests of all four crates with it (`cargo check` is enough to prove the
+the tests of all four crates with it and the next minor release, including
+the wrapper's feature-gated examples (`cargo check` is enough to prove the
 MSRV question — "does this compile" — but this job runs the full test suite
 so a toolchain-specific behavior difference cannot slip through either).
 
@@ -77,7 +78,7 @@ the policy allows.
 ## Local verification
 
 From the repository root, `make ci-minimum-supported-rust-version` checks
-all targets of `schematron-core` with all features, then runs the tests of all
+all targets of `schematron-core` and `schematron` with all features, then runs the tests of all
 four crates, on each of the two older supported Rust minors. It uses the committed lockfile and
 accepts rustup host toolchains installed by minor or by patch version.
 A missing toolchain or failed check makes the command fail.

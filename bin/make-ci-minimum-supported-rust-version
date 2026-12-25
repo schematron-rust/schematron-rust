@@ -40,6 +40,7 @@ for minor in "${msrv}" "${previous}"; do
   echo "==> ${toolchain}"
   cargo_on "${toolchain}" check --locked --all-targets --all-features &&
     cargo_on "${toolchain}" test --locked --all-features || failed=1
+  cargo_on "${toolchain}" check --locked --all-targets --all-features --manifest-path ../schematron/Cargo.toml || failed=1
   for tool in schematron-fake schematron-cli schematron; do
     cargo_on "${toolchain}" test --locked --manifest-path "../${tool}/Cargo.toml" || failed=1
   done
