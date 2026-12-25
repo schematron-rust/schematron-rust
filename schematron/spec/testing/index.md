@@ -41,6 +41,11 @@ same source region. The gate therefore checks the JSON report's merged source
 segments, which are the regions presented by LLVM's source report, and also
 checks the function total. It does not exclude files or reduce the test suite.
 
+The generated Saxon comparison checks integers and decimals exactly,
+including values above 2^53. Its decimal divisions have terminating
+quotients. Saxon may label a whole quotient as an integer, in which case
+the digits must still match. Only doubles use a relative tolerance.
+
 ## Corpus tests
 
 The corpus is the real conformance suite. Each case is a directory:

@@ -14,7 +14,9 @@
 //! `spec/xpath2/`.
 
 use super::ast::BinaryOp;
+use super::decimal;
 use super::numeric::{self, decimal_digits};
+use rust_decimal::Decimal;
 use std::fmt;
 
 /// Which of the two duration subtypes a [`Duration`] holds.
@@ -61,8 +63,10 @@ pub struct Duration {
     kind: DurationKind,
     /// Months, for a yearMonthDuration.
     months: i64,
-    /// Seconds, for a dayTimeDuration.
+    /// Approximation for the public const accessor.
     seconds: f64,
+    /// Parsed and calculated totals never round through the approximation.
+    exact: Option<Decimal>,
 }
 
 impl Duration {
@@ -78,7 +82,8 @@ impl Duration {
         self.months
     }
 
-    /// The number of seconds, for a dayTimeDuration.
+    /// The approximate number of seconds for a dayTimeDuration. Use
+    /// [`Self::to_lexical`] to retain all stored decimal places.
     #[must_use]
     pub const fn to_seconds(&self) -> f64 {
         self.seconds
@@ -91,6 +96,7 @@ impl Duration {
             kind: DurationKind::YearMonth,
             months,
             seconds: 0.0,
+            exact: Some(Decimal::ZERO),
         }
     }
 
@@ -101,7 +107,42 @@ impl Duration {
             kind: DurationKind::DayTime,
             months: 0,
             seconds,
+            exact: None,
         }
+    }
+
+    pub(super) fn from_decimal(seconds: Decimal) -> Self {
+        Self {
+            exact: Some(seconds),
+            ..Self::from_seconds(decimal::to_f64(seconds))
+        }
+    }
+
+    pub(super) fn decimal_seconds(self) -> Option<Decimal> {
+        self.exact.or_else(|| {
+            decimal::parse_lexical(&self.seconds.to_string())
+                .filter(|value| !value.is_zero() || self.seconds == 0.0)
+        })
+    }
+
+    fn compare_seconds(self, other: Self) -> Option<std::cmp::Ordering> {
+        match (self.decimal_seconds(), other.decimal_seconds()) {
+            (Some(a), Some(b)) => Some(a.cmp(&b)),
+            _ => self.seconds.partial_cmp(&other.seconds),
+        }
+    }
+
+    /// Absolute days, hours, minutes and decimal seconds. Divide only whole
+    /// seconds so a fraction just below a minute cannot round up.
+    pub(super) fn components(self) -> Option<[Decimal; 4]> {
+        let total = self.decimal_seconds()?.abs();
+        let whole = total.trunc().mantissa();
+        Some([
+            Decimal::from(whole / 86_400),
+            Decimal::from(whole / 3600 % 24),
+            Decimal::from(whole / 60 % 60),
+            total % Decimal::from(60),
+        ])
     }
 
     /// Whether the duration runs backwards.
@@ -165,10 +206,11 @@ impl Duration {
         let (months, seconds) =
             duration_totals(&date_fields, &time_fields, negative).ok_or_else(reject)?;
 
-        let sign = if negative { -1.0 } else { 1.0 };
         Ok(match kind {
             DurationKind::YearMonth => Duration::from_months(months),
-            DurationKind::DayTime => Duration::from_seconds(seconds * sign),
+            DurationKind::DayTime => {
+                Duration::from_decimal(if negative { -seconds } else { seconds })
+            }
         })
     }
 
@@ -204,30 +246,26 @@ impl Duration {
                 }
             }
             DurationKind::DayTime => {
-                let total = self.seconds.abs();
-                let days = (total / 86_400.0).floor();
-                let rest = total - days * 86_400.0;
-                let hours = (rest / 3_600.0).floor();
-                let minutes = ((rest % 3_600.0) / 60.0).floor();
-                let seconds = decimal_digits(BinaryOp::Modulo, total, 60.0);
-
-                if days != 0.0 {
-                    // Whole by construction (`floor`); `Display` prints it without a fraction.
+                let Some([days, hours, minutes, seconds]) = self.components() else {
+                    // Only possible via the public floating-point constructor.
+                    return format!("{out}T{}S", self.seconds.abs());
+                };
+                if !days.is_zero() {
                     out.push_str(&format!("{days}D"));
                 }
-                if hours != 0.0 || minutes != 0.0 || seconds != 0.0 {
+                if !hours.is_zero() || !minutes.is_zero() || !seconds.is_zero() {
                     out.push('T');
-                    if hours != 0.0 {
+                    if !hours.is_zero() {
                         out.push_str(&format!("{hours}H"));
                     }
-                    if minutes != 0.0 {
+                    if !minutes.is_zero() {
                         out.push_str(&format!("{minutes}M"));
                     }
-                    if seconds != 0.0 {
-                        out.push_str(&super::value::format_number(seconds));
+                    if !seconds.is_zero() {
+                        out.push_str(&decimal::format(seconds));
                         out.push('S');
                     }
-                } else if days == 0.0 {
+                } else if days.is_zero() {
                     out.push_str("T0S");
                 }
             }
@@ -246,7 +284,8 @@ impl PartialEq for Duration {
     /// XPath 2.0 F&O §10.4.5 (`op:duration-equal`): two durations are equal
     /// when both their month and second totals match, so `P0M` equals `PT0S`.
     fn eq(&self, other: &Self) -> bool {
-        self.months == other.months && self.seconds == other.seconds
+        self.months == other.months
+            && self.compare_seconds(*other) == Some(std::cmp::Ordering::Equal)
     }
 }
 
@@ -261,7 +300,7 @@ impl PartialOrd for Duration {
         }
         match self.kind {
             DurationKind::YearMonth => Some(self.months.cmp(&other.months)),
-            DurationKind::DayTime => self.seconds.partial_cmp(&other.seconds),
+            DurationKind::DayTime => self.compare_seconds(*other),
         }
     }
 }
@@ -270,19 +309,19 @@ impl PartialOrd for Duration {
 ///
 /// `units` gives the permitted letters in the order they must appear, which
 /// is what rejects `P1M1Y`.
-fn parse_duration_fields(text: &str, units: &str) -> Option<Vec<(f64, char)>> {
+fn parse_duration_fields<'a>(text: &'a str, units: &str) -> Option<Vec<(&'a str, char)>> {
     if text.is_empty() {
         return Some(Vec::new());
     }
     let mut fields = Vec::new();
-    let mut digits = String::new();
+    let mut start = 0;
     let mut previous_unit: Option<usize> = None;
 
-    for c in text.chars() {
+    for (index, c) in text.char_indices() {
         if c.is_ascii_digit() || c == '.' {
-            digits.push(c);
             continue;
         }
+        let digits = &text[start..index];
         let position = units.find(c)?;
         if previous_unit.is_some_and(|previous| position <= previous) || digits.is_empty() {
             return None;
@@ -293,19 +332,12 @@ fn parse_duration_fields(text: &str, units: &str) -> Option<Vec<(f64, char)>> {
                 return None;
             }
         }
-        let parsed: f64 = digits.parse().unwrap_or(f64::NAN);
-        if !parsed.is_finite() {
-            return None;
-        }
         previous_unit = Some(position);
-        fields.push((parsed, c));
-        digits.clear();
+        fields.push((digits, c));
+        start = index + 1;
     }
     // Trailing digits with no unit.
-    if !digits.is_empty() {
-        return None;
-    }
-    Some(fields)
+    (start == text.len()).then_some(fields)
 }
 
 /// Converts the already ordered lexical fields into the two stored totals.
@@ -317,32 +349,30 @@ fn parse_duration_fields(text: &str, units: &str) -> Option<Vec<(f64, char)>> {
 /// number or whose total does not fit an `i64`: no fallback is declared for
 /// invalid data (RCA-DECL-5).
 fn duration_totals(
-    date_fields: &[(f64, char)],
-    time_fields: &[(f64, char)],
+    date_fields: &[(&str, char)],
+    time_fields: &[(&str, char)],
     negative: bool,
-) -> Option<(i64, f64)> {
-    // The field order is already checked, so each of `Y` and `M` occurs at most once.
+) -> Option<(i64, Decimal)> {
     let mut year_months = 0_i64;
     let mut month_part = 0_i64;
-    let mut seconds = 0.0_f64;
+    let mut seconds = Decimal::ZERO;
     for (value, unit) in date_fields {
         match unit {
-            'Y' => year_months = numeric::f64_to_i64(*value)?.checked_mul(12)?,
-            'M' => month_part = numeric::f64_to_i64(*value)?,
-            'D' => seconds += value * 86_400.0,
+            'Y' => year_months = value.parse::<i64>().ok()?.checked_mul(12)?,
+            'M' => month_part = value.parse().ok()?,
+            'D' => seconds = decimal::parse_lexical(value)?.checked_mul(Decimal::from(86_400))?,
             _ => return None,
         }
     }
     for (value, unit) in time_fields {
-        match unit {
-            'H' => seconds += value * 3_600.0,
-            'M' => seconds += value * 60.0,
-            'S' => seconds = decimal_digits(BinaryOp::Add, seconds, *value),
+        let scale = match unit {
+            'H' => 3600,
+            'M' => 60,
+            'S' => 1,
             _ => return None,
-        }
-    }
-    if !seconds.is_finite() {
-        return None;
+        };
+        let part = decimal::parse_lexical(value)?.checked_mul(Decimal::from(scale))?;
+        seconds = seconds.checked_add(part)?;
     }
     year_months
         .checked_add(month_part)
@@ -405,12 +435,20 @@ pub fn add_seconds(temporal: &Temporal, seconds: f64) -> Option<Temporal> {
     if !seconds.is_finite() {
         return None;
     }
-    let (utc_minutes, sec) = temporal.normalized_instant_in(UTC_OFFSET_MINUTES)?;
-    let offset = temporal.offset_minutes().unwrap_or(UTC_OFFSET_MINUTES);
     let whole_minutes_f = (seconds / 60.0).trunc();
     let whole_minutes = numeric::f64_to_i64(whole_minutes_f)?;
     // Both parts are less than a minute, so at most one minute carries.
     let rest = decimal_digits(BinaryOp::Modulo, seconds, 60.0);
+    add_time_parts(temporal, whole_minutes, rest)
+}
+
+pub(super) fn add_time_parts(
+    temporal: &Temporal,
+    whole_minutes: i64,
+    rest: f64,
+) -> Option<Temporal> {
+    let (utc_minutes, sec) = temporal.normalized_instant_in(UTC_OFFSET_MINUTES)?;
+    let offset = temporal.offset_minutes().unwrap_or(UTC_OFFSET_MINUTES);
     let mut second = decimal_digits(BinaryOp::Add, sec, rest);
     let mut carry_minutes = 0_i128;
     if second < 0.0 {
@@ -1570,12 +1608,18 @@ mod duration_tests {
 
     #[test]
     fn duration_lexical_edges_cover_zero_fractional_and_display_forms() {
+        assert_eq!(Duration::from_seconds(f64::NAN).to_lexical(), "PTNaNS");
+        assert_ne!(Duration::from_seconds(1e-40), Duration::from_seconds(0.0));
+        assert_ne!(
+            Duration::from_seconds(f64::NAN),
+            Duration::from_seconds(0.0)
+        );
         assert_eq!(Duration::from_seconds(0.0).to_lexical(), "PT0S");
         assert_eq!(Duration::from_seconds(0.5).to_lexical(), "PT0.5S");
         assert_eq!(Duration::from_seconds(3_600.0).to_lexical(), "PT1H");
         assert_eq!(Duration::from_months(12).to_string(), "P1Y");
-        assert!(duration_totals(&[(1.0, 'X')], &[], false).is_none());
-        assert!(duration_totals(&[], &[(1.0, 'X')], false).is_none());
+        assert!(duration_totals(&[("1", 'X')], &[], false).is_none());
+        assert!(duration_totals(&[], &[("1", 'X')], false).is_none());
     }
 
     #[test]
@@ -1645,20 +1689,30 @@ mod duration_tests {
 
     #[test]
     fn a_duration_field_that_does_not_fit_is_invalid_not_clamped() {
-        assert!(duration_totals(&[(1e17, 'Y')], &[], false).is_some());
+        assert!(duration_totals(&[("100000000000000000", 'Y')], &[], false).is_some());
         // 1e18 years is 1.2e19 months, the first power of ten past i64::MAX.
-        assert!(duration_totals(&[(1e18, 'Y')], &[], false).is_none());
-        assert!(duration_totals(&[(1e19, 'M')], &[], false).is_none());
+        assert!(duration_totals(&[("1000000000000000000", 'Y')], &[], false).is_none());
+        assert!(duration_totals(&[("10000000000000000000", 'M')], &[], false).is_none());
         // A year or month count is a whole number; only seconds may carry a fraction.
-        assert!(duration_totals(&[(1.5, 'Y')], &[], false).is_none());
-        assert!(duration_totals(&[(f64::NAN, 'M')], &[], false).is_none());
-        assert!(duration_totals(&[(f64::NAN, 'Y')], &[], false).is_none());
+        assert!(duration_totals(&[("1.5", 'Y')], &[], false).is_none());
+        assert!(duration_totals(&[("NaN", 'M')], &[], false).is_none());
+        assert!(duration_totals(&[("NaN", 'Y')], &[], false).is_none());
         // The year and month counts each fit, and their sum does not.
-        assert!(duration_totals(&[(7e17, 'Y'), (9e18, 'M')], &[], false).is_none());
-        assert!(duration_totals(&[(7e17, 'Y'), (1e17, 'M')], &[], true).is_some());
+        assert!(duration_totals(
+            &[("700000000000000000", 'Y'), ("9000000000000000000", 'M')],
+            &[],
+            false
+        )
+        .is_none());
+        assert!(duration_totals(
+            &[("700000000000000000", 'Y'), ("100000000000000000", 'M')],
+            &[],
+            true
+        )
+        .is_some());
         assert_eq!(
-            duration_totals(&[(1.0, 'Y'), (2.0, 'M')], &[], true),
-            Some((-14, 0.0))
+            duration_totals(&[("1", 'Y'), ("2", 'M')], &[], true),
+            Some((-14, Decimal::ZERO))
         );
         assert!(Duration::parse("P1.5Y", DurationKind::YearMonth).is_err());
         assert!(Duration::parse("P9999999999999999999Y", DurationKind::YearMonth).is_err());
@@ -1754,7 +1808,14 @@ mod duration_tests {
             Some(("2026-01-01", Some(840)))
         );
         assert_eq!(split_timezone("2026-01-01-14:59"), None);
-        assert!(duration_totals(&[(1e308, 'D')], &[], false).is_none());
+        for lexical in [
+            "P1000000000000000000000000D",
+            "PT100000000000000000000000000H",
+            "PT1M79228162514264337593543950335S",
+        ] {
+            assert!(Duration::parse(lexical, DurationKind::DayTime).is_err());
+        }
+        assert!(duration_totals(&[("1e308", 'D')], &[], false).is_none());
         assert!(Temporal::parse("2020-04-30", TemporalKind::Date).is_ok());
     }
 }

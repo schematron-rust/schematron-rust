@@ -110,6 +110,10 @@ schema cannot accidentally acquire 3.0 behavior.
 | `function-arity(f)` | `f`'s arity |
 | `function-name(f)` | `f`'s name, or the empty sequence for an inline function, which has none |
 
+Within a simple map, a predicate on an atomic sequence filters that
+sequence, even when the outer context item is atomic. For example,
+`(1, 2) ! (3, 4)[2]` yields `(4, 4)`. Axis steps still require nodes.
+
 ## Function items are not values in the usual sense
 
 A function item is not atomizable: it has no string value and no numeric

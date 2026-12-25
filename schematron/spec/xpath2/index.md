@@ -1,21 +1,13 @@
 # XPath 2.0 support
 
-The `xslt2` and `xpath2` query bindings are XPath 2.0, which is not a
-superset of XPath 1.0 with extra functions — it is a different language with
-a different type system. This document states exactly how much of it the
-crate implements, and, more importantly, **where it still behaves like XPath
-1.0 even though a schema declares 2.0**.
-
-Read the divergences section before relying on this. It is short and it
-matters.
+The `xslt2` and `xpath2` bindings select XPath 2.0. Its type system differs
+from XPath 1.0. Check the divergences below for cases where the crate still
+applies 1.0 rules.
 
 ## Status
 
-Schematron schemas in the wild declare `xslt2` far more often than they use
-the parts of XPath 2.0 that are genuinely incompatible with 1.0. The
-implementation targets that gap, in order of how much the constructs are
-actually used. [What is implemented](#what-is-implemented) lists all of it. The
-rules that a list does not show:
+[What is implemented](#what-is-implemented) lists the supported constructs.
+These rules apply across the list.
 
 - **Atomization.** This crate does no schema-aware processing, so the typed value
   of a node is always untyped, and is represented as a plain string.
@@ -113,7 +105,8 @@ cannot accidentally acquire 2.0 behaviour.
 | `fn:name(…)`, `xsd:date(…)` | A function may have a prefix that is bound to `http://www.w3.org/2005/xpath-functions`, and a constructor one that is bound to the XML Schema namespace. `fn` and `xs` need no `ns` element. |
 
 A step that is an expression runs once for each node on its left, with that node
-as the context item, and `position()` and `last()` count those nodes. When every
+as the context item. The input retains its order and repeated nodes. Both
+`position()` and `last()` count those nodes. When every
 result is a node, the path gives them in document order without duplicates.
 When none is, it gives the values in the order they were made:
 `string-join(line/name(), ',')` and `sum(line/(@qty * @price))`. A mixture is the
@@ -248,7 +241,9 @@ Mixing the two duration types in one operation is a **type error**, for the
 same reason the types are separate. So is any other arithmetic, and `abs()` or
 `round()`, on a date or a duration.
 
-Seconds add, subtract and scale as decimals: `PT0.1S` plus `PT0.2S` equals
+Day-time durations retain decimal seconds through parsing, comparison,
+formatting and arithmetic within the same precision and range as `xs:decimal`.
+For example, `PT0.1S` plus `PT0.2S` equals
 `PT0.3S`.
 
 ## Type operators
@@ -403,7 +398,7 @@ comparison is true.
 
 | Items | `sum()`, `avg()` | `min()`, `max()` |
 |---|---|---|
-| None | `sum()` is 0, `avg()` is empty | Empty |
+| None | `sum()` is the integer 0, `avg()` is empty | Empty |
 | Numbers | A number | A number |
 | Nodes | Cast to `xs:double` | Cast to `xs:double` |
 | Strings | Cast to `xs:double` | As numbers when all are numbers, otherwise as text by code point |
@@ -420,6 +415,9 @@ XPath 2.0 always compares strings as text and refuses to add them up. This crate
 does not tell the untyped result of `data(@n)` from a string, so it reads
 strings that are numbers as numbers: `max(('10', '9'))` is 10, where XPath 2.0
 gives `'9'`.
+
+For exact numbers, `min()` and `max()` preserve the selected item's type.
+A rounding precision above the stored scale leaves an exact number unchanged.
 
 ### Exact decimal arithmetic
 
@@ -709,6 +707,8 @@ under either binding), anchors, `\d \w \s` and their negations, the
 single-character escapes of XML Schema and `\$`, and the general categories of
 Unicode via `\p{…}` and `\P{…}`.
 
+- Outside a character class, `.` excludes carriage return and line feed,
+  unless the `s` flag is set. An escaped dot matches a literal dot.
 - `\s` and `\S` match or exclude only the four XML whitespace characters `#x20`,
   `#x09`, `#x0A`, and `#x0D`.
 - `\w` is every character except punctuation, separators and "other"

@@ -1016,12 +1016,11 @@ impl Generator {
     }
 }
 
-/// Whether two descriptions agree.
-///
-/// A number is compared as one, to 14 digits, because the two divide decimals to
-/// a different number of places. Saxon calls a decimal quotient without a
-/// fraction an integer, which it also is by value.
-fn agree(theirs: &str, ours: &str) -> bool {
+/// Compare integer results exactly, even beyond the range of a double.
+/// The decimal generator uses terminating quotients. Saxon can label a
+/// whole quotient as an integer, but its digits must still match exactly.
+fn agree(expression: &str, theirs: &str, ours: &str) -> bool {
+    let quotient = expression.contains(" div ");
     let (theirs, ours): (Vec<_>, Vec<_>) = (theirs.split('~').collect(), ours.split('~').collect());
     theirs.len() == ours.len()
         && theirs.iter().zip(&ours).all(|(a, b)| {
@@ -1031,16 +1030,39 @@ fn agree(theirs: &str, ours: &str) -> bool {
             let (Some((ta, a)), Some((tb, b))) = (a.split_once(':'), b.split_once(':')) else {
                 return false;
             };
-            let same_type = ta == tb || (ta, tb) == ("integer", "decimal");
-            let exponent = |text: &str| text.contains('E');
-            same_type
-                && ["integer", "decimal", "double"].contains(&tb)
-                && exponent(a) == exponent(b)
+            if quotient && (ta, tb) == ("integer", "decimal") {
+                return a == b;
+            }
+            ta == tb
+                && tb == "double"
+                && a.contains('E') == b.contains('E')
                 && match (a.parse::<f64>(), b.parse::<f64>()) {
                     (Ok(a), Ok(b)) => (a - b).abs() <= a.abs() * 1e-14,
                     _ => false,
                 }
         })
+}
+
+#[test]
+fn exact_results_must_agree() {
+    assert!(!agree(
+        "1 div 2",
+        "integer:9007199254740992",
+        "integer:9007199254740993"
+    ));
+    assert!(!agree("min((2,3.0))", "integer:2", "decimal:2"));
+    assert!(!agree(
+        "0.1 + 0.2",
+        "decimal:0.3",
+        "decimal:0.3000000000000001"
+    ));
+    assert!(!agree(
+        "1 div 2",
+        "decimal:0.5",
+        "decimal:0.5000000000000001"
+    ));
+    assert!(agree("4 div 2", "integer:2", "decimal:2"));
+    assert!(!agree("4 div 2", "integer:2", "decimal:2.0000000000000001"));
 }
 
 /// The type and the string value of each item, or of a node its name too.
@@ -1070,12 +1092,23 @@ fn generate(seed: u64, three: bool) -> String {
         no_context: false,
     };
     let of = generator.any_type();
-    if generator.rng.chance(1, 8) {
+    let expression = if generator.rng.chance(1, 8) {
         generator.path(2)
     } else if generator.rng.chance(1, 2) {
         generator.maybe(of, 2)
     } else {
         generator.one(of, 3)
+    };
+    // Keep the expression for every seed. Boolean probes bypass any type
+    // exception in the descriptor comparison.
+    if seed.is_multiple_of(32) {
+        let n = 9_007_199_254_740_992 + seed % 1000;
+        format!(
+            "(({expression}), min(({n}, {n}.5)) instance of xs:integer, {n} + sum(()) eq {})",
+            n + 1
+        )
+    } else {
+        expression
     }
 }
 
@@ -1174,7 +1207,7 @@ fn generated_expressions_agree_with_saxon() {
                 continue;
             }
             let actual = match ours(expression, binding, &document) {
-                Ok(actual) if agree(expected, &actual) => continue,
+                Ok(actual) if agree(expression, expected, &actual) => continue,
                 Ok(actual) => actual,
                 Err(error) => format!("error {error}"),
             };

@@ -16,7 +16,7 @@ use std::collections::HashSet;
 use super::decimal::{self, Exact};
 use super::functions;
 use super::numeric;
-use super::temporal::{add_months, add_seconds, Duration, DurationKind, Temporal, TemporalKind};
+use super::temporal::{add_months, add_time_parts, Duration, DurationKind, Temporal, TemporalKind};
 use super::types::integer_type_range;
 use super::value::{flatten_into_sequence, format_number, FunctionItem, Item, NumericType, Value};
 use super::version::XPathVersion;
@@ -515,7 +515,7 @@ fn evaluate_simple_map(
 }
 
 /// `E1/E2` where `E2` is not an axis step: evaluates `E2` once for each node of
-/// `E1`, in document order, with that node as the context item.
+/// `E1`, in sequence order, with that node as the context item.
 ///
 /// XPath 2.0 section 3.2: the results are all nodes, and then come in document
 /// order without duplicates, or all atomic values, and then stay in the order
@@ -531,7 +531,6 @@ fn evaluate_path_step(
              {type_name}"
         ))
     })?;
-    let nodes = sort_and_deduplicate(nodes, context.document);
     let nodes = nodes.into_iter().map(Item::Node).collect();
     let results = evaluate_simple_map(Value::Sequence(nodes), right, context)?.into_items();
     let is_node = |item: &Item| matches!(item, Item::Node(_));
@@ -1038,6 +1037,30 @@ fn compare_relational(
     let left = converted_left.as_ref().unwrap_or(left);
     let right = converted_right.as_ref().unwrap_or(right);
 
+    if version.is_v2() && is_text(left) && is_text(right) {
+        // Only the most favourable pair can improve the result. Keep a single
+        // endpoint per side, including for atomized sequences from data().
+        let less = matches!(op, BinaryOp::Less | BinaryOp::LessEqual);
+        let endpoint = |value: &Value, least: bool| {
+            let choose = |a: String, b: String| if least { a.min(b) } else { a.max(b) };
+            match value {
+                Value::NodeSet(nodes) => nodes
+                    .iter()
+                    .map(|&n| document.string_value(n))
+                    .reduce(choose),
+                Value::Sequence(items) => items
+                    .iter()
+                    .map(|item| item.to_xpath_string(document))
+                    .reduce(choose),
+                other => Some(other.to_xpath_string(document)),
+            }
+        };
+        return match (endpoint(left, less), endpoint(right, !less)) {
+            (Some(a), Some(b)) => ordering_satisfies(op, a.cmp(&b)),
+            _ => false,
+        };
+    }
+
     if matches!(left, Value::Sequence(_)) || matches!(right, Value::Sequence(_)) {
         let left_items = left.clone().into_items();
         let right_items = right.clone().into_items();
@@ -1046,25 +1069,6 @@ fn compare_relational(
                 .iter()
                 .any(|b| general_items_relational(op, a, b, document, version))
         });
-    }
-
-    if version.is_v2() && is_text(left) && is_text(right) {
-        let extremes = |value: &Value| -> Option<(String, String)> {
-            let texts: Vec<String> = match value {
-                Value::NodeSet(nodes) => nodes.iter().map(|&n| document.string_value(n)).collect(),
-                other => vec![other.to_xpath_string(document)],
-            };
-            let least = texts.iter().min()?.clone();
-            texts.into_iter().max().map(|greatest| (least, greatest))
-        };
-        // An empty side has no pair to satisfy the comparison.
-        let (Some(left), Some(right)) = (extremes(left), extremes(right)) else {
-            return false;
-        };
-        return match op {
-            BinaryOp::Less | BinaryOp::LessEqual => ordering_satisfies(op, left.0.cmp(&right.1)),
-            _ => ordering_satisfies(op, left.1.cmp(&right.0)),
-        };
     }
 
     // The least and the greatest number of a side, or NaN if it has none:
@@ -1095,7 +1099,12 @@ fn compare_relational(
 
 /// Whether a value is text: a string, or nodes, whose values are untyped.
 fn is_text(value: &Value) -> bool {
-    matches!(value, Value::NodeSet(_) | Value::String(_))
+    match value {
+        Value::Sequence(items) => items
+            .iter()
+            .all(|item| matches!(item, Item::String(_) | Item::Node(_))),
+        _ => matches!(value, Value::NodeSet(_) | Value::String(_)),
+    }
 }
 
 /// `for $v in E return E`: evaluates the body once per item and concatenates.
@@ -1264,7 +1273,8 @@ pub(super) fn scale_duration(
                 if b.to_seconds() == 0.0 {
                     return Err(EvalError::new("FOAR0001: division by a zero duration"));
                 }
-                (a.to_seconds(), b.to_seconds())
+                return decimal::arithmetic(op, duration_seconds(a)?, duration_seconds(b)?)
+                    .map(Exact::into_value);
             }
         };
         return Ok(numeric::exact_digits(op, a, b)
@@ -1272,10 +1282,10 @@ pub(super) fn scale_duration(
     }
 
     // Otherwise one side is a duration and the other must be a number.
-    let (duration, factor) = match (lone_duration(left), lone_duration(right)) {
-        (Some(duration), None) => (duration, right.to_number_in(document, version)),
+    let (duration, operand) = match (lone_duration(left), lone_duration(right)) {
+        (Some(duration), None) => (duration, right),
         // `2 * P1D` is legal; `2 div P1D` is not.
-        (None, Some(duration)) if !divide => (duration, left.to_number_in(document, version)),
+        (None, Some(duration)) if !divide => (duration, left),
         _ => {
             return Err(EvalError::new(format!(
                 "`{}` has no meaning for these operands; a duration may be \
@@ -1285,6 +1295,7 @@ pub(super) fn scale_duration(
         }
     };
 
+    let factor = operand.to_number_in(document, version);
     if !factor.is_finite() {
         return Err(EvalError::new(
             "FODT0002: a duration can only be scaled by a finite number",
@@ -1304,13 +1315,16 @@ pub(super) fn scale_duration(
             Duration::from_months(rounded)
         }
         DurationKind::DayTime => {
-            let scaled = numeric::decimal_digits(op, duration.to_seconds(), factor);
-            if !scaled.is_finite() {
-                return Err(EvalError::new(
-                    "FODT0002: scaled day-time duration is outside the finite range",
-                ));
-            }
-            Duration::from_seconds(scaled)
+            let scale = Exact::of_value(operand)
+                .or_else(|| {
+                    decimal::parse_lexical(&factor.to_string()).map(|value| Exact {
+                        value,
+                        integer: false,
+                    })
+                })
+                .ok_or_else(duration_range)?;
+            let scaled = decimal::arithmetic(op, duration_seconds(duration)?, scale)?;
+            Duration::from_decimal(scaled.value)
         }
     }))
 }
@@ -1318,6 +1332,17 @@ pub(super) fn scale_duration(
 /// Converts a month count to `f64`, refusing one above 2^53 where it would round.
 fn as_f64_i64(value: i64) -> Result<f64, EvalError> {
     numeric::i64_to_f64(value).ok_or_else(month_overflow)
+}
+
+fn duration_range() -> EvalError {
+    EvalError::new("FODT0002: day-time duration is outside the decimal range")
+}
+
+fn duration_seconds(duration: Duration) -> Result<Exact, EvalError> {
+    Ok(Exact {
+        value: duration.decimal_seconds().ok_or_else(duration_range)?,
+        integer: false,
+    })
 }
 
 /// The refusal for date or time arithmetic whose result cannot be represented.
@@ -1814,11 +1839,16 @@ pub(super) fn temporal_arithmetic(
             };
             let delta_minutes = i64::try_from(left_minutes - right_minutes)
                 .ok()
-                .and_then(numeric::i64_to_f64)
+                .filter(|&minutes| numeric::i64_to_f64(minutes).is_some())
                 .ok_or_else(temporal_range)?;
-            let seconds = numeric::decimal_digits(op, left_second, right_second);
-            item(Item::Duration(Duration::from_seconds(
-                numeric::decimal_digits(BinaryOp::Add, delta_minutes * 60.0, seconds),
+            let seconds =
+                numeric::exact_digits(op, left_second, right_second).ok_or_else(temporal_range)?;
+            let whole =
+                rust_decimal::Decimal::from(delta_minutes) * rust_decimal::Decimal::from(60);
+            item(Item::Duration(Duration::from_decimal(
+                whole
+                    .checked_add(seconds.value)
+                    .ok_or_else(temporal_range)?,
             )))
         }
 
@@ -1849,11 +1879,9 @@ pub(super) fn temporal_arithmetic(
                             .ok_or_else(month_overflow)?,
                     )
                 }
-                DurationKind::DayTime => Duration::from_seconds(numeric::decimal_digits(
-                    op,
-                    a.to_seconds(),
-                    b.to_seconds(),
-                )),
+                DurationKind::DayTime => Duration::from_decimal(
+                    decimal::arithmetic(op, duration_seconds(a)?, duration_seconds(b)?)?.value,
+                ),
             }))
         }
 
@@ -1890,8 +1918,13 @@ fn add_duration_to_temporal(
                 .ok_or_else(month_overflow)?;
             add_months(temporal, months).ok_or_else(temporal_range)
         }
-        DurationKind::DayTime => add_seconds(temporal, duration.to_seconds() * f64::from(signed))
-            .ok_or_else(temporal_range),
+        DurationKind::DayTime => {
+            let total = duration_seconds(*duration)?.value * rust_decimal::Decimal::from(signed);
+            let minutes =
+                i64::try_from(total.trunc().mantissa() / 60).map_err(|_| temporal_range())?;
+            let rest = decimal::to_f64(total % rust_decimal::Decimal::from(60));
+            add_time_parts(temporal, minutes, rest).ok_or_else(temporal_range)
+        }
     }
 }
 
@@ -2736,6 +2769,29 @@ fn evaluate_path_or_context_item(
     path: &PathExpr,
     context: &EvalContext<'_>,
 ) -> Result<Value, EvalError> {
+    if path.steps.is_empty() {
+        if let PathStart::Expr(expr, predicates) = &path.start {
+            let value = evaluate(expr, context)?;
+            if let Value::NodeSet(nodes) = value {
+                let mut nodes = sort_and_deduplicate(nodes, context.document);
+                for predicate in predicates {
+                    nodes = filter_by_predicate(nodes, predicate, context)?;
+                }
+                return Ok(Value::NodeSet(nodes));
+            }
+            if !context.version.is_v2() {
+                return Err(EvalError::new(format!(
+                    "a path can only continue from a node-set, but the left side is a {}",
+                    value.type_name()
+                )));
+            }
+            let mut items = value.into_items();
+            for predicate in predicates {
+                items = filter_items_by_predicate(items, predicate, context)?;
+            }
+            return Ok(Value::Sequence(items));
+        }
+    }
     if let Some(item) = &context.context_item {
         match path.start {
             PathStart::Context => {
@@ -2764,29 +2820,6 @@ fn evaluate_path_or_context_item(
              is not all nodes",
             item.type_name()
         )));
-    }
-    if path.steps.is_empty() {
-        if let PathStart::Expr(expr, predicates) = &path.start {
-            let value = evaluate(expr, context)?;
-            if let Value::NodeSet(nodes) = value {
-                let mut nodes = sort_and_deduplicate(nodes, context.document);
-                for predicate in predicates {
-                    nodes = filter_by_predicate(nodes, predicate, context)?;
-                }
-                return Ok(Value::NodeSet(nodes));
-            }
-            if !context.version.is_v2() {
-                return Err(EvalError::new(format!(
-                    "a path can only continue from a node-set, but the left side is a {}",
-                    value.type_name()
-                )));
-            }
-            let mut items = value.into_items();
-            for predicate in predicates {
-                items = filter_items_by_predicate(items, predicate, context)?;
-            }
-            return Ok(Value::Sequence(items));
-        }
     }
     Ok(Value::NodeSet(evaluate_path(path, context)?))
 }
@@ -4310,6 +4343,56 @@ mod tests {
         )
         .with_version(XPathVersion::V2);
         assert!(evaluate(&parse("(1 div 0) to (1 div 0)").unwrap(), &context).is_err());
+    }
+
+    #[test]
+    fn day_time_arithmetic_checks_limits_on_both_operands() {
+        let document = Document::from_str("<r/>").unwrap();
+        let duration = |d| Value::Sequence(vec![Item::Duration(d)]);
+        let huge = duration(Duration::from_seconds(f64::MAX));
+        let one = duration(Duration::from_seconds(1.0));
+        let max = duration(Duration::from_decimal(rust_decimal::Decimal::MAX));
+        let two = Value::Number(2.0, NumericType::Double);
+        for (left, right) in [(&huge, &one), (&one, &huge), (&max, &max)] {
+            assert!(temporal_arithmetic(BinaryOp::Add, left, right, 0).is_err());
+        }
+        for (left, right) in [(&huge, &one), (&one, &huge)] {
+            assert!(
+                scale_duration(BinaryOp::Divide, left, right, &document, XPathVersion::V2).is_err()
+            );
+        }
+        for left in [&huge, &max] {
+            assert!(
+                scale_duration(BinaryOp::Multiply, left, &two, &document, XPathVersion::V2)
+                    .is_err()
+            );
+        }
+        let time = Value::Sequence(vec![Item::Temporal(Temporal::from_utc(
+            TemporalKind::Time,
+            1972,
+            12,
+            31,
+            0,
+            0,
+            f64::NAN,
+        ))]);
+        assert!(temporal_arithmetic(BinaryOp::Subtract, &time, &time, 0).is_err());
+        assert!(temporal_arithmetic(BinaryOp::Add, &time, &huge, 0).is_err());
+        // Public constructors also admit seconds outside the lexical range.
+        let instant = |year, seconds| {
+            Value::Sequence(vec![Item::Temporal(Temporal::from_utc(
+                TemporalKind::DateTime,
+                year,
+                1,
+                1,
+                0,
+                0,
+                seconds,
+            ))])
+        };
+        let far = instant(1_000_000, 7.922_816_251_426_433e28);
+        assert!(temporal_arithmetic(BinaryOp::Subtract, &far, &instant(2000, 0.0), 0).is_err());
+        assert!(numeric::decimal_digits(BinaryOp::Add, f64::NAN, 0.0).is_nan());
     }
 
     #[test]
