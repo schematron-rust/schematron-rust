@@ -41,7 +41,7 @@ Run in rootless Podman (`FROM scratch` static musl image, non-root `65532:65532`
 make container-build
 podman run --rm --network=none --read-only --cap-drop=ALL \
   --security-opt=no-new-privileges --user 65532:65532 \
-  -v "$PWD:/work:ro" localhost/schematron-rust/schematron:0.26.0 \
+  -v "$PWD:/work:ro" localhost/schematron-rust/schematron:0.26.1 \
   -s /work/rules.sch /work/data.xml
 ```
 

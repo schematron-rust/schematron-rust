@@ -1,6 +1,6 @@
 [package]
 name = "schematron-cli"
-version = "0.26.0"
+version = "0.26.1"
 edition = "2021"
 rust-version = "1.98"  # Keep equal to schematron's; see spec/rust-msrv-n-minus-2/.
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
@@ -15,8 +15,8 @@ autotests = false
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
-schematron-core = { version = "0.26.0", path = "../schematron-core", default-features = false }
-schematron-fake = { version = "0.26.0", path = "../schematron-fake" }
+schematron-core = { version = "0.26.1", path = "../schematron-core", default-features = false }
+schematron-fake = { version = "0.26.1", path = "../schematron-fake" }
 
 [dev-dependencies]
 assertables = "10"

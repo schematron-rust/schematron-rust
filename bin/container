@@ -136,6 +136,10 @@ sha256_file() {
   fi
 }
 
+rm_container_dir() {
+  rm -rf "$@" 2>/dev/null || podman unshare rm -rf "$@"
+}
+
 cmd_check_policy() {
   policy_root="$repo_root"
   while [ "$#" -gt 0 ]; do
@@ -340,11 +344,22 @@ cmd_cache() {
     "$repo_root"
 
   echo "==> Vendoring locked Cargo dependencies into .container-cache/vendor"
-  rm -rf "$cache_dir"
+  rm_container_dir "$cache_dir"
   mkdir -p "$cache_dir/vendor"
-  cargo vendor --locked --versioned-dirs \
-    --manifest-path "$repo_root/schematron-cli/Cargo.toml" \
-    "$cache_dir/vendor" >/dev/null
+  if command -v cargo >/dev/null 2>&1; then
+    cargo vendor --locked --versioned-dirs \
+      --manifest-path "$repo_root/schematron-cli/Cargo.toml" \
+      "$cache_dir/vendor" >/dev/null
+  else
+    chmod 0777 "$cache_dir/vendor"
+    podman run --rm \
+      -v "$repo_root:/src:ro" \
+      -v "$cache_dir/vendor:/vendor:rw" \
+      "$toolchain_tag" \
+      cargo vendor --locked --versioned-dirs \
+      --manifest-path /src/schematron-cli/Cargo.toml \
+      /vendor >/dev/null
+  fi
 
   cat > "$cache_dir/cargo-config.toml" <<'EOF'
 [source.crates-io]
@@ -486,7 +501,7 @@ PY
 
   fixtures="$work_root/test-fixtures"
   out_dir="$work_root/test-out"
-  rm -rf "$fixtures" "$out_dir"
+  rm_container_dir "$fixtures" "$out_dir"
   mkdir -p "$fixtures" "$out_dir"
   cp "$repo_root/schematron/examples/invoice.sch" \
      "$repo_root/schematron/examples/invoice-good.xml" \
@@ -558,13 +573,16 @@ PY
     -v "$fixtures:/work:ro" \
     -v "$out_dir:/out:rw" \
     "$image" fake -s /work/invoice.sch --seed 7 -o /out/generated.xml >/dev/null
-  chmod 0644 "$out_dir/generated.xml"
+  if [ ! -s "$out_dir/generated.xml" ]; then
+    echo "error: expected non-empty generated XML at $out_dir/generated.xml" >&2
+    exit 1
+  fi
   run_locked \
     -v "$fixtures:/work:ro" \
     -v "$out_dir:/out:ro" \
     "$image" -s /work/invoice.sch /out/generated.xml >/dev/null
 
-  rm -rf "$fixtures" "$out_dir"
+  rm_container_dir "$fixtures" "$out_dir"
   echo "container smoke tests OK"
 }
 
@@ -601,9 +619,11 @@ cmd_scan() {
 
   report_json="$work_root/trivy-report.json"
   oci_dir="$work_root/trivy-oci-layout"
-  rm -rf "$report_json" "$oci_dir"
-  mkdir -p "$oci_dir"
+  trivy_out="$work_root/trivy-out"
+  rm_container_dir "$report_json" "$oci_dir" "$trivy_out"
+  mkdir -p "$oci_dir" "$trivy_out"
   tar -xf "$archive" -C "$oci_dir"
+  chmod -R a+rX "$oci_dir"
 
   offline_flag=""
   if [ "${CONTAINER_OFFLINE:-0}" = "1" ]; then
@@ -611,7 +631,7 @@ cmd_scan() {
   fi
 
   echo "==> Scanning ${archive} with Trivy (DB repo: ${TRIVY_DB_REPO})"
-  if command -v trivy >/dev/null 2>&1; then
+  if [ "${CONTAINER_HOST_TRIVY:-0}" = "1" ] && command -v trivy >/dev/null 2>&1; then
     # shellcheck disable=SC2086
     trivy image \
       --input "$oci_dir" \
@@ -624,17 +644,17 @@ cmd_scan() {
   else
     trivy_cache="$work_root/trivy-cache"
     mkdir -p "$trivy_cache"
-    chmod 0777 "$trivy_cache"
+    chmod 0777 "$trivy_cache" "$trivy_out"
     chmod 0755 "$work_root" "$oci_dir"
     # shellcheck disable=SC2086
     podman run --rm \
       --read-only \
       --cap-drop=ALL \
       --security-opt=no-new-privileges \
-      --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
+      --tmpfs /tmp:rw,noexec,nosuid,nodev,size=512m \
       -v "$trivy_cache:/cache:rw" \
       -v "$oci_dir:/scan:ro" \
-      -v "$work_root:/out:rw" \
+      -v "$trivy_out:/out:rw" \
       "$TRIVY_IMAGE" \
       image \
       --cache-dir /cache \
@@ -645,8 +665,9 @@ cmd_scan() {
       --scanners vuln \
       --format json \
       --output /out/trivy-report.json
+    cp "$trivy_out/trivy-report.json" "$report_json"
   fi
-  rm -rf "$oci_dir"
+  rm_container_dir "$oci_dir" "$trivy_out"
 
   python3 - "$report_json" "$exceptions_file" <<'PY'
 import datetime
@@ -757,8 +778,34 @@ cmd_release_bundle() {
 
   metadata_json="$work_root/cargo-metadata.json"
   mkdir -p "$work_root"
-  cargo metadata --format-version 1 --locked \
-    --manifest-path "$repo_root/schematron-cli/Cargo.toml" > "$metadata_json"
+  toolchain_tag=$(default_toolchain_tag)
+  if command -v cargo >/dev/null 2>&1; then
+    if [ -d "$cache_dir/vendor" ]; then
+      cargo metadata --format-version 1 --locked --offline \
+        --config "source.crates-io.replace-with='vendored-sources'" \
+        --config "source.vendored-sources.directory='$cache_dir/vendor'" \
+        --manifest-path "$repo_root/schematron-cli/Cargo.toml" > "$metadata_json"
+    else
+      cargo metadata --format-version 1 --locked \
+        --manifest-path "$repo_root/schematron-cli/Cargo.toml" > "$metadata_json"
+    fi
+  else
+    if [ -d "$cache_dir/vendor" ]; then
+      podman run --rm --network=none \
+        -v "$repo_root:/src:ro" \
+        "$toolchain_tag" \
+        cargo metadata --format-version 1 --locked --offline \
+        --config "source.crates-io.replace-with='vendored-sources'" \
+        --config "source.vendored-sources.directory='/src/.container-cache/vendor'" \
+        --manifest-path /src/schematron-cli/Cargo.toml > "$metadata_json"
+    else
+      podman run --rm \
+        -v "$repo_root:/src:ro" \
+        "$toolchain_tag" \
+        cargo metadata --format-version 1 --locked \
+        --manifest-path /src/schematron-cli/Cargo.toml > "$metadata_json"
+    fi
+  fi
 
   python3 - \
     "$repo_root" \
@@ -1203,9 +1250,9 @@ cmd_test_independence() {
   mkdir -p "$work_root"
   cleanup_independence() {
     if [ "${KEEP_CONTAINER_CACHE:-0}" != "1" ]; then
-      rm -rf "$cache_dir"
+      rm_container_dir "$cache_dir"
     fi
-    rm -rf "$work_root/indep-trust" "$work_root/indep-bundle" "$work_root/indep-transfer" "$work_root/test-fixtures" "$work_root/test-out" "$work_root/trivy-oci-layout"
+    rm_container_dir "$work_root/indep-trust" "$work_root/indep-bundle" "$work_root/indep-transfer" "$work_root/test-fixtures" "$work_root/test-out" "$work_root/trivy-oci-layout" "$work_root/trivy-out"
   }
   trap cleanup_independence EXIT HUP INT TERM
 

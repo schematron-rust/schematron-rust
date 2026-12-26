@@ -6,6 +6,15 @@ crate's behavior. The crate's own release notes are
 everything else that is worth a reader noticing, starting from when this file
 was created.
 
+## 2026-12-26
+
+- **`schematron` 0.26.1** ships rootless Podman `FROM scratch` static musl
+  containerization ([`spec/containerization-with-podman/`](spec/containerization-with-podman/index.md))
+  with reproducible online/offline builds, Trivy `Cargo.lock` scanning,
+  CycloneDX 1.5 SBOM, SLSA v1.0 provenance, OpenSSH Ed25519 bundle signing, and
+  ephemeral loopback `zot` OCI registry verification. Validation behavior, the
+  library API, and CLI options are unchanged from `0.26.0`.
+
 ## 2026-12-25
 
 - **`schematron` 0.26.0** fixes checks that could miss repeated nodes,

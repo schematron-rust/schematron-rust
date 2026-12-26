@@ -427,7 +427,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "schematron"
-version = "0.26.0"
+version = "0.26.1"
 dependencies = [
  "schematron-cli",
  "schematron-core",
@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "schematron-cli"
-version = "0.26.0"
+version = "0.26.1"
 dependencies = [
  "clap",
  "schematron-core",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "schematron-core"
-version = "0.26.0"
+version = "0.26.1"
 dependencies = [
  "quick-xml",
  "regex",
@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "schematron-fake"
-version = "0.26.0"
+version = "0.26.1"
 dependencies = [
  "schematron-core",
  "thiserror",
