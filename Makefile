@@ -46,7 +46,7 @@ PREFIX       := $(NAME).github.io
 REMOTE       := pages
 URL          := git@github.com:schematron-rust/schematron-rust.github.io.git
 
-.PHONY: help publish github-pages test-benchmarks test-coverage ci-minimum-supported-rust-version smoke test-changed ci-fast test-ci-local install-hooks
+.PHONY: help publish github-pages test-benchmarks test-coverage ci-minimum-supported-rust-version smoke test-changed ci-fast test-ci-local install-hooks container-build container-test container-scan container-bundle container-test-independence
 
 help:
 	@echo "make smoke         run the fast local CI gate (bin/ci-local --smoke)"
@@ -59,6 +59,11 @@ help:
 	@echo "make test-benchmarks  build and smoke-test the Criterion benchmarks"
 	@echo "make test-coverage  run all Rust tests and require enough coverage of each crate"
 	@echo "make ci-minimum-supported-rust-version  check and test on Rust N-2 (MSRV) and N-1"
+	@echo "make container-build  build the static FROM scratch OCI image with rootless Podman"
+	@echo "make container-test   run locked-down smoke checks against the container image"
+	@echo "make container-scan   scan the OCI archive with Trivy and check Cargo.lock coverage"
+	@echo "make container-bundle export OCI archive, CycloneDX SBOM, and SLSA provenance"
+	@echo "make container-test-independence  run all four Podman independence checks"
 	@echo ""
 	@echo "Add FORCE=1 to overwrite the Pages repo's history (make publish only)."
 
@@ -133,3 +138,18 @@ test-ci-local:
 
 install-hooks:
 	bin/install-hooks
+
+container-build:
+	bin/container build
+
+container-test:
+	bin/container test
+
+container-scan:
+	bin/container scan
+
+container-bundle:
+	bin/container release-bundle
+
+container-test-independence:
+	bin/container test-independence

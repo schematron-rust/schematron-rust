@@ -1,0 +1,47 @@
+name: Container
+
+# Build, test, scan, offline-rebuild, sign, and verify the static FROM scratch
+# OCI image using rootless Podman across both supported Linux architectures.
+# Policy and inventory: spec/containerization-with-podman/
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly rescan of base image and locked Rust dependencies even when source
+    # code has not changed.
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  independence:
+    name: Podman (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, arch: amd64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Ensure Podman and OpenSSH are available
+        run: |
+          if ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install --yes --no-install-recommends podman
+          fi
+          podman --version
+          ssh-keygen -V 2>&1 || true
+
+      - name: Run container policy and independence suite
+        run: bin/container test-independence

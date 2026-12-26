@@ -159,6 +159,7 @@ check_scripts_syntax() {
     "$repo_root/bin/check-release" \
     "$repo_root/bin/ci-changes" \
     "$repo_root/bin/ci-local" \
+    "$repo_root/bin/container" \
     "$repo_root/bin/test-ci-local" \
     "$repo_root/bin/install-hooks" \
     "$repo_root/bin/make-github-pages" \
@@ -186,6 +187,9 @@ PY
 # `set -e` is off inside `if "$@"` (run_step), so failures are returned by hand.
 check_docs_fast() {
   check_scripts_syntax || return 1
+  if [ -f "$repo_root/Containerfile" ] && [ -x "$repo_root/bin/container" ]; then
+    "$repo_root/bin/container" check-policy || return 1
+  fi
   if ! command -v python3 >/dev/null 2>&1; then
     echo "warning: python3 not found; skipping fast Markdown/llms checks" >&2
     return 0

@@ -34,7 +34,7 @@ There is no Cargo workspace, so `cargo nextest` reads this file only when run in
 | `rust` | `schematron/*`, `schematron-core/*`, `schematron-cli/*`, `schematron-fake/*`, `rust-toolchain.toml` |
 | `site` | `schematron-rust.github.io/*` |
 | `scripts` | `bin/*`, `Makefile`, `.githooks/*` |
-| `ci` | `.github/*`, `.gitignore` |
+| `ci` | `.github/*`, `.gitignore`, `Containerfile`, `.containerignore` |
 | `docs` | root `*.md`, `spec/*`, `docs/*`, `llms.txt`, `llms.json`, skill directories, `LICENSES/*` |
 | `other` | any unmatched path |
 
