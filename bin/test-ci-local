@@ -30,7 +30,7 @@ assert_contains() {
   esac
 }
 
-echo "[1/6] Testing bin/ci-changes classification..."
+echo "[1/7] Testing bin/ci-changes classification..."
 out_docs=$(printf 'README.md\nspec/index.md\nllms.txt\nllms.json\n' | "$repo_root/bin/ci-changes" --stdin --format=env)
 assert_contains "$out_docs" "rust=false" "docs-only rust"
 assert_contains "$out_docs" "docs=true" "docs-only docs"
@@ -53,7 +53,7 @@ out_human=$(printf 'spec/index.md\n' | "$repo_root/bin/ci-changes" --stdin --for
 assert_contains "$out_human" "Changed files (1):" "human format header"
 assert_contains "$out_human" "docs=true" "human format flags"
 
-echo "[2/6] Testing bin/ci-local --list and CARGO_NEXTEST=0 fallback..."
+echo "[2/7] Testing bin/ci-local --list and CARGO_NEXTEST=0 fallback..."
 list_smoke=$("$repo_root/bin/ci-local" --smoke --list)
 assert_contains "$list_smoke" "cargo fmt --check" "smoke list fmt"
 assert_contains "$list_smoke" "schematron-cli" "smoke list tool crates"
@@ -78,7 +78,7 @@ if "$repo_root/bin/ci-local" --smoke --fast --list >/dev/null 2>&1; then
   fail "expected conflicting modes (--smoke --fast) to fail"
 fi
 
-echo "[3/6] Testing docs-only zero-Cargo skip in isolated temp repo..."
+echo "[3/7] Testing docs-only zero-Cargo skip in isolated temp repo..."
 docs_repo="$tmpdir/docs-repo"
 docs_fake_bin="$tmpdir/docs-fake-bin"
 mkdir -p "$docs_repo/bin" "$docs_repo/spec/sample" "$docs_fake_bin"
@@ -146,7 +146,7 @@ assert_contains "$(cat "$tmpdir/docs-changed.out")" "0 Cargo invocations" "docs-
   rm bin/test-benchmarks
 )
 
-echo "[4/6] Testing kache/wrapper clean-room sanitization..."
+echo "[4/7] Testing kache/wrapper clean-room sanitization..."
 kache_repo="$tmpdir/kache-repo"
 kache_fake_bin="$tmpdir/kache-fake-bin"
 mkdir -p "$kache_repo/bin" "$kache_repo/schematron-core/src" "$kache_fake_bin"
@@ -194,7 +194,7 @@ if [ "$last_env" != "RUSTC_WRAPPER=kache|RUNNER=kache test-runner" ]; then
   fail "expected CI_KEEP_CACHE=1 to preserve wrappers, got: $last_env"
 fi
 
-echo "[5/6] Testing 3-mirror .githooks/pre-push stamp deduplication..."
+echo "[5/7] Testing 3-mirror .githooks/pre-push stamp deduplication..."
 hook_repo="$tmpdir/hook-repo"
 mkdir -p "$hook_repo/bin" "$hook_repo/.githooks"
 cp "$repo_root/.githooks/pre-push" "$hook_repo/.githooks/pre-push"
@@ -294,7 +294,7 @@ chmod +x "$hook_repo/bin/ci-local"
   [ "$(tail -n 1 "$hook_calls")" = "unset" ] || fail "expected GIT_DIR to be unset for ci-local"
 )
 
-echo "[6/6] Testing bin/check-release..."
+echo "[6/7] Testing bin/check-release..."
 release_repo="$tmpdir/release-repo"
 release_fake_bin="$tmpdir/release-fake-bin"
 mkdir -p "$release_repo" "$release_fake_bin"
@@ -411,5 +411,64 @@ chmod +x "$release_fake_bin/gh"
   chmod +x "$brew_dir/broken/shasum"
   PATH="$brew_dir/broken:$PATH" refuse 1 v1.2.3 "$brew_dir/other" "$brew_dir/dist"
 )
+
+echo "[7/7] Testing bin/container check-policy negative cases..."
+policy_dir="$tmpdir/policy-fixture"
+mkdir -p "$policy_dir/spec/containerization-with-podman"
+cp "$repo_root/Containerfile" "$policy_dir/Containerfile"
+cp "$repo_root/.containerignore" "$policy_dir/.containerignore"
+cp "$repo_root/rust-toolchain.toml" "$policy_dir/rust-toolchain.toml"
+cp "$repo_root/spec/containerization-with-podman/exceptions.json" "$policy_dir/spec/containerization-with-podman/exceptions.json"
+
+"$repo_root/bin/container" check-policy --root "$policy_dir" >/dev/null ||
+  fail "expected baseline check-policy fixture to pass"
+
+expect_policy_fail() {
+  label="$1"
+  needle="$2"
+  shift 2
+  out_err=$("$repo_root/bin/container" check-policy --root "$policy_dir" 2>&1) &&
+    fail "policy negative test '$label' unexpectedly passed"
+  assert_contains "$out_err" "$needle" "policy negative test '$label'"
+  cp "$repo_root/Containerfile" "$policy_dir/Containerfile"
+  cp "$repo_root/.containerignore" "$policy_dir/.containerignore"
+  cp "$repo_root/spec/containerization-with-podman/exceptions.json" "$policy_dir/spec/containerization-with-podman/exceptions.json"
+}
+
+sed 's/@sha256:[0-9a-f]\{64\}//' "$repo_root/Containerfile" > "$policy_dir/Containerfile"
+expect_policy_fail "unpinned base image" "@sha256"
+
+sed 's|registry.fedoraproject.org/fedora:45|docker.io/library/fedora:45|' "$repo_root/Containerfile" > "$policy_dir/Containerfile"
+expect_policy_fail "forbidden docker.io" "docker.io"
+
+printf '\n# probe\nRUN echo https://storage.googleapis.com/example\n' >> "$policy_dir/Containerfile"
+expect_policy_fail "forbidden googleapis.com in RUN" "googleapis.com"
+
+sed 's/ARG RUST_VERSION=1.100.1/ARG RUST_VERSION=1.99.0/' "$repo_root/Containerfile" > "$policy_dir/Containerfile"
+expect_policy_fail "RUST_VERSION mismatch" "rust-toolchain.toml"
+
+sed 's/^FROM scratch AS runtime$/FROM registry.fedoraproject.org\/fedora:45@sha256:d6fed9d867dfa666f09fb8b1a2447b8e80bc63fefd59c6b2e1860232f19605e3 AS runtime/' "$repo_root/Containerfile" > "$policy_dir/Containerfile"
+expect_policy_fail "non-scratch runtime" "FROM scratch"
+
+sed 's/^USER 65532:65532$/USER 0:0/' "$repo_root/Containerfile" > "$policy_dir/Containerfile"
+expect_policy_fail "root runtime user" "65532:65532"
+
+sed 's|^ENTRYPOINT \["/usr/bin/schematron"\]$|ENTRYPOINT /usr/bin/schematron|' "$repo_root/Containerfile" > "$policy_dir/Containerfile"
+expect_policy_fail "shell-form entrypoint" "ENTRYPOINT"
+
+sed 's/--tlsv1.3 //' "$repo_root/Containerfile" > "$policy_dir/Containerfile"
+expect_policy_fail "curl without --tlsv1.3" "--tlsv1.3"
+
+printf '!src/\n' > "$policy_dir/.containerignore"
+expect_policy_fail "missing default-deny ignore" "default-deny"
+
+printf '**\n!schematron-core/\n**/target\n' > "$policy_dir/.containerignore"
+expect_policy_fail "bare crate negation un-ignores target subtree" "subtree"
+
+printf '{"exceptions":[{"id":"CVE-2020-0001","reason":"r","owner":"o","mitigation":"m","expires":"2020-01-01"}]}\n' > "$policy_dir/spec/containerization-with-podman/exceptions.json"
+expect_policy_fail "expired exception" "expired"
+
+printf '{"exceptions":[{"id":"CVE-2099-0001","reason":"r","owner":"o","mitigation":"","expires":"2099-01-01"}]}\n' > "$policy_dir/spec/containerization-with-podman/exceptions.json"
+expect_policy_fail "incomplete exception" "mitigation"
 
 echo "All ci-local self-tests passed."

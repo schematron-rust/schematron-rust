@@ -34,3 +34,15 @@ repeat the run with `--seed`.
 
 The full option list is the
 [command line specification](https://github.com/schematron-rust/schematron-rust/blob/main/schematron/spec/cli/index.md).
+
+Run in rootless Podman (`FROM scratch` static musl image, non-root `65532:65532`):
+
+```sh
+make container-build
+podman run --rm --network=none --read-only --cap-drop=ALL \
+  --security-opt=no-new-privileges --user 65532:65532 \
+  -v "$PWD:/work:ro" localhost/schematron-rust/schematron:0.26.0 \
+  -s /work/rules.sch /work/data.xml
+```
+
+See the [Podman containerization policy](https://github.com/schematron-rust/schematron-rust/blob/main/spec/containerization-with-podman/index.md).

@@ -35,3 +35,4 @@ Run `bin/install-hooks` (or `make install-hooks`) once per clone so `git push` r
 | `bin/test-ci-local` / `make test-ci-local` | Self-tests for `bin/ci-changes`, `bin/ci-local`, and 3-mirror `pre-push` deduplication |
 | `make test-coverage` | Coverage via `bin/test-coverage [CRATE ...]`: exactly 100% of merged source for `schematron-core`, at least 99% of lines for the other three |
 | `make ci-minimum-supported-rust-version` | MSRV (`1.98`) and `N-1` verification |
+| `make container-test-independence` | Rootless Podman build, locked-down checks, Trivy scan, offline `--network=none` rebuild, reproducibility check, signed bundle verification, and loopback `zot` test (`bin/container`) |

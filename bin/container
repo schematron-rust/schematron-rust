@@ -14,6 +14,7 @@ cache_dir="$repo_root/.container-cache"
 
 TRIVY_IMAGE="ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
 TRIVY_DB_REPO="ghcr.io/aquasecurity/trivy-db:2"
+ZOT_IMAGE="ghcr.io/project-zot/zot-minimal:v2.1.15@sha256:346cefc8dd90c6ffe1e714460ba4bb5f867eacae9b40ca87da3c2e7e034ad31a"
 SIGNING_NAMESPACE="schematron-rust.container"
 IMAGE_NAME="localhost/schematron-rust/schematron"
 TOOLCHAIN_NAME="localhost/schematron-rust/toolchain"
@@ -23,17 +24,22 @@ usage() {
 Usage: bin/container <command> [options]
 
 Commands:
-  check-policy
+  check-policy [--root DIR]
       Validate Containerfile, .containerignore, and exceptions.json offline
       (requires no Podman daemon).
   build [--offline] [--tag TAG]
-      Build the static FROM scratch OCI image with rootless Podman.
+      Build the static FROM scratch OCI image with rootless Podman using
+      deterministic --timestamp (SOURCE_DATE_EPOCH or HEAD commit time).
   cache
       Build and retain the pinned toolchain stage and vendored Cargo crates
       under .container-cache/ for offline rebuild verification.
   test [--image IMAGE]
       Verify image metadata, absence of a shell, read-only root filesystem,
       dropped capabilities, resource limits, tmpfs scratch, and durable output.
+  test-registry [--image IMAGE]
+      Start an ephemeral rootless zot OCI registry on loopback 127.0.0.1,
+      push the image, verify Docker-Content-Digest, pull by @sha256 digest,
+      and execute a locked-down --version check.
   scan [--archive PATH | --image IMAGE]
       Scan the OCI archive with Trivy (non-Google DB repo), enforce Cargo.lock
       package coverage, and block unexcepted fixable HIGH/CRITICAL findings.
@@ -64,6 +70,32 @@ read_rust_version() {
 
 read_git_revision() {
   GIT_CONFIG_GLOBAL=/dev/null git -C "$repo_root" rev-parse --short=12 HEAD 2>/dev/null || echo "unknown"
+}
+
+read_source_date_epoch() {
+  if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+    echo "$SOURCE_DATE_EPOCH"
+  else
+    GIT_CONFIG_GLOBAL=/dev/null git -C "$repo_root" log -1 --format=%ct HEAD 2>/dev/null || echo 0
+  fi
+}
+
+oci_archive_digest() {
+  python3 - "$1" <<'PY'
+import json
+import sys
+import tarfile
+
+with tarfile.open(sys.argv[1], "r") as tf:
+    member = tf.extractfile("index.json")
+    if member is None:
+        raise SystemExit(f"error: OCI archive missing index.json: {sys.argv[1]}")
+    doc = json.loads(member.read().decode("utf-8"))
+manifests = doc.get("manifests") or []
+if not manifests or not manifests[0].get("digest", "").startswith("sha256:"):
+    raise SystemExit(f"error: OCI archive missing valid sha256 manifest digest: {sys.argv[1]}")
+print(manifests[0]["digest"])
+PY
 }
 
 detect_arch() {
@@ -105,7 +137,20 @@ sha256_file() {
 }
 
 cmd_check_policy() {
-  python3 - "$repo_root" "$TRIVY_IMAGE" "$TRIVY_DB_REPO" <<'PY'
+  policy_root="$repo_root"
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --root)
+        policy_root="$2"
+        shift 2
+        ;;
+      *)
+        echo "error: unknown check-policy option '$1'" >&2
+        exit 2
+        ;;
+    esac
+  done
+  python3 - "$policy_root" "$TRIVY_IMAGE" "$TRIVY_DB_REPO" "$ZOT_IMAGE" <<'PY'
 import datetime
 import json
 import pathlib
@@ -115,6 +160,7 @@ import sys
 root = pathlib.Path(sys.argv[1])
 trivy_image = sys.argv[2]
 trivy_db_repo = sys.argv[3]
+zot_image = sys.argv[4]
 
 containerfile = root / "Containerfile"
 containerignore = root / ".containerignore"
@@ -153,8 +199,11 @@ forbidden_hosts = (
     "registry-1.docker.io",
     "gcr.io",
     "pkg.dev",
+    "googleapis.com",
     "googleusercontent.com",
     "cloud.google.com",
+    "fulcio.sigstore.dev",
+    "rekor.sigstore.dev",
 )
 
 def check_external_ref(ref: str, label: str):
@@ -166,15 +215,20 @@ def check_external_ref(ref: str, label: str):
             errors.append(f"{label} uses forbidden Docker/Google host '{host}': {ref}")
 
 check_external_ref(trivy_image, "bin/container TRIVY_IMAGE")
+check_external_ref(zot_image, "bin/container ZOT_IMAGE")
 for bad in forbidden_hosts:
     db_host = trivy_db_repo.split("/", 1)[0].split(":", 1)[0].lower()
     if db_host == bad or db_host.endswith("." + bad):
         errors.append(f"bin/container TRIVY_DB_REPO uses forbidden host '{db_host}': {trivy_db_repo}")
 
-for raw_line in cf_text.splitlines():
+for lineno, raw_line in enumerate(cf_text.splitlines(), 1):
     line = raw_line.strip()
     if not line or line.startswith("#"):
         continue
+    lower_line = line.lower()
+    for bad in forbidden_hosts:
+        if bad in lower_line:
+            errors.append(f"Containerfile:{lineno} references forbidden host '{bad}': {line}")
     m_arg = re.match(r"^ARG\s+([A-Z0-9_]+)=(.+)$", line)
     if m_arg:
         key, val = m_arg.group(1), m_arg.group(2).strip()
@@ -211,13 +265,30 @@ if not re.search(r"^USER\s+65532:65532\s*$", cf_text, re.MULTILINE):
 if not re.search(r'^ENTRYPOINT\s+\["/usr/bin/schematron"\]\s*$', cf_text, re.MULTILINE):
     errors.append('Containerfile must set executable-form ENTRYPOINT ["/usr/bin/schematron"]')
 
+non_comment_cf = "\n".join(
+    line for line in cf_text.splitlines() if line.strip() and not line.strip().startswith("#")
+)
+if re.search(r"\bcurl\b", non_comment_cf):
+    if "--tlsv1.3" not in non_comment_cf:
+        errors.append("Containerfile uses curl without enforcing --tlsv1.3")
+    if "sha256sum -c" not in non_comment_cf:
+        errors.append("Containerfile uses curl without verifying downloads via sha256sum -c")
+
 non_comment_ignore = [
     line.strip()
     for line in ci_text.splitlines()
     if line.strip() and not line.strip().startswith("#")
 ]
-if not non_comment_ignore or non_comment_ignore[0] != "*":
-    errors.append(".containerignore must start with a default-deny '*' rule")
+if not non_comment_ignore or non_comment_ignore[0] not in ("*", "**"):
+    errors.append(".containerignore must start with a default-deny '*' or '**' rule")
+if "**/target" not in non_comment_ignore:
+    errors.append(".containerignore must explicitly exclude '**/target'")
+for ignore_line in non_comment_ignore:
+    if re.match(r"^!(schematron|schematron-core|schematron-cli|schematron-fake)/?$", ignore_line):
+        errors.append(
+            f".containerignore must not negate bare crate directory '{ignore_line}' "
+            "(Buildah un-ignores the entire subtree including target/)"
+        )
 
 try:
     exc_data = json.loads(exceptions_path.read_text(encoding="utf-8"))
@@ -271,7 +342,7 @@ cmd_cache() {
   echo "==> Vendoring locked Cargo dependencies into .container-cache/vendor"
   rm -rf "$cache_dir"
   mkdir -p "$cache_dir/vendor"
-  cargo vendor --locked \
+  cargo vendor --locked --versioned-dirs \
     --manifest-path "$repo_root/schematron-cli/Cargo.toml" \
     "$cache_dir/vendor" >/dev/null
 
@@ -309,6 +380,7 @@ cmd_build() {
   version=$(read_version)
   rust_version=$(read_rust_version)
   revision=$(read_git_revision)
+  sde=$(read_source_date_epoch)
   arch=$(detect_arch)
   if [ -z "$tag" ]; then
     tag="${IMAGE_NAME}:${version}-linux-${arch}"
@@ -324,11 +396,12 @@ cmd_build() {
       echo "error: cached toolchain image ${toolchain_tag} missing; run 'bin/container cache' first" >&2
       exit 1
     fi
-    echo "==> Building offline (--no-cache --network=none): ${tag}"
+    echo "==> Building offline (--no-cache --network=none --timestamp=${sde}): ${tag}"
     podman build --format oci \
       --no-cache \
       --network=none \
       --skip-unused-stages \
+      --timestamp "$sde" \
       -f "$containerfile" \
       --build-arg "TOOLCHAIN_IMAGE=${toolchain_tag}" \
       --build-arg "CARGO_OFFLINE=true" \
@@ -338,9 +411,20 @@ cmd_build() {
       -t "$tag" \
       "$repo_root"
   else
-    echo "==> Building image: ${tag}"
+    toolchain_tag="${TOOLCHAIN_NAME}:${rust_version}-linux-${arch}"
+    echo "==> Ensuring cached toolchain stage (without --timestamp churn): ${toolchain_tag}"
     podman build --format oci \
       -f "$containerfile" \
+      --target toolchain \
+      --build-arg "RUST_VERSION=${rust_version}" \
+      -t "$toolchain_tag" \
+      "$repo_root"
+    echo "==> Building image (--skip-unused-stages --timestamp=${sde}): ${tag}"
+    podman build --format oci \
+      --skip-unused-stages \
+      --timestamp "$sde" \
+      -f "$containerfile" \
+      --build-arg "TOOLCHAIN_IMAGE=${toolchain_tag}" \
       --build-arg "RUST_VERSION=${rust_version}" \
       --build-arg "OCI_VERSION=${version}" \
       --build-arg "OCI_REVISION=${revision}" \
@@ -948,7 +1032,7 @@ PY
 cmd_check_digests() {
   cmd_check_policy
   base_ref=$(sed -n 's/^ARG BASE_IMAGE=//p' "$containerfile" | head -n 1)
-  for ref in "$base_ref" "$TRIVY_IMAGE"; do
+  for ref in "$base_ref" "$TRIVY_IMAGE" "$ZOT_IMAGE"; do
     unpinned="${ref%@sha256:*}"
     pinned_digest="${ref#*@}"
     live_digest=$(podman manifest inspect "$unpinned" | python3 -c '
@@ -978,6 +1062,143 @@ cmd_push() {
   podman push --format oci "$src" "docker://${dest}"
 }
 
+cmd_test_registry() {
+  image=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --image)
+        image="$2"
+        shift 2
+        ;;
+      *)
+        echo "error: unknown test-registry option '$1'" >&2
+        exit 2
+        ;;
+    esac
+  done
+  if [ -z "$image" ]; then
+    image=$(default_image_tag)
+  fi
+  version=$(read_version)
+  arch=$(detect_arch)
+
+  # Subshell isolates trap so callers (e.g. test-independence) keep their own trap.
+  (
+    zot_name="schematron-zot-$$"
+    zot_cfg_dir="$work_root/zot-cfg-$$"
+    host_addr=""
+    pushed_ref=""
+    pulled_ref=""
+
+    cleanup_zot() {
+      podman stop -t 2 "$zot_name" >/dev/null 2>&1 || true
+      podman rm -f "$zot_name" >/dev/null 2>&1 || true
+      if [ -n "$pulled_ref" ]; then
+        podman untag "$pulled_ref" >/dev/null 2>&1 || true
+      fi
+      if [ -n "$pushed_ref" ]; then
+        podman untag "$pushed_ref" >/dev/null 2>&1 || true
+      fi
+      rm -rf "$zot_cfg_dir"
+    }
+    trap cleanup_zot EXIT HUP INT TERM
+
+    mkdir -p "$zot_cfg_dir"
+    cat > "$zot_cfg_dir/config.json" <<'EOF'
+{
+  "distSpecVersion": "1.1.1",
+  "storage": { "rootDirectory": "/tmp/zot" },
+  "http": { "address": "0.0.0.0", "port": "5000" },
+  "log": { "level": "warn" }
+}
+EOF
+    chmod 0755 "$zot_cfg_dir"
+    chmod 0644 "$zot_cfg_dir/config.json"
+
+    echo "==> Starting ephemeral rootless zot registry on loopback 127.0.0.1"
+    podman run -d --rm \
+      --name "$zot_name" \
+      --read-only \
+      --cap-drop=ALL \
+      --security-opt=no-new-privileges \
+      --pids-limit=64 \
+      --memory=256m \
+      --cpus=1 \
+      --user 65532:65532 \
+      --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777 \
+      -v "$zot_cfg_dir:/etc/zot:ro" \
+      -p 127.0.0.1::5000 \
+      "$ZOT_IMAGE" >/dev/null
+
+    host_addr=$(podman port "$zot_name" 5000/tcp | head -n 1)
+    case "$host_addr" in
+      127.0.0.1:*) ;;
+      *)
+        echo "error: expected loopback binding 127.0.0.1:PORT, got '$host_addr'" >&2
+        exit 1
+        ;;
+    esac
+
+    python3 - "$host_addr" <<'PY'
+import sys, time, urllib.request
+
+url = f"http://{sys.argv[1]}/v2/"
+deadline = time.time() + 15.0
+last_err = None
+while time.time() < deadline:
+    try:
+        with urllib.request.urlopen(url, timeout=2) as resp:
+            if resp.status == 200:
+                raise SystemExit(0)
+    except Exception as err:
+        last_err = err
+        time.sleep(0.25)
+raise SystemExit(f"error: zot registry did not become ready at {url}: {last_err}")
+PY
+
+    pushed_ref="${host_addr}/schematron-rust/schematron:${version}-linux-${arch}"
+    echo "==> Pushing ${image} -> docker://${pushed_ref}"
+    podman push --tls-verify=false --format oci "$image" "docker://${pushed_ref}"
+
+    reg_digest=$(python3 - "$host_addr" "${version}-linux-${arch}" <<'PY'
+import hashlib, sys, urllib.request
+
+host, tag = sys.argv[1], sys.argv[2]
+req = urllib.request.Request(
+    f"http://{host}/v2/schematron-rust/schematron/manifests/{tag}",
+    headers={"Accept": "application/vnd.oci.image.manifest.v1+json"},
+)
+with urllib.request.urlopen(req, timeout=5) as resp:
+    body = resp.read()
+    hdr = resp.headers.get("Docker-Content-Digest", "").strip()
+computed = "sha256:" + hashlib.sha256(body).hexdigest()
+if hdr and hdr != computed:
+    raise SystemExit(f"error: Docker-Content-Digest mismatch: header={hdr} computed={computed}")
+print(computed)
+PY
+)
+    echo "==> Verified zot manifest digest: ${reg_digest}"
+
+    pulled_ref="${host_addr}/schematron-rust/schematron@${reg_digest}"
+    podman pull --tls-verify=false "docker://${pulled_ref}" >/dev/null
+    ver_out=$(podman run --rm \
+      --network=none \
+      --read-only \
+      --cap-drop=ALL \
+      --security-opt=no-new-privileges \
+      --user 65532:65532 \
+      "$pulled_ref" --version)
+    case "$ver_out" in
+      *"schematron ${version}"*) ;;
+      *)
+        echo "error: unexpected --version from zot-pulled image: $ver_out" >&2
+        exit 1
+        ;;
+    esac
+    echo "zot registry test OK: ${reg_digest}"
+  )
+}
+
 cmd_test_independence() {
   mkdir -p "$work_root"
   cleanup_independence() {
@@ -991,13 +1212,16 @@ cmd_test_independence() {
   echo "==> [1/4] Policy check, clean build, locked-down smoke test, and Trivy scan"
   cmd_check_policy
   cmd_build
-  image=$(default_image_tag)
-  cmd_test --image "$image"
-  CONTAINER_OFFLINE="${CONTAINER_OFFLINE:-0}" cmd_scan --image "$image"
+  primary_image=$(default_image_tag)
+  image_size=$(podman image inspect "$primary_image" --format '{{.Size}}')
+  cmd_test --image "$primary_image"
+  CONTAINER_OFFLINE="${CONTAINER_OFFLINE:-0}" cmd_scan --image "$primary_image"
+  online_archive=$(default_archive_path)
+  online_digest=$(oci_archive_digest "$online_archive")
 
   echo "==> [2/4] Cache toolchain + vendored crates, then rebuild with --no-cache --network=none"
   cmd_cache
-  offline_tag="${image}-offline"
+  offline_tag="${primary_image}-offline"
   cmd_build --offline --tag "$offline_tag"
   cmd_test --image "$offline_tag"
 
@@ -1015,13 +1239,28 @@ cmd_test_independence() {
   cp -R "$bundle_dir" "$transfer_dir"
   cmd_verify_bundle "$transfer_dir" "$trust_dir/allowed_signers" "release@schematron-rust.internal"
 
+  offline_digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image_digest"])' "$transfer_dir/release-manifest.json")
+  reproducible_match=false
+  if [ "$online_digest" = "$offline_digest" ]; then
+    reproducible_match=true
+    echo "==> Reproducible OCI digest match confirmed: ${online_digest}"
+  else
+    echo "error: reproducible digest mismatch: online=${online_digest} offline=${offline_digest}" >&2
+    exit 1
+  fi
+
+  zot_tested=false
+  if podman image exists "$ZOT_IMAGE" || [ "${CONTAINER_OFFLINE:-0}" != "1" ]; then
+    cmd_test_registry --image "$offline_tag"
+    zot_tested=true
+  fi
+
   echo "==> [4/4] Writing independence report"
   arch=$(detect_arch)
   version=$(read_version)
-  image_size=$(podman image inspect "$image" --format '{{.Size}}')
   report_path="$work_root/independence-report.json"
 
-  python3 - "$report_path" "$work_root/trivy-report.json" "$transfer_dir/release-manifest.json" "$version" "$arch" "$image_size" <<'PY'
+  python3 - "$report_path" "$work_root/trivy-report.json" "$transfer_dir/release-manifest.json" "$version" "$arch" "$image_size" "$reproducible_match" "$zot_tested" "$online_digest" <<'PY'
 import datetime
 import json
 import pathlib
@@ -1033,6 +1272,9 @@ manifest = json.loads(pathlib.Path(sys.argv[3]).read_text(encoding="utf-8"))
 version = sys.argv[4]
 arch = sys.argv[5]
 image_size = int(sys.argv[6])
+reproducible_match = sys.argv[7] == "true"
+zot_tested = sys.argv[8] == "true"
+online_digest = sys.argv[9]
 
 cargo_pkgs = set()
 for r in trivy_report.get("Results") or []:
@@ -1042,30 +1284,41 @@ for r in trivy_report.get("Results") or []:
                 cargo_pkgs.add(pkg["Name"])
 
 other_arch = "amd64" if arch == "arm64" else "arm64"
+passed = [
+    "check-policy (zero Docker/Google/Sigstore refs, SHA-256 pinned, FROM scratch, non-root 65532:65532, curl TLS 1.3 + sha256sum, default-deny .containerignore)",
+    "rootless Podman build with static musl ELF verification (no INTERP, no NEEDED)",
+    "locked-down smoke tests (--network=none, --read-only, --cap-drop=ALL, no-new-privileges, pids/mem/cpu limits, no shell, tmpfs, durable mount)",
+    "Trivy scan with non-Google DB repo and verified Cargo.lock coverage",
+    "offline rebuild (--no-cache --network=none) using cached toolchain stage and vendored Cargo crates",
+    "reproducible OCI manifest digest match between online and offline builds (--timestamp)",
+    "OpenSSH Ed25519 signing, isolated transfer, signature + provenance + OCI digest verification, offline load and smoke tests",
+]
+skipped = [
+    f"linux/{other_arch} runtime execution on single-arch local host (covered by dual-arch .github/workflows/container.yml matrix)",
+    "DNS and TLS runtime probes (not applicable: schematron CLI opens no network sockets)",
+]
+if zot_tested:
+    passed.append("self-hosted loopback zot OCI Distribution Spec 1.1.1 push, Docker-Content-Digest verification, pull by @sha256 digest, and locked-down --version check")
+else:
+    skipped.append("loopback zot OCI registry test (zot-minimal image not cached offline)")
+
 summary = {
     "timestamp": datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
     "version": version,
     "host_arch": arch,
     "image_digest": manifest["image_digest"],
+    "online_digest": online_digest,
+    "reproducible_digest_match": reproducible_match,
     "image_size_bytes": image_size,
     "cataloged_cargo_packages": len(cargo_pkgs),
-    "passed_checks": [
-        "check-policy (zero Docker/Google image refs, SHA-256 pinned, FROM scratch, non-root 65532:65532, default-deny .containerignore)",
-        "rootless Podman build with static musl ELF verification (no INTERP, no NEEDED)",
-        "locked-down smoke tests (--network=none, --read-only, --cap-drop=ALL, no-new-privileges, pids/mem/cpu limits, no shell, tmpfs, durable mount)",
-        "Trivy scan with non-Google DB repo and verified Cargo.lock coverage",
-        "offline rebuild (--no-cache --network=none) using cached toolchain stage and vendored Cargo crates",
-        "OpenSSH Ed25519 signing, isolated transfer, signature + provenance + OCI digest verification, offline load and smoke tests",
-    ],
-    "skipped_checks": [
-        f"linux/{other_arch} runtime execution on single-arch local host (covered by dual-arch .github/workflows/container.yml matrix)",
-        "DNS and TLS runtime probes (not applicable: schematron CLI opens no network sockets)",
-    ],
+    "passed_checks": passed,
+    "skipped_checks": skipped,
     "remaining_provider_dependencies": [
         "registry.fedoraproject.org (Fedora 45 builder base image and signed RPMs; replaceable with Debian mmdebstrap or Alpine minirootfs)",
         "static.rust-lang.org (SHA-256 verified rustup-init + Rust toolchain; replaceable with Fedora signed rust/cargo RPMs)",
         "crates.io (Cargo.lock SHA-256 checksummed crates; replaceable offline with cargo vendor)",
         "ghcr.io/aquasecurity/trivy-db:2 (Trivy vulnerability DB override avoiding Google mirror.gcr.io; replaceable with cargo deny check advisories / RustSec)",
+        "ghcr.io/project-zot/zot-minimal:v2.1.15 (self-hosted OCI registry test image; replaceable with any OCI Distribution Spec registry)",
     ],
 }
 report_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
@@ -1086,6 +1339,7 @@ case "$cmd" in
   cache) cmd_cache "$@" ;;
   build) cmd_build "$@" ;;
   test) cmd_test "$@" ;;
+  test-registry) cmd_test_registry "$@" ;;
   scan) cmd_scan "$@" ;;
   release-bundle) cmd_release_bundle "$@" ;;
   verify-bundle) cmd_verify_bundle "$@" ;;
