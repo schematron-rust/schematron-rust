@@ -86,6 +86,7 @@
         { "title": "spec/tests/optimizations/", "url": "spec/tests/optimizations/index.md", "description": "nextest profiles, bin/ci-local, bin/ci-changes, pre-push deduplication, and measured timings." },
         { "title": "spec/agent-skills/", "url": "spec/agent-skills/index.md", "description": "AI agent skills for using or maintaining this project." },
         { "title": "spec/post-quantum-cryptography/", "url": "spec/post-quantum-cryptography/index.md", "description": "Post-quantum cryptography guidance, and the cryptography inventory of every direct dependency." },
+        { "title": "spec/containerization-with-podman/", "url": "spec/containerization-with-podman/index.md", "description": "Rootless Podman containerization policy, Containerfile, and supply-chain inventory." },
         { "title": "Repository AGENTS.md", "url": "AGENTS.md", "description": "Monorepo instructions, local CI gates, and layout pointers." },
         { "title": "AGENTS.md", "url": "schematron/AGENTS.md", "description": "Instructions for AI coding agents working on the crate." },
         { "title": "GitHub issues", "url": "https://github.com/schematron-rust/schematron-rust/issues", "description": "Bug reports and feature requests." }

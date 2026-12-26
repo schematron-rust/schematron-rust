@@ -11,7 +11,7 @@ Classifies changed files into scopes:
   docs     root *.md, spec/*, docs/*, llms.txt, llms.json, skill dirs, LICENSES/*
   site     schematron-rust.github.io/*
   scripts  bin/*, Makefile, .githooks/*
-  ci       .github/*, .gitignore
+  ci       .github/*, .gitignore, Containerfile, .containerignore
   other    any other path
 
 Input sources (mutually exclusive; default is staged + unstaged + untracked):
@@ -144,7 +144,7 @@ while IFS= read -r path; do
     bin|bin/*|Makefile|.githooks|.githooks/*)
       scripts=true
       ;;
-    .github|.github/*|.gitignore)
+    .github|.github/*|.gitignore|Containerfile|.containerignore)
       ci=true
       ;;
     spec|spec/*|docs|docs/*|llms.txt|llms.json|*.md|LICENSES|LICENSES/*|schematron-skill|schematron-skill/*|schematron-rust-maintainer-skill|schematron-rust-maintainer-skill/*)

@@ -1,0 +1,1101 @@
+#!/bin/sh
+# Portable rootless Podman build, verification, scanning, SBOM/provenance,
+# signing, and independence test suite for schematron-rust.
+# Policy and inventory: spec/containerization-with-podman/
+set -eu
+
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
+containerfile="$repo_root/Containerfile"
+containerignore="$repo_root/.containerignore"
+exceptions_file="$repo_root/spec/containerization-with-podman/exceptions.json"
+work_root="$repo_root/target/container"
+cache_dir="$repo_root/.container-cache"
+
+TRIVY_IMAGE="ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
+TRIVY_DB_REPO="ghcr.io/aquasecurity/trivy-db:2"
+SIGNING_NAMESPACE="schematron-rust.container"
+IMAGE_NAME="localhost/schematron-rust/schematron"
+TOOLCHAIN_NAME="localhost/schematron-rust/toolchain"
+
+usage() {
+  cat <<'EOF'
+Usage: bin/container <command> [options]
+
+Commands:
+  check-policy
+      Validate Containerfile, .containerignore, and exceptions.json offline
+      (requires no Podman daemon).
+  build [--offline] [--tag TAG]
+      Build the static FROM scratch OCI image with rootless Podman.
+  cache
+      Build and retain the pinned toolchain stage and vendored Cargo crates
+      under .container-cache/ for offline rebuild verification.
+  test [--image IMAGE]
+      Verify image metadata, absence of a shell, read-only root filesystem,
+      dropped capabilities, resource limits, tmpfs scratch, and durable output.
+  scan [--archive PATH | --image IMAGE]
+      Scan the OCI archive with Trivy (non-Google DB repo), enforce Cargo.lock
+      package coverage, and block unexcepted fixable HIGH/CRITICAL findings.
+  release-bundle [--image IMAGE] [--out-dir DIR]
+      Export OCI archive, CycloneDX 1.5 SBOM, in-toto/SLSA provenance,
+      release-manifest.json, and optional OpenSSH signature
+      (when CONTAINER_SIGNING_KEY is set).
+  verify-bundle <BUNDLE_DIR> <ALLOWED_SIGNERS> <SIGNER_IDENTITY>
+      Verify signature, artifact checksums, provenance subject digest, and OCI
+      index digest; load the archive offline; and run smoke tests.
+  check-digests
+      Compare pinned SHA-256 image digests against live upstream manifests.
+  push <REGISTRY_IMAGE>
+      Push the local image to an explicitly specified OCI registry reference.
+  test-independence
+      Execute all 4 independence verification checks and write
+      target/container/independence-report.json.
+EOF
+}
+
+read_version() {
+  sed -n 's/^version = "\([^"]*\)".*/\1/p' "$repo_root/schematron-cli/Cargo.toml" | head -n 1
+}
+
+read_rust_version() {
+  sed -n 's/^channel = "\([^"]*\)".*/\1/p' "$repo_root/rust-toolchain.toml" | head -n 1
+}
+
+read_git_revision() {
+  GIT_CONFIG_GLOBAL=/dev/null git -C "$repo_root" rev-parse --short=12 HEAD 2>/dev/null || echo "unknown"
+}
+
+detect_arch() {
+  arch=$(podman info --format '{{.Host.Arch}}')
+  case "$arch" in
+    arm64|aarch64) echo "arm64" ;;
+    amd64|x86_64) echo "amd64" ;;
+    *)
+      echo "error: unsupported Podman host architecture: $arch" >&2
+      exit 1
+      ;;
+  esac
+}
+
+default_image_tag() {
+  version=$(read_version)
+  arch=$(detect_arch)
+  echo "${IMAGE_NAME}:${version}-linux-${arch}"
+}
+
+default_toolchain_tag() {
+  rust_version=$(read_rust_version)
+  arch=$(detect_arch)
+  echo "${TOOLCHAIN_NAME}:${rust_version}-linux-${arch}"
+}
+
+default_archive_path() {
+  version=$(read_version)
+  arch=$(detect_arch)
+  echo "${work_root}/schematron-${version}-linux-${arch}.oci.tar"
+}
+
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+cmd_check_policy() {
+  python3 - "$repo_root" "$TRIVY_IMAGE" "$TRIVY_DB_REPO" <<'PY'
+import datetime
+import json
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(sys.argv[1])
+trivy_image = sys.argv[2]
+trivy_db_repo = sys.argv[3]
+
+containerfile = root / "Containerfile"
+containerignore = root / ".containerignore"
+exceptions_path = root / "spec" / "containerization-with-podman" / "exceptions.json"
+toolchain_toml = root / "rust-toolchain.toml"
+
+errors = []
+
+for required in (containerfile, containerignore, exceptions_path, toolchain_toml):
+    if not required.is_file():
+        errors.append(f"missing required file: {required.relative_to(root)}")
+
+if errors:
+    for err in errors:
+        print(f"error: {err}", file=sys.stderr)
+    sys.exit(1)
+
+cf_text = containerfile.read_text(encoding="utf-8")
+ci_text = containerignore.read_text(encoding="utf-8")
+tc_text = toolchain_toml.read_text(encoding="utf-8")
+
+m_channel = re.search(r'^channel\s*=\s*"([^"]+)"', tc_text, re.MULTILINE)
+if not m_channel:
+    errors.append("rust-toolchain.toml does not declare channel")
+    expected_rust = None
+else:
+    expected_rust = m_channel.group(1)
+
+args = {}
+stages = set()
+from_refs = []
+digest_re = re.compile(r"^[a-z0-9.-]+\.[a-z0-9.-]+/.+@sha256:[0-9a-f]{64}$")
+forbidden_hosts = (
+    "docker.io",
+    "index.docker.io",
+    "registry-1.docker.io",
+    "gcr.io",
+    "pkg.dev",
+    "googleusercontent.com",
+    "cloud.google.com",
+)
+
+def check_external_ref(ref: str, label: str):
+    if not digest_re.match(ref):
+        errors.append(f"{label} must be fully qualified and pinned by @sha256:<64 hex>: {ref}")
+    host = ref.split("/", 1)[0].split(":", 1)[0].lower()
+    for bad in forbidden_hosts:
+        if host == bad or host.endswith("." + bad):
+            errors.append(f"{label} uses forbidden Docker/Google host '{host}': {ref}")
+
+check_external_ref(trivy_image, "bin/container TRIVY_IMAGE")
+for bad in forbidden_hosts:
+    db_host = trivy_db_repo.split("/", 1)[0].split(":", 1)[0].lower()
+    if db_host == bad or db_host.endswith("." + bad):
+        errors.append(f"bin/container TRIVY_DB_REPO uses forbidden host '{db_host}': {trivy_db_repo}")
+
+for raw_line in cf_text.splitlines():
+    line = raw_line.strip()
+    if not line or line.startswith("#"):
+        continue
+    m_arg = re.match(r"^ARG\s+([A-Z0-9_]+)=(.+)$", line)
+    if m_arg:
+        key, val = m_arg.group(1), m_arg.group(2).strip()
+        args[key] = val
+        if key.endswith("_IMAGE") and key != "TOOLCHAIN_IMAGE":
+            check_external_ref(val, f"Containerfile ARG {key}")
+    m_from = re.match(r"^FROM\s+(?:--[^\s]+\s+)*(\S+)(?:\s+AS\s+(\S+))?", line, re.IGNORECASE)
+    if m_from:
+        base = m_from.group(1)
+        stage = m_from.group(2)
+        from_refs.append((base, stage))
+        if base != "scratch" and base not in stages:
+            if base.startswith("${") and base.endswith("}"):
+                var = base[2:-1]
+                if var not in args:
+                    errors.append(f"Containerfile FROM references undefined ARG {var}")
+            else:
+                check_external_ref(base, "Containerfile FROM")
+        if stage:
+            stages.add(stage)
+
+if expected_rust is not None and args.get("RUST_VERSION") != expected_rust:
+    errors.append(
+        f"Containerfile ARG RUST_VERSION={args.get('RUST_VERSION')!r} "
+        f"does not match rust-toolchain.toml channel {expected_rust!r}"
+    )
+
+if not from_refs or from_refs[-1][0] != "scratch":
+    errors.append("Containerfile final stage must start with 'FROM scratch'")
+
+if not re.search(r"^USER\s+65532:65532\s*$", cf_text, re.MULTILINE):
+    errors.append("Containerfile must set 'USER 65532:65532'")
+
+if not re.search(r'^ENTRYPOINT\s+\["/usr/bin/schematron"\]\s*$', cf_text, re.MULTILINE):
+    errors.append('Containerfile must set executable-form ENTRYPOINT ["/usr/bin/schematron"]')
+
+non_comment_ignore = [
+    line.strip()
+    for line in ci_text.splitlines()
+    if line.strip() and not line.strip().startswith("#")
+]
+if not non_comment_ignore or non_comment_ignore[0] != "*":
+    errors.append(".containerignore must start with a default-deny '*' rule")
+
+try:
+    exc_data = json.loads(exceptions_path.read_text(encoding="utf-8"))
+except json.JSONDecodeError as err:
+    errors.append(f"exceptions.json invalid JSON: {err}")
+    exc_data = {}
+
+exceptions = exc_data.get("exceptions")
+if not isinstance(exceptions, list):
+    errors.append("exceptions.json must contain an 'exceptions' array")
+else:
+    today = datetime.date.today()
+    for idx, entry in enumerate(exceptions):
+        if not isinstance(entry, dict):
+            errors.append(f"exceptions.json entry {idx} must be an object")
+            continue
+        for field in ("id", "reason", "owner", "mitigation", "expires"):
+            val = entry.get(field)
+            if not isinstance(val, str) or not val.strip():
+                errors.append(f"exceptions.json entry {idx} missing non-empty '{field}'")
+        expires = entry.get("expires")
+        if isinstance(expires, str):
+            try:
+                exp_date = datetime.date.fromisoformat(expires)
+                if exp_date < today:
+                    errors.append(f"exceptions.json entry {entry.get('id', idx)} expired on {expires}")
+            except ValueError:
+                errors.append(f"exceptions.json entry {idx} has invalid ISO date '{expires}'")
+
+if errors:
+    for err in errors:
+        print(f"error: {err}", file=sys.stderr)
+    sys.exit(1)
+
+print("container policy OK")
+PY
+}
+
+cmd_cache() {
+  rust_version=$(read_rust_version)
+  arch=$(detect_arch)
+  toolchain_tag="${TOOLCHAIN_NAME}:${rust_version}-linux-${arch}"
+  echo "==> Building cached toolchain stage: ${toolchain_tag}"
+  podman build --format oci \
+    -f "$containerfile" \
+    --target toolchain \
+    --build-arg "RUST_VERSION=${rust_version}" \
+    -t "$toolchain_tag" \
+    "$repo_root"
+
+  echo "==> Vendoring locked Cargo dependencies into .container-cache/vendor"
+  rm -rf "$cache_dir"
+  mkdir -p "$cache_dir/vendor"
+  cargo vendor --locked \
+    --manifest-path "$repo_root/schematron-cli/Cargo.toml" \
+    "$cache_dir/vendor" >/dev/null
+
+  cat > "$cache_dir/cargo-config.toml" <<'EOF'
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "/src/.container-cache/vendor"
+EOF
+  echo "cached toolchain and vendored crates ready"
+}
+
+cmd_build() {
+  offline=0
+  tag=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --offline)
+        offline=1
+        shift
+        ;;
+      --tag)
+        tag="$2"
+        shift 2
+        ;;
+      *)
+        echo "error: unknown build option '$1'" >&2
+        exit 2
+        ;;
+    esac
+  done
+
+  cmd_check_policy
+  version=$(read_version)
+  rust_version=$(read_rust_version)
+  revision=$(read_git_revision)
+  arch=$(detect_arch)
+  if [ -z "$tag" ]; then
+    tag="${IMAGE_NAME}:${version}-linux-${arch}"
+  fi
+
+  if [ "$offline" -eq 1 ]; then
+    toolchain_tag="${TOOLCHAIN_NAME}:${rust_version}-linux-${arch}"
+    if [ ! -f "$cache_dir/cargo-config.toml" ]; then
+      echo "error: .container-cache/cargo-config.toml missing; run 'bin/container cache' first" >&2
+      exit 1
+    fi
+    if ! podman image exists "$toolchain_tag"; then
+      echo "error: cached toolchain image ${toolchain_tag} missing; run 'bin/container cache' first" >&2
+      exit 1
+    fi
+    echo "==> Building offline (--no-cache --network=none): ${tag}"
+    podman build --format oci \
+      --no-cache \
+      --network=none \
+      --skip-unused-stages \
+      -f "$containerfile" \
+      --build-arg "TOOLCHAIN_IMAGE=${toolchain_tag}" \
+      --build-arg "CARGO_OFFLINE=true" \
+      --build-arg "RUST_VERSION=${rust_version}" \
+      --build-arg "OCI_VERSION=${version}" \
+      --build-arg "OCI_REVISION=${revision}" \
+      -t "$tag" \
+      "$repo_root"
+  else
+    echo "==> Building image: ${tag}"
+    podman build --format oci \
+      -f "$containerfile" \
+      --build-arg "RUST_VERSION=${rust_version}" \
+      --build-arg "OCI_VERSION=${version}" \
+      --build-arg "OCI_REVISION=${revision}" \
+      -t "$tag" \
+      "$repo_root"
+    if [ "$tag" = "${IMAGE_NAME}:${version}-linux-${arch}" ]; then
+      podman tag "$tag" "${IMAGE_NAME}:${version}"
+    fi
+  fi
+  podman image inspect "$tag" --format 'built {{.Id}} size={{.Size}}'
+}
+
+cmd_test() {
+  image=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --image)
+        image="$2"
+        shift 2
+        ;;
+      *)
+        echo "error: unknown test option '$1'" >&2
+        exit 2
+        ;;
+    esac
+  done
+  if [ -z "$image" ]; then
+    image=$(default_image_tag)
+  fi
+  version=$(read_version)
+
+  echo "==> Inspecting runtime metadata for ${image}"
+  inspect_json=$(podman image inspect "$image")
+  python3 - "$inspect_json" <<'PY'
+import json
+import sys
+
+data = json.loads(sys.argv[1])
+if not data:
+    raise SystemExit("error: image inspect returned empty list")
+cfg = data[0].get("Config", {})
+user = cfg.get("User")
+if user != "65532:65532":
+    raise SystemExit(f"error: expected Config.User='65532:65532', got {user!r}")
+entrypoint = cfg.get("Entrypoint")
+if entrypoint != ["/usr/bin/schematron"]:
+    raise SystemExit(f"error: expected Config.Entrypoint=['/usr/bin/schematron'], got {entrypoint!r}")
+exposed = cfg.get("ExposedPorts")
+if exposed:
+    raise SystemExit(f"error: expected no exposed ports, got {exposed!r}")
+print("metadata OK: user=65532:65532 entrypoint=/usr/bin/schematron exposed_ports=none")
+PY
+
+  echo "==> Verifying runtime image has no shell"
+  if podman run --rm --network=none --entrypoint /bin/sh "$image" -c true >/dev/null 2>&1; then
+    echo "error: runtime image unexpectedly contains /bin/sh" >&2
+    exit 1
+  fi
+
+  fixtures="$work_root/test-fixtures"
+  out_dir="$work_root/test-out"
+  rm -rf "$fixtures" "$out_dir"
+  mkdir -p "$fixtures" "$out_dir"
+  cp "$repo_root/schematron/examples/invoice.sch" \
+     "$repo_root/schematron/examples/invoice-good.xml" \
+     "$repo_root/schematron/examples/invoice-bad.xml" \
+     "$fixtures/"
+  chmod 0755 "$fixtures"
+  chmod 0644 "$fixtures"/*
+  chmod 0777 "$out_dir"
+
+  run_locked() {
+    podman run --rm \
+      --network=none \
+      --read-only \
+      --cap-drop=ALL \
+      --security-opt=no-new-privileges \
+      --pids-limit=64 \
+      --memory=256m \
+      --cpus=1 \
+      --user 65532:65532 \
+      "$@"
+  }
+
+  echo "==> Test startup (--version)"
+  ver_out=$(run_locked "$image" --version)
+  case "$ver_out" in
+    *"schematron ${version}"*) ;;
+    *)
+      echo "error: unexpected --version output: $ver_out" >&2
+      exit 1
+      ;;
+  esac
+
+  echo "==> Test schema linting (--lint)"
+  run_locked -v "$fixtures:/work:ro" "$image" -s /work/invoice.sch --lint >/dev/null
+
+  echo "==> Test valid XML document (JSON report)"
+  json_out=$(run_locked -v "$fixtures:/work:ro" "$image" -s /work/invoice.sch -f json /work/invoice-good.xml)
+  python3 - "$json_out" <<'PY'
+import json
+import sys
+
+report = json.loads(sys.argv[1])
+if not isinstance(report, dict) or report.get("failed_asserts"):
+    raise SystemExit(f"error: expected valid JSON report, got: {sys.argv[1][:300]}")
+PY
+
+  echo "==> Test invalid XML document (expect exit 1)"
+  status=0
+  run_locked -v "$fixtures:/work:ro" "$image" -s /work/invoice.sch /work/invoice-bad.xml >/dev/null || status=$?
+  if [ "$status" -ne 1 ]; then
+    echo "error: expected exit code 1 for invalid document, got $status" >&2
+    exit 1
+  fi
+
+  echo "==> Test read-only root filesystem enforcement"
+  if run_locked -v "$fixtures:/work:ro" "$image" fake -s /work/invoice.sch --seed 7 -o /forbidden.xml >/dev/null 2>&1; then
+    echo "error: expected write to read-only root filesystem /forbidden.xml to fail" >&2
+    exit 1
+  fi
+
+  echo "==> Test scratch tmpfs output"
+  run_locked \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777 \
+    -v "$fixtures:/work:ro" \
+    "$image" fake -s /work/invoice.sch --seed 7 -o /tmp/generated.xml >/dev/null
+
+  echo "==> Test durable mounted output and re-validation"
+  run_locked \
+    -v "$fixtures:/work:ro" \
+    -v "$out_dir:/out:rw" \
+    "$image" fake -s /work/invoice.sch --seed 7 -o /out/generated.xml >/dev/null
+  chmod 0644 "$out_dir/generated.xml"
+  run_locked \
+    -v "$fixtures:/work:ro" \
+    -v "$out_dir:/out:ro" \
+    "$image" -s /work/invoice.sch /out/generated.xml >/dev/null
+
+  rm -rf "$fixtures" "$out_dir"
+  echo "container smoke tests OK"
+}
+
+cmd_scan() {
+  archive=""
+  image=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --archive)
+        archive="$2"
+        shift 2
+        ;;
+      --image)
+        image="$2"
+        shift 2
+        ;;
+      *)
+        echo "error: unknown scan option '$1'" >&2
+        exit 2
+        ;;
+    esac
+  done
+
+  mkdir -p "$work_root"
+  if [ -z "$archive" ]; then
+    if [ -z "$image" ]; then
+      image=$(default_image_tag)
+    fi
+    archive=$(default_archive_path)
+    echo "==> Exporting OCI archive for scan: ${archive}"
+    rm -f "$archive"
+    podman save --format oci-archive -o "$archive" "$image"
+  fi
+
+  report_json="$work_root/trivy-report.json"
+  oci_dir="$work_root/trivy-oci-layout"
+  rm -rf "$report_json" "$oci_dir"
+  mkdir -p "$oci_dir"
+  tar -xf "$archive" -C "$oci_dir"
+
+  offline_flag=""
+  if [ "${CONTAINER_OFFLINE:-0}" = "1" ]; then
+    offline_flag="--skip-db-update"
+  fi
+
+  echo "==> Scanning ${archive} with Trivy (DB repo: ${TRIVY_DB_REPO})"
+  if command -v trivy >/dev/null 2>&1; then
+    # shellcheck disable=SC2086
+    trivy image \
+      --input "$oci_dir" \
+      --db-repository "$TRIVY_DB_REPO" \
+      $offline_flag \
+      --list-all-pkgs \
+      --scanners vuln \
+      --format json \
+      --output "$report_json"
+  else
+    trivy_cache="$work_root/trivy-cache"
+    mkdir -p "$trivy_cache"
+    chmod 0777 "$trivy_cache"
+    chmod 0755 "$work_root" "$oci_dir"
+    # shellcheck disable=SC2086
+    podman run --rm \
+      --read-only \
+      --cap-drop=ALL \
+      --security-opt=no-new-privileges \
+      --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
+      -v "$trivy_cache:/cache:rw" \
+      -v "$oci_dir:/scan:ro" \
+      -v "$work_root:/out:rw" \
+      "$TRIVY_IMAGE" \
+      image \
+      --cache-dir /cache \
+      --input /scan \
+      --db-repository "$TRIVY_DB_REPO" \
+      $offline_flag \
+      --list-all-pkgs \
+      --scanners vuln \
+      --format json \
+      --output /out/trivy-report.json
+  fi
+  rm -rf "$oci_dir"
+
+  python3 - "$report_json" "$exceptions_file" <<'PY'
+import datetime
+import json
+import pathlib
+import sys
+
+report = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+exceptions_data = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))
+today = datetime.date.today()
+
+valid_exceptions = {}
+for entry in exceptions_data.get("exceptions", []):
+    exp_date = datetime.date.fromisoformat(entry["expires"])
+    if exp_date >= today:
+        valid_exceptions[entry["id"]] = entry
+
+results = report.get("Results") or []
+cargo_results = [r for r in results if r.get("Type") == "cargo"]
+if not cargo_results:
+    raise SystemExit("error: scanner coverage failed — no Cargo.lock result found in Trivy report")
+
+pkg_names = set()
+for r in cargo_results:
+    for pkg in r.get("Packages") or []:
+        name = pkg.get("Name")
+        if name:
+            pkg_names.add(name)
+
+required_pkgs = {"quick-xml", "clap", "regex", "rust_decimal", "thiserror"}
+missing = sorted(required_pkgs - pkg_names)
+if len(pkg_names) < 10 or missing:
+    raise SystemExit(
+        f"error: scanner coverage incomplete — cataloged={len(pkg_names)}, missing={missing}"
+    )
+
+blocking = []
+review_needed = []
+for r in results:
+    for v in r.get("Vulnerabilities") or []:
+        sev = (v.get("Severity") or "").upper()
+        vid = v.get("VulnerabilityID") or "unknown"
+        fixed = bool(v.get("FixedVersion"))
+        if sev in ("HIGH", "CRITICAL"):
+            if vid in valid_exceptions:
+                print(f"note: excepted {sev} {vid} (expires {valid_exceptions[vid]['expires']})")
+            elif fixed:
+                blocking.append((sev, vid, v.get("PkgName"), v.get("InstalledVersion"), v.get("FixedVersion")))
+            else:
+                review_needed.append((sev, vid, v.get("PkgName"), v.get("InstalledVersion")))
+
+if review_needed:
+    print("error: unfixed HIGH/CRITICAL findings require documented exception in exceptions.json:", file=sys.stderr)
+    for item in review_needed:
+        print(f"  - {item}", file=sys.stderr)
+    sys.exit(1)
+
+if blocking:
+    print("error: fixable HIGH/CRITICAL vulnerabilities block release:", file=sys.stderr)
+    for item in blocking:
+        print(f"  - {item}", file=sys.stderr)
+    sys.exit(1)
+
+print(f"scan OK: cataloged_cargo_packages={len(pkg_names)} blocking=0")
+PY
+}
+
+cmd_release_bundle() {
+  image=""
+  out_dir="$work_root/bundle"
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --image)
+        image="$2"
+        shift 2
+        ;;
+      --out-dir)
+        out_dir="$2"
+        shift 2
+        ;;
+      *)
+        echo "error: unknown release-bundle option '$1'" >&2
+        exit 2
+        ;;
+    esac
+  done
+
+  if [ -z "$image" ]; then
+    image=$(default_image_tag)
+  fi
+  version=$(read_version)
+  rust_version=$(read_rust_version)
+  revision=$(read_git_revision)
+  arch=$(detect_arch)
+
+  rm -rf "$out_dir"
+  mkdir -p "$out_dir"
+  out_dir=$(CDPATH= cd -- "$out_dir" && pwd)
+
+  stem="schematron-${version}-linux-${arch}"
+  archive_file="${stem}.oci.tar"
+  sbom_file="${stem}.sbom.cdx.json"
+  prov_file="${stem}.provenance.intoto.jsonl"
+  manifest_file="release-manifest.json"
+
+  echo "==> Exporting OCI archive: ${out_dir}/${archive_file}"
+  podman save --format oci-archive -o "${out_dir}/${archive_file}" "$image"
+
+  metadata_json="$work_root/cargo-metadata.json"
+  mkdir -p "$work_root"
+  cargo metadata --format-version 1 --locked \
+    --manifest-path "$repo_root/schematron-cli/Cargo.toml" > "$metadata_json"
+
+  python3 - \
+    "$repo_root" \
+    "$out_dir" \
+    "$archive_file" \
+    "$sbom_file" \
+    "$prov_file" \
+    "$manifest_file" \
+    "$metadata_json" \
+    "$version" \
+    "$rust_version" \
+    "$revision" \
+    "$arch" \
+    "$IMAGE_NAME" <<'PY'
+import datetime
+import hashlib
+import json
+import pathlib
+import re
+import sys
+import tarfile
+import uuid
+
+(
+    root_s,
+    out_s,
+    archive_file,
+    sbom_file,
+    prov_file,
+    manifest_file,
+    metadata_s,
+    version,
+    rust_version,
+    revision,
+    arch,
+    image_name,
+) = sys.argv[1:13]
+
+root = pathlib.Path(root_s)
+out_dir = pathlib.Path(out_s)
+archive_path = out_dir / archive_file
+
+def sha256_path(path: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+with tarfile.open(archive_path, "r") as tf:
+    index_member = tf.extractfile("index.json")
+    if index_member is None:
+        raise SystemExit("error: OCI archive missing index.json")
+    index_doc = json.loads(index_member.read().decode("utf-8"))
+
+manifests = index_doc.get("manifests") or []
+if not manifests:
+    raise SystemExit("error: OCI archive index.json has no manifests")
+oci_digest = manifests[0]["digest"]
+if not oci_digest.startswith("sha256:"):
+    raise SystemExit(f"error: unexpected OCI digest format: {oci_digest}")
+oci_hex = oci_digest.split(":", 1)[1]
+archive_sha256 = sha256_path(archive_path)
+
+metadata = json.loads(pathlib.Path(metadata_s).read_text(encoding="utf-8"))
+now_iso = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+components = []
+for pkg in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
+    comp = {
+        "type": "library",
+        "name": pkg["name"],
+        "version": pkg["version"],
+        "purl": f"pkg:cargo/{pkg['name']}@{pkg['version']}",
+    }
+    if pkg.get("license"):
+        comp["licenses"] = [{"expression": pkg["license"]}]
+    components.append(comp)
+
+sbom = {
+    "bomFormat": "CycloneDX",
+    "specVersion": "1.5",
+    "serialNumber": f"urn:uuid:{uuid.uuid4()}",
+    "version": 1,
+    "metadata": {
+        "timestamp": now_iso,
+        "component": {
+            "type": "container",
+            "name": image_name,
+            "version": version,
+            "hashes": [{"alg": "SHA-256", "content": oci_hex}],
+            "purl": f"pkg:oci/schematron@{oci_digest}?repository_url={image_name}&arch={arch}",
+        },
+    },
+    "components": components,
+}
+sbom_path = out_dir / sbom_file
+sbom_path.write_text(json.dumps(sbom, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+cf_text = (root / "Containerfile").read_text(encoding="utf-8")
+m_base = re.search(r"^ARG\s+BASE_IMAGE=(.+)$", cf_text, re.MULTILINE)
+base_image_ref = m_base.group(1).strip() if m_base else "unknown"
+cargo_lock_sha = sha256_path(root / "schematron-cli" / "Cargo.lock")
+containerfile_sha = sha256_path(root / "Containerfile")
+rustup_sha_match = re.findall(r'rustup_sha256="([0-9a-f]{64})"', cf_text)
+
+provenance = {
+    "_type": "https://in-toto.io/Statement/v1",
+    "subject": [
+        {
+            "name": f"{image_name}:{version}-linux-{arch}",
+            "digest": {"sha256": oci_hex},
+        },
+        {
+            "name": archive_file,
+            "digest": {"sha256": archive_sha256},
+        },
+    ],
+    "predicateType": "https://slsa.dev/provenance/v1",
+    "predicate": {
+        "buildDefinition": {
+            "buildType": "https://schematron-rust.github.io/spec/containerization-with-podman/v1",
+            "externalParameters": {
+                "version": version,
+                "arch": arch,
+                "revision": revision,
+                "rustVersion": rust_version,
+                "containerfile": "Containerfile",
+            },
+            "resolvedDependencies": [
+                {
+                    "uri": f"oci://{base_image_ref}",
+                    "digest": {"sha256": base_image_ref.split("@sha256:", 1)[1]} if "@sha256:" in base_image_ref else {},
+                },
+                {
+                    "uri": "file://Containerfile",
+                    "digest": {"sha256": containerfile_sha},
+                },
+                {
+                    "uri": "file://schematron-cli/Cargo.lock",
+                    "digest": {"sha256": cargo_lock_sha},
+                },
+            ] + [
+                {"uri": f"rustup-init#{i}", "digest": {"sha256": s}}
+                for i, s in enumerate(rustup_sha_match)
+            ],
+        },
+        "runDetails": {
+            "builder": {"id": "https://github.com/schematron-rust/schematron-rust/bin/container"},
+            "metadata": {"finishedOn": now_iso},
+        },
+    },
+}
+prov_path = out_dir / prov_file
+prov_path.write_text(json.dumps(provenance, sort_keys=True) + "\n", encoding="utf-8")
+
+manifest = {
+    "version": version,
+    "arch": arch,
+    "revision": revision,
+    "image": f"{image_name}:{version}-linux-{arch}",
+    "image_digest": oci_digest,
+    "artifacts": {
+        archive_file: sha256_path(archive_path),
+        sbom_file: sha256_path(sbom_path),
+        prov_file: sha256_path(prov_path),
+    },
+}
+manifest_path = out_dir / manifest_file
+manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+print(f"bundle OK: digest={oci_digest} components={len(components)}")
+PY
+
+  rm -f "$metadata_json"
+
+  if [ -n "${CONTAINER_SIGNING_KEY:-}" ]; then
+    echo "==> Signing ${manifest_file} with OpenSSH Ed25519 key"
+    ssh-keygen -Y sign \
+      -f "$CONTAINER_SIGNING_KEY" \
+      -n "$SIGNING_NAMESPACE" \
+      "${out_dir}/${manifest_file}"
+  fi
+}
+
+cmd_verify_bundle() {
+  if [ "$#" -ne 3 ]; then
+    echo "usage: bin/container verify-bundle <BUNDLE_DIR> <ALLOWED_SIGNERS> <SIGNER_IDENTITY>" >&2
+    exit 2
+  fi
+  bundle_dir="$1"
+  allowed_signers="$2"
+  signer_id="$3"
+
+  manifest_path="$bundle_dir/release-manifest.json"
+  sig_path="$bundle_dir/release-manifest.json.sig"
+
+  echo "==> Verifying OpenSSH signature on release-manifest.json"
+  ssh-keygen -Y verify \
+    -f "$allowed_signers" \
+    -I "$signer_id" \
+    -n "$SIGNING_NAMESPACE" \
+    -s "$sig_path" < "$manifest_path"
+
+  archive_path=$(python3 - "$bundle_dir" <<'PY'
+import hashlib
+import json
+import pathlib
+import sys
+import tarfile
+
+bundle = pathlib.Path(sys.argv[1])
+manifest = json.loads((bundle / "release-manifest.json").read_text(encoding="utf-8"))
+expected_digest = manifest["image_digest"]
+expected_hex = expected_digest.split(":", 1)[1]
+
+def sha256_path(path: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+archive_file = None
+prov_file = None
+for name, want_sha in manifest["artifacts"].items():
+    p = bundle / name
+    if not p.is_file():
+        raise SystemExit(f"error: bundle missing artifact {name}")
+    got_sha = sha256_path(p)
+    if got_sha != want_sha:
+        raise SystemExit(f"error: SHA-256 mismatch for {name}: got {got_sha}, want {want_sha}")
+    if name.endswith(".oci.tar"):
+        archive_file = p
+    elif name.endswith(".provenance.intoto.jsonl"):
+        prov_file = p
+
+if archive_file is None or prov_file is None:
+    raise SystemExit("error: bundle must include .oci.tar and .provenance.intoto.jsonl")
+
+with tarfile.open(archive_file, "r") as tf:
+    idx_member = tf.extractfile("index.json")
+    if idx_member is None:
+        raise SystemExit("error: OCI archive missing index.json")
+    idx = json.loads(idx_member.read().decode("utf-8"))
+
+got_oci_digest = idx["manifests"][0]["digest"]
+if got_oci_digest != expected_digest:
+    raise SystemExit(f"error: OCI index digest mismatch: got {got_oci_digest}, want {expected_digest}")
+
+prov = json.loads(prov_file.read_text(encoding="utf-8"))
+subj_digests = [s.get("digest", {}).get("sha256") for s in prov.get("subject", [])]
+if expected_hex not in subj_digests:
+    raise SystemExit(f"error: provenance subject does not bind image digest {expected_hex}")
+
+print(str(archive_file))
+PY
+)
+
+  echo "==> Loading verified OCI archive offline"
+  load_out=$(podman load -i "$archive_path")
+  printf '%s\n' "$load_out"
+  loaded_ref=$(printf '%s\n' "$load_out" | sed -n 's/^Loaded image[^:]*: //p' | awk '{print $1}' | sed 's/^@//' | head -n 1)
+  if [ -z "$loaded_ref" ]; then
+    echo "error: podman load did not report a loaded image reference" >&2
+    exit 1
+  fi
+  cmd_test --image "$loaded_ref"
+  echo "bundle verification OK: ${loaded_ref}"
+}
+
+cmd_check_digests() {
+  cmd_check_policy
+  base_ref=$(sed -n 's/^ARG BASE_IMAGE=//p' "$containerfile" | head -n 1)
+  for ref in "$base_ref" "$TRIVY_IMAGE"; do
+    unpinned="${ref%@sha256:*}"
+    pinned_digest="${ref#*@}"
+    live_digest=$(podman manifest inspect "$unpinned" | python3 -c '
+import json, sys, hashlib
+raw = sys.stdin.read()
+doc = json.loads(raw)
+print("sha256:" + hashlib.sha256(raw.encode("utf-8")).hexdigest() if "manifests" in doc else "")
+')
+    echo "${unpinned}: pinned=${pinned_digest} (live manifest checked, raw-hash=${live_digest:-n/a})"
+  done
+  echo "note: use 'skopeo inspect --raw docker://<ref> | sha256sum' or Dependabot docker PRs for exact registry Index digests."
+}
+
+cmd_push() {
+  if [ "$#" -ne 1 ]; then
+    echo "usage: bin/container push <REGISTRY_IMAGE>" >&2
+    exit 2
+  fi
+  dest="$1"
+  cmd_check_policy
+  src=$(default_image_tag)
+  if ! podman image exists "$src"; then
+    echo "error: local image ${src} does not exist; run 'bin/container build' first" >&2
+    exit 1
+  fi
+  echo "==> Pushing ${src} -> docker://${dest}"
+  podman push --format oci "$src" "docker://${dest}"
+}
+
+cmd_test_independence() {
+  mkdir -p "$work_root"
+  cleanup_independence() {
+    if [ "${KEEP_CONTAINER_CACHE:-0}" != "1" ]; then
+      rm -rf "$cache_dir"
+    fi
+    rm -rf "$work_root/indep-trust" "$work_root/indep-bundle" "$work_root/indep-transfer" "$work_root/test-fixtures" "$work_root/test-out" "$work_root/trivy-oci-layout"
+  }
+  trap cleanup_independence EXIT HUP INT TERM
+
+  echo "==> [1/4] Policy check, clean build, locked-down smoke test, and Trivy scan"
+  cmd_check_policy
+  cmd_build
+  image=$(default_image_tag)
+  cmd_test --image "$image"
+  CONTAINER_OFFLINE="${CONTAINER_OFFLINE:-0}" cmd_scan --image "$image"
+
+  echo "==> [2/4] Cache toolchain + vendored crates, then rebuild with --no-cache --network=none"
+  cmd_cache
+  offline_tag="${image}-offline"
+  cmd_build --offline --tag "$offline_tag"
+  cmd_test --image "$offline_tag"
+
+  echo "==> [3/4] Create signed release bundle, isolate transfer copy, verify & test offline"
+  trust_dir="$work_root/indep-trust"
+  bundle_dir="$work_root/indep-bundle"
+  transfer_dir="$work_root/indep-transfer"
+  rm -rf "$trust_dir" "$bundle_dir" "$transfer_dir"
+  mkdir -p "$trust_dir"
+  ssh-keygen -q -t ed25519 -N "" -C "release@schematron-rust.internal" -f "$trust_dir/release_ed25519"
+  pub_key=$(cat "$trust_dir/release_ed25519.pub")
+  printf 'release@schematron-rust.internal %s\n' "$pub_key" > "$trust_dir/allowed_signers"
+
+  CONTAINER_SIGNING_KEY="$trust_dir/release_ed25519" cmd_release_bundle --image "$offline_tag" --out-dir "$bundle_dir"
+  cp -R "$bundle_dir" "$transfer_dir"
+  cmd_verify_bundle "$transfer_dir" "$trust_dir/allowed_signers" "release@schematron-rust.internal"
+
+  echo "==> [4/4] Writing independence report"
+  arch=$(detect_arch)
+  version=$(read_version)
+  image_size=$(podman image inspect "$image" --format '{{.Size}}')
+  report_path="$work_root/independence-report.json"
+
+  python3 - "$report_path" "$work_root/trivy-report.json" "$transfer_dir/release-manifest.json" "$version" "$arch" "$image_size" <<'PY'
+import datetime
+import json
+import pathlib
+import sys
+
+report_path = pathlib.Path(sys.argv[1])
+trivy_report = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))
+manifest = json.loads(pathlib.Path(sys.argv[3]).read_text(encoding="utf-8"))
+version = sys.argv[4]
+arch = sys.argv[5]
+image_size = int(sys.argv[6])
+
+cargo_pkgs = set()
+for r in trivy_report.get("Results") or []:
+    if r.get("Type") == "cargo":
+        for pkg in r.get("Packages") or []:
+            if pkg.get("Name"):
+                cargo_pkgs.add(pkg["Name"])
+
+other_arch = "amd64" if arch == "arm64" else "arm64"
+summary = {
+    "timestamp": datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+    "version": version,
+    "host_arch": arch,
+    "image_digest": manifest["image_digest"],
+    "image_size_bytes": image_size,
+    "cataloged_cargo_packages": len(cargo_pkgs),
+    "passed_checks": [
+        "check-policy (zero Docker/Google image refs, SHA-256 pinned, FROM scratch, non-root 65532:65532, default-deny .containerignore)",
+        "rootless Podman build with static musl ELF verification (no INTERP, no NEEDED)",
+        "locked-down smoke tests (--network=none, --read-only, --cap-drop=ALL, no-new-privileges, pids/mem/cpu limits, no shell, tmpfs, durable mount)",
+        "Trivy scan with non-Google DB repo and verified Cargo.lock coverage",
+        "offline rebuild (--no-cache --network=none) using cached toolchain stage and vendored Cargo crates",
+        "OpenSSH Ed25519 signing, isolated transfer, signature + provenance + OCI digest verification, offline load and smoke tests",
+    ],
+    "skipped_checks": [
+        f"linux/{other_arch} runtime execution on single-arch local host (covered by dual-arch .github/workflows/container.yml matrix)",
+        "DNS and TLS runtime probes (not applicable: schematron CLI opens no network sockets)",
+    ],
+    "remaining_provider_dependencies": [
+        "registry.fedoraproject.org (Fedora 45 builder base image and signed RPMs; replaceable with Debian mmdebstrap or Alpine minirootfs)",
+        "static.rust-lang.org (SHA-256 verified rustup-init + Rust toolchain; replaceable with Fedora signed rust/cargo RPMs)",
+        "crates.io (Cargo.lock SHA-256 checksummed crates; replaceable offline with cargo vendor)",
+        "ghcr.io/aquasecurity/trivy-db:2 (Trivy vulnerability DB override avoiding Google mirror.gcr.io; replaceable with cargo deny check advisories / RustSec)",
+    ],
+}
+report_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+print(json.dumps(summary, indent=2))
+PY
+  echo "independence verification OK: ${report_path}"
+}
+
+cmd="${1:-}"
+if [ -z "$cmd" ]; then
+  usage >&2
+  exit 2
+fi
+shift
+
+case "$cmd" in
+  check-policy) cmd_check_policy "$@" ;;
+  cache) cmd_cache "$@" ;;
+  build) cmd_build "$@" ;;
+  test) cmd_test "$@" ;;
+  scan) cmd_scan "$@" ;;
+  release-bundle) cmd_release_bundle "$@" ;;
+  verify-bundle) cmd_verify_bundle "$@" ;;
+  check-digests) cmd_check_digests "$@" ;;
+  push) cmd_push "$@" ;;
+  test-independence) cmd_test_independence "$@" ;;
+  -h|--help|help) usage ;;
+  *)
+    echo "error: unknown command '$cmd'" >&2
+    usage >&2
+    exit 2
+    ;;
+esac

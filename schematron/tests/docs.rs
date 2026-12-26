@@ -1155,3 +1155,84 @@ fn streaming_table_lists_the_functions_refused_by_the_compiler() {
         );
     }
 }
+
+#[test]
+fn containerfile_and_podman_spec_follow_supply_chain_policy() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    if !root.join("spec/index.md").is_file() {
+        return; // Published crate archives hold one crate.
+    }
+    let read = |path: &str| {
+        fs::read_to_string(root.join(path)).unwrap_or_else(|error| panic!("{path}: {error}"))
+    };
+    for path in [
+        "Containerfile",
+        ".containerignore",
+        "bin/container",
+        "spec/containerization-with-podman/index.md",
+        "spec/containerization-with-podman/inventory.md",
+        "spec/containerization-with-podman/exceptions.json",
+    ] {
+        assert!(root.join(path).is_file(), "missing {path}");
+    }
+
+    let containerfile = read("Containerfile");
+    let inventory = read("spec/containerization-with-podman/inventory.md");
+    let toolchain = read("rust-toolchain.toml");
+    let channel = toolchain
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("channel = \"")
+                .and_then(|rest| rest.strip_suffix('"'))
+        })
+        .expect("rust-toolchain.toml must declare channel");
+
+    assert!(
+        containerfile.contains(&format!("ARG RUST_VERSION={channel}")),
+        "Containerfile ARG RUST_VERSION must match rust-toolchain.toml channel {channel}"
+    );
+    assert!(
+        containerfile.contains("FROM scratch"),
+        "Containerfile must use FROM scratch for the runtime stage"
+    );
+    assert!(
+        containerfile.contains("USER 65532:65532"),
+        "Containerfile must run as non-root UID:GID 65532:65532"
+    );
+    assert!(
+        containerfile.contains("ENTRYPOINT [\"/usr/bin/schematron\"]"),
+        "Containerfile must use executable-form ENTRYPOINT"
+    );
+
+    let mut checked_digests = 0;
+    for raw_line in containerfile.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        for forbidden in ["docker.io", "gcr.io", "pkg.dev"] {
+            assert!(
+                !line.contains(forbidden),
+                "Containerfile references forbidden host {forbidden}: {line}"
+            );
+        }
+        if let Some((_, digest)) = line.split_once("@sha256:") {
+            let hex: String = digest.chars().take_while(char::is_ascii_hexdigit).collect();
+            assert_eq!(
+                hex.len(),
+                64,
+                "Containerfile contains malformed sha256 digest: {line}"
+            );
+            assert!(
+                inventory.contains(&format!("sha256:{hex}")),
+                "inventory.md does not record Containerfile digest sha256:{hex}"
+            );
+            checked_digests += 1;
+        }
+    }
+    assert!(
+        checked_digests > 0,
+        "Containerfile must pin at least one image by @sha256 digest"
+    );
+}

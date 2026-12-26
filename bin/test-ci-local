@@ -43,10 +43,11 @@ assert_contains "$out_site" "site=true" "site-only site"
 out_rust=$(printf 'schematron-core/src/lib.rs\nrust-toolchain.toml\n' | "$repo_root/bin/ci-changes" --stdin --format=env)
 assert_contains "$out_rust" "rust=true" "rust changes"
 
-out_scripts_ci=$(printf 'bin/ci-local\nMakefile\n.githooks/pre-push\n.github/workflows/ci.yml\n' | "$repo_root/bin/ci-changes" --stdin --format=env)
+out_scripts_ci=$(printf 'bin/ci-local\nMakefile\n.githooks/pre-push\n.github/workflows/ci.yml\nContainerfile\n.containerignore\n' | "$repo_root/bin/ci-changes" --stdin --format=env)
 assert_contains "$out_scripts_ci" "scripts=true" "scripts changes"
 assert_contains "$out_scripts_ci" "ci=true" "ci changes"
 assert_contains "$out_scripts_ci" "rust=false" "scripts+ci rust"
+"$repo_root/bin/container" check-policy >/dev/null || fail "bin/container check-policy failed"
 
 out_human=$(printf 'spec/index.md\n' | "$repo_root/bin/ci-changes" --stdin --format=human)
 assert_contains "$out_human" "Changed files (1):" "human format header"

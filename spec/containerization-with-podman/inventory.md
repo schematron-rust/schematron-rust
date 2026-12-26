@@ -1,0 +1,113 @@
+# Containerization supply-chain inventory
+
+The repository-specific inventory for [Containerization with Podman](index.md).
+No cryptographer, security officer, or legal reviewer has audited this document.
+
+## Scope
+
+Only the `schematron` command line binary (`schematron-cli/`) is packaged as an
+OCI container image. The library crates (`schematron/`, `schematron-core/`,
+`schematron-fake/`) are consumed as Rust dependencies, and
+`schematron-rust.github.io/` is a static prerendered website served by static
+file hosting.
+
+The runtime image starts from `FROM scratch` and holds a single statically
+linked `*-unknown-linux-musl` ELF binary verified with `readelf` (no `INTERP`
+program header, no `(NEEDED)` dynamic library entries), license notices,
+`Cargo.lock` for scanner visibility, minimal `/etc/passwd` and `/etc/group`
+records for UID/GID `65532:65532`, and an empty read-only `/work` directory.
+CA certificates and timezone data are omitted because the `schematron` CLI
+opens no network connections and evaluates UTC/explicit offsets without OS
+timezone files.
+
+## Dependency inventory
+
+| Component | Source / Pinned reference | Human version | Purpose | How to replace / Docker or Google flag |
+|---|---|---|---|---|
+| Builder base OS | `registry.fedoraproject.org/fedora:45@sha256:d6fed9d867dfa666f09fb8b1a2447b8e80bc63fefd59c6b2e1860232f19605e3` | Fedora 45 (multi-arch OCI index: `amd64`, `arm64`, `ppc64le`, `s390x`) | Build stage OS and signed RPM packages (`gcc`, `binutils`, `ca-certificates`) | Replace with a minimal Debian filesystem built via `mmdebstrap` or an Alpine minirootfs. No Docker or Google service required. |
+| `rustup-init` | `https://static.rust-lang.org/rustup/archive/1.29.4/<triple>/rustup-init` (SHA-256 `dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13` `x86_64`; `62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125` `aarch64`) | `1.29.4` | Installs pinned Rust compiler and musl target over TLS 1.3 | Replace with Fedora's signed `rust` and `cargo` RPMs plus `musl-gcc`, or a distro-packaged toolchain. |
+| Rust toolchain | `rust-toolchain.toml` (`channel = "1.100.1"`) | `1.100.1` | Compiles `schematron-cli` (`overflow-checks = true`) | Pre-build and cache stage 1 via `bin/container cache` for offline rebuilds. |
+| Rust dependencies | `schematron-cli/Cargo.lock` (`crates.io` SHA-256 checksums) | Locked per `Cargo.lock` | Pure Rust XML, XPath, Schematron, CLI, and generator crates | Mirror or vendor offline with `cargo vendor --locked` (automated by `bin/container cache`). |
+| Vulnerability scanner | `ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36` (or host `trivy` binary) | `0.77.0` | Scans the exported OCI archive and catalogs compiled-in Rust crates from `usr/share/doc/schematron/Cargo.lock` | **Flag:** Trivy's upstream default DB mirror list includes `mirror.gcr.io` (Google). `bin/container scan` overrides this with `--db-repository ghcr.io/aquasecurity/trivy-db:2`. Replace completely with `cargo deny check advisories` (RustSec advisory database) or `grype`. |
+| Vulnerability database | `ghcr.io/aquasecurity/trivy-db:2` | DB schema v2 | Advisory feed for Trivy scans | Use `CONTAINER_OFFLINE=1 bin/container scan` with a pre-fetched DB cache, or `cargo deny check advisories`. |
+| Release signing & identity | OpenSSH Ed25519 (`ssh-keygen -Y sign` / `verify`, namespace `schematron-rust.container`) | Host OpenSSH | Signs `release-manifest.json` with independently controlled keys and verifies against a separate `allowed_signers` file | No Sigstore, Fulcio, Rekor, or Google OIDC dependency. Replaceable with `gpg` or hardware-backed SSH keys. |
+| OCI registry | Self-hosted `zot` (OCI Distribution Spec) or any replaceable OCI registry | Configurable via `bin/container push` | Optional distribution target for verified releases | Portable `.oci.tar` archives plus SBOM, provenance, `release-manifest.json`, and `.sig` restore offline without any registry. |
+| Local and CI automation | `Containerfile`, `.containerignore`, `bin/container` | In-repo | Reproducible build, smoke testing, scanning, bundling, and verification | Pure POSIX shell, Python 3, Podman, and OpenSSH; runnable on any CI provider. |
+
+## Security update ownership and publishing bounds
+
+- **Security updates:** The repository maintainer (see [`MAINTAINERS.md`](../../MAINTAINERS.md)) owns digest updates, Fedora 45 rebuilds, `rustup-init`/Rust version bumps, and triage of `exceptions.json`.
+- **Exception policy:** [`exceptions.json`](exceptions.json) starts empty. Any exception for an unfixed high or critical finding must record `id`, `reason`, `owner`, `mitigation`, and an unexpired ISO date `expires`. `bin/container check-policy` rejects expired or incomplete entries.
+- **Publishing authorization:** [`spec/release-process/index.md`](../release-process/index.md) §3 restricts autonomous publishing to `crates.io` and git `origin`. Pushing container images via `bin/container push` requires explicit maintainer action or an authorized release job.
+
+## Runtime privilege defaults
+
+Every smoke check in `bin/container test` runs under:
+
+- `--network=none`
+- `--read-only`
+- `--cap-drop=ALL`
+- `--security-opt=no-new-privileges`
+- `--pids-limit=64`
+- `--memory=256m`
+- `--cpus=1`
+- `--user 65532:65532`
+- No exposed ports, no shell, no compiler, no package manager, no secrets, and no host engine socket.
+
+When generating fake documents with `schematron fake -o`, mount either a `tmpfs` scratch path (`--tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777`) or an explicit writable output directory (`-v /host/dir:/out:rw`).
+
+## Rebuild and offline verification
+
+```sh
+# 1. Policy check, clean build, locked-down smoke checks, Trivy scan
+bin/container check-policy
+bin/container build
+bin/container test
+bin/container scan
+
+# 2. Cache pinned toolchain + vendored crates and rebuild with --network=none
+bin/container cache
+bin/container build --offline
+bin/container test
+
+# 3. Export signed release bundle and verify offline on another host
+CONTAINER_SIGNING_KEY=/path/to/release_ed25519 bin/container release-bundle --out-dir target/container/bundle
+bin/container verify-bundle target/container/bundle /path/to/allowed_signers release@schematron-rust.internal
+
+# Run all 4 independence checks end-to-end
+bin/container test-independence
+```
+
+## Measured independence verification
+
+Measured `2026-12-26T09:38:21Z` on Apple Silicon (`linux/arm64` via rootless Podman `6.2.1`) by running `bin/container test-independence`:
+
+| Metric | Value |
+|---|---|
+| Version | `0.26.0` |
+| Host architecture | `linux/arm64` |
+| Bundled offline-rebuilt OCI digest | `sha256:dea091aa311a53c1e7c3618dac64613100e994931d2b2d4a7f6dfced82c61f80` |
+| Runtime image size (`FROM scratch`) | `2,762,788` bytes (~2.63 MiB; offline rebuild `2,762,211` bytes) |
+| Trivy cataloged Cargo packages | `78` (`0` blocking high/critical findings) |
+| CycloneDX 1.5 SBOM components | `85` |
+
+Passed checks:
+
+- `check-policy`: zero Docker/Google image references, SHA-256 pinned digests, `FROM scratch` final stage, non-root `65532:65532`, executable-form `ENTRYPOINT`, default-deny `.containerignore`.
+- Rootless Podman build with static musl ELF verification (no `INTERP`, no `(NEEDED)`).
+- Locked-down runtime checks (`--network=none`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=64`, `--memory=256m`, `--cpus=1`, no shell, `--tmpfs` scratch output, durable mounted output and re-validation).
+- Trivy `0.77.0` vulnerability scan using non-Google `--db-repository ghcr.io/aquasecurity/trivy-db:2` with verified `Cargo.lock` coverage.
+- Offline rebuild (`--no-cache --network=none`) from the cached toolchain stage and vendored Cargo crates, isolated from `rust-toolchain.toml`.
+- OpenSSH Ed25519 signing of `release-manifest.json`, isolated transfer copy, signature/checksum/provenance/OCI-digest verification, offline `podman load`, and full runtime checks against the loaded image.
+
+Skipped locally:
+
+- `linux/amd64` runtime execution on the single-architecture workstation (covered by the dual-architecture matrix in `.github/workflows/container.yml`).
+- DNS and TLS runtime probes (not applicable: the `schematron` CLI opens no network sockets).
+
+Remaining provider dependencies:
+
+- `registry.fedoraproject.org` (Fedora 45 builder base image and signed RPMs; replaceable with Debian `mmdebstrap` or Alpine minirootfs).
+- `static.rust-lang.org` (SHA-256 verified `rustup-init` and Rust toolchain; replaceable with Fedora signed `rust`/`cargo` RPMs).
+- `crates.io` (`Cargo.lock` SHA-256 checksummed crates; replaceable offline with `cargo vendor`).
+- `ghcr.io/aquasecurity/trivy-db:2` (Trivy vulnerability DB override avoiding Google `mirror.gcr.io`; replaceable with `cargo deny check advisories` / RustSec).
