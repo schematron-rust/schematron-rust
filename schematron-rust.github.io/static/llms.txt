@@ -29,7 +29,9 @@ winget install schematron                     # winget: Windows
 
 The winget package is waiting for [Microsoft's review](https://github.com/microsoft/winget-pkgs/pull/515173); until
 that is done, use Cargo on Windows. Add the library to a Rust project with
-`cargo add schematron`.
+`cargo add schematron`. Or build the static `FROM scratch` container image with
+rootless Podman (`make container-build`; see
+[spec/containerization-with-podman/](https://github.com/schematron-rust/schematron-rust/blob/main/spec/containerization-with-podman/index.md)).
 
 ## Start here
 

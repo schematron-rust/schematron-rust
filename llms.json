@@ -13,7 +13,8 @@
     "install_cli": "cargo install schematron",
     "install_cli_homebrew": "brew install schematron-rust/tap/schematron",
     "install_cli_winget": "winget install schematron",
-    "install_cli_winget_status": "Waiting for Microsoft's review: https://github.com/microsoft/winget-pkgs/pull/515173. Until that is done, use Cargo on Windows."
+    "install_cli_winget_status": "Waiting for Microsoft's review: https://github.com/microsoft/winget-pkgs/pull/515173. Until that is done, use Cargo on Windows.",
+    "install_cli_podman": "make container-build"
   },
   "sections": [
     {

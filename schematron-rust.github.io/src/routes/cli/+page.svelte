@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Table, ScrollArea, Alert, Separator, CallToAction, SectionHeading, TableHead, TableBody, TableRow, TableTH, TableTD } from '@lilydesignsystem/svelte-headless';
   import CodeBlock from '#lib/CodeBlock.svelte';
-  import { specUrl } from '#lib/site.js';
+  import { REPO, VERSION, specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -64,6 +64,18 @@ winget install schematron`}</code></CodeBlock>
     <a href="https://github.com/microsoft/winget-pkgs/pull/515173">Microsoft's review</a>. Until that
     is done, Windows users can use Cargo or download a zip from the
     <a href="https://github.com/schematron-rust/schematron-rust/releases/latest">latest release</a>.
+  </p>
+
+  <CodeBlock label="Build and run with rootless Podman"><code>{`# Rootless Podman (static FROM scratch image, non-root 65532:65532)
+make container-build
+podman run --rm --network=none --read-only --cap-drop=ALL \\
+  --security-opt=no-new-privileges --user 65532:65532 \\
+  -v "$PWD:/work:ro" localhost/schematron-rust/schematron:${VERSION} \\
+  -s /work/rules.sch /work/data.xml`}</code></CodeBlock>
+  <p>
+    See the
+    <a href={REPO + '/blob/main/spec/containerization-with-podman/index.md'}>Podman containerization policy</a>
+    for offline rebuilds, Trivy scanning, SBOM and SLSA provenance generation, and OpenSSH bundle verification.
   </p>
 
   <CodeBlock label="Synopsis"><code>{`schematron [OPTIONS] --schema <SCHEMA> [DOCUMENT]...

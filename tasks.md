@@ -1,6 +1,6 @@
 # Production readiness tasks
 
-## Next, in priority order (2026-12-25)
+## Next, in priority order (2026-12-26)
 
 1. [ ] **G08** Decide whether to make `SvrlOptions` and `TextOptions`
    `#[non_exhaustive]` before 1.0. The builders are ready. This breaks
@@ -8,6 +8,53 @@
    breaking release if adopted.
 2. [ ] **Publish from CI with OIDC** remains subject to the
    [all-forges requirement](spec/trusted-publishing/index.md).
+3. [ ] **Container registry destination and signing key custody.** Choose the
+   production replaceable OCI registry (for example a self-hosted `zot` instance
+   or forge OCI registry), provision a maintainer-controlled OpenSSH Ed25519
+   signing key outside the repository and a public `allowed_signers` location,
+   add that key to the
+   [cryptography inventory](spec/post-quantum-cryptography/inventory.md), and
+   decide whether [release bounds](spec/release-process/index.md) widen beyond
+   `crates.io` and git `origin` to cover `bin/container push`.
+4. [ ] **Multi-architecture OCI image index and release bundle publishing.**
+   Once a registry and signing key exist, combine the per-architecture
+   `linux/amd64` and `linux/arm64` images into a signed multi-architecture OCI
+   image index (`podman manifest create` / `push`) and attach the portable
+   `.oci.tar`, CycloneDX SBOM, SLSA provenance, `release-manifest.json`, and
+   `.sig` bundles to tagged releases.
+5. [ ] **Evaluate signed distro musl packages or an `mmdebstrap` builder rootfs.**
+   Re-check whether Fedora packages signed static musl standard-library RPMs
+   (removing the `static.rust-lang.org` `rustup-init` download from Stage 1) or
+   maintain a documented `mmdebstrap` minimal Debian builder recipe as a drop-in
+   Stage 1 replacement.
+
+## Containerization with Podman (2026-12-26)
+
+See [`spec/containerization-with-podman/`](spec/containerization-with-podman/index.md)
+and its [supply-chain inventory](spec/containerization-with-podman/inventory.md).
+
+- [x] **Rootless `FROM scratch` static musl image.** Added `Containerfile`
+  (Fedora 45 pinned by SHA-256 digest, SHA-256 verified `rustup-init`, static
+  `*-unknown-linux-musl` binary verified with `readelf` for no `INTERP` and no
+  `(NEEDED)`, non-root `65532:65532`, executable-form `ENTRYPOINT`) and a
+  default-deny `.containerignore` with explicit `**/target` exclusion.
+- [x] **Portable tooling and policy enforcement.** Added `bin/container`
+  (`check-policy`, `cache`, `build`, `test`, `test-registry`, `scan`,
+  `release-bundle`, `verify-bundle`, `check-digests`, `push`,
+  `test-independence`), Makefile targets, `docs.rs` digest/policy audit,
+  negative policy self-tests in `bin/test-ci-local`, and dual-arch
+  `.github/workflows/container.yml` + `.github/dependabot.yml`.
+- [x] **Reproducible offline rebuilds and loopback `zot` verification.** Enabled
+  deterministic `--timestamp` builds with `cargo vendor --versioned-dirs` and
+  `--remap-path-prefix`, Trivy `Cargo.lock` scanning via non-Google
+  `ghcr.io/aquasecurity/trivy-db:2`, CycloneDX 1.5 SBOM and SLSA v1.0
+  provenance generation, OpenSSH Ed25519 bundle signing/verification, and
+  ephemeral loopback `zot` OCI Distribution Spec `1.1.1` push/pull-by-digest
+  verification.
+- [x] **Native Linux rootless user-namespace compatibility.** Fixed
+  subordinate-UID `chmod`/`rm` handling in `bin/container` so
+  `ubuntu-latest` and `ubuntu-24.04-arm` runners pass cleanly, and forced the
+  pinned Trivy container image by default.
 
 ## Audit 2026-12-25
 
@@ -119,8 +166,8 @@ fails without the change, the specification matches the code, and the
 
 - [ ] Whether to refuse a malformed `DOCTYPE` rather than skip it.
 - [ ] Whether `--max-failures 0` and an unknown `--phase` exit 2 rather than 3.
-- [ ] Whether an agent's release authorization covers the Homebrew tap and the
-  website repository.
+- [ ] Whether an agent's release authorization covers the Homebrew tap, the
+  website repository, and pushing signed container images to an OCI registry.
 
 ## Command line and fake data crates (2026-12-21)
 

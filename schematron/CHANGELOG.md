@@ -3,6 +3,19 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## 0.26.1 - 2026-12-26
+
+Validation behavior, the library API, and CLI options are unchanged from
+0.26.0.
+
+- Added rootless Podman `FROM scratch` static musl container packaging
+  (`Containerfile`, `.containerignore`, `bin/container`, reproducible
+  online/offline builds, Trivy `Cargo.lock` scanning, CycloneDX 1.5 SBOM,
+  SLSA v1.0 provenance, OpenSSH Ed25519 signing, and loopback `zot` OCI
+  registry verification) with native Linux rootless user-namespace fixes.
+- Updated repository documentation, agent skills, `llms.txt`/`llms.json`, and
+  the companion website for Podman container usage and `0.26.1`.
+
 ## 0.26.0 - 2026-12-25
 
 These fixes can change validation results under `xslt2` and `xslt3`.

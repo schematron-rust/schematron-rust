@@ -83,15 +83,15 @@ bin/container test-independence
 
 ## Measured independence verification
 
-Measured `2026-12-26T11:37:32Z` on Apple Silicon (`linux/arm64` via rootless Podman `6.2.1`) by running `bin/container test-independence`:
+Measured `2026-12-26T12:01:06Z` on Apple Silicon (`linux/arm64` via rootless Podman `6.2.1`) by running `bin/container test-independence`:
 
 | Metric | Value |
 |---|---|
-| Version | `0.26.0` |
+| Version | `0.26.1` |
 | Host architecture | `linux/arm64` |
-| Reproducible OCI manifest digest | `sha256:bde2c2d40b1f7243216f441619c243c565ac70ee1062eefa52a9a4dabd888e1b` |
+| Reproducible OCI manifest digest | `sha256:8a31d4060b57d1be9baf962d4ae8c3809fdda792eb5ae1962df70e8a1be21ca6` |
 | Reproducible online/offline OCI digest match | `true` (`--timestamp`, `cargo vendor --versioned-dirs`, `--remap-path-prefix`) |
-| Runtime image size (`FROM scratch`) | `2,762,806` bytes (~2.63 MiB) |
+| Runtime image size (`FROM scratch`) | `2,762,244` bytes (~2.63 MiB) |
 | Trivy cataloged Cargo packages | `78` (`0` blocking high/critical findings) |
 | CycloneDX 1.5 SBOM components | `85` |
 
