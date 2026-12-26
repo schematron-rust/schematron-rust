@@ -27,6 +27,20 @@
    (removing the `static.rust-lang.org` `rustup-init` download from Stage 1) or
    maintain a documented `mmdebstrap` minimal Debian builder recipe as a drop-in
    Stage 1 replacement.
+6. [ ] **Finish winget onboarding once Microsoft merges the initial package review.**
+   Submissions are open for 0.23.0
+   ([`microsoft/winget-pkgs#515173`](https://github.com/microsoft/winget-pkgs/pull/515173)),
+   0.26.0
+   ([`microsoft/winget-pkgs#517372`](https://github.com/microsoft/winget-pkgs/pull/517372)),
+   and 0.26.1
+   ([`microsoft/winget-pkgs#518228`](https://github.com/microsoft/winget-pkgs/pull/518228)).
+   Once Microsoft merges the package into `winget-pkgs`, close any superseded
+   older open submissions, remove the "waiting for Microsoft's review" note from
+   `README.md`, `schematron/README.md`, `schematron-cli/README.md`,
+   `schematron-skill/SKILL.md`, `llms.txt` and `llms.json` (both root and
+   `schematron-rust.github.io/static/` copies), and
+   `schematron-rust.github.io/src/routes/cli/+page.svelte`, and republish the
+   website (`make publish`).
 
 ## Containerization with Podman (2026-12-26)
 
@@ -167,7 +181,8 @@ fails without the change, the specification matches the code, and the
 - [ ] Whether to refuse a malformed `DOCTYPE` rather than skip it.
 - [ ] Whether `--max-failures 0` and an unknown `--phase` exit 2 rather than 3.
 - [ ] Whether an agent's release authorization covers the Homebrew tap, the
-  website repository, and pushing signed container images to an OCI registry.
+  website repository, opening pull requests to `microsoft/winget-pkgs`, and
+  pushing signed container images to an OCI registry.
 
 ## Command line and fake data crates (2026-12-21)
 
@@ -177,13 +192,18 @@ fails without the change, the specification matches the code, and the
 - [x] **Homebrew.** `brew install schematron-rust/tap/schematron`, from the
   formula `bin/homebrew-formula` writes. It installs the binaries that the
   release workflow attaches to each GitHub release, from bottles attached to the
-  tap repository's releases, so it needs no developer tools.
+  tap repository's releases, so it needs no developer tools. `0.26.1` bottles
+  are published on `schematron-rust/homebrew-tap` (`schematron-0.26.1`).
 - [ ] **winget package.** The release workflow builds Windows binaries, and
   `bin/winget-manifest` writes the manifest. `winget install` works once
-  [`microsoft/winget-pkgs#515173`](https://github.com/microsoft/winget-pkgs/pull/515173)
-  is merged. Then remove the note that says it is waiting from the install
-  directions: the three READMEs, the skill, `llms.txt` and `llms.json` (two
-  copies each) and the website's command line page.
+  Microsoft merges one of the open initial package submissions:
+  [`#515173`](https://github.com/microsoft/winget-pkgs/pull/515173) (`0.23.0`),
+  [`#517372`](https://github.com/microsoft/winget-pkgs/pull/517372) (`0.26.0`),
+  or [`#518228`](https://github.com/microsoft/winget-pkgs/pull/518228) (`0.26.1`).
+  Then close any superseded older open submissions and remove the note that says
+  it is waiting from the install directions: the three READMEs, the skill,
+  `llms.txt` and `llms.json` (two copies each) and the website's command line
+  page.
 - [ ] **Debian package (deferred 2026-12-22 at the maintainer's request).** `bin/build-deb` and `bin/apt-repo` work (tested on
   Debian 12, arm64; not yet amd64). `apt install schematron` needs a hosted
   repository and a signing key, both the maintainer's to choose; users add the
