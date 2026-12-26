@@ -27,6 +27,17 @@ After `brew tap schematron-rust/tap` and
 `brew trust --formula schematron-rust/tap/schematron`, plain
 `brew install schematron` works too.
 
+Or build and run the static `FROM scratch` container image with rootless Podman
+(see [`spec/containerization-with-podman/`](spec/containerization-with-podman/index.md)):
+
+```sh
+make container-build
+podman run --rm --network=none --read-only --cap-drop=ALL \
+  --security-opt=no-new-privileges --user 65532:65532 \
+  -v "$PWD:/work:ro" localhost/schematron-rust/schematron:0.26.0 \
+  -s /work/rules.sch /work/data.xml
+```
+
 ## Layout
 
 | Path | What it is |

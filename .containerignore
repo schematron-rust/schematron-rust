@@ -1,43 +1,42 @@
-# Default-deny build context so local target/ caches, node_modules/, .git/,
-# credentials, .env*, and signing keys cannot enter image layers or build cache.
-*
+# Default-deny all paths at all depths (Buildah/Docker patternmatcher syntax).
+# Note: do NOT add bare `!schematron-core/` directory lines, which in Buildah
+# un-ignore the entire subtree including multi-gigabyte `target/` directories.
+**
 
 !LICENSE.md
-!LICENSES/
 !LICENSES/**
 
-!schematron-core/
 !schematron-core/Cargo.toml
 !schematron-core/Cargo.lock
 !schematron-core/README.md
-!schematron-core/src/
 !schematron-core/src/**
-!schematron-core/benches/
 !schematron-core/benches/**
-!schematron-core/tests/
 !schematron-core/tests/main.rs
 
-!schematron-fake/
 !schematron-fake/Cargo.toml
 !schematron-fake/Cargo.lock
 !schematron-fake/README.md
-!schematron-fake/src/
 !schematron-fake/src/**
 
-!schematron-cli/
 !schematron-cli/Cargo.toml
 !schematron-cli/Cargo.lock
 !schematron-cli/README.md
-!schematron-cli/LICENSES/
 !schematron-cli/LICENSES/**
-!schematron-cli/src/
 !schematron-cli/src/**
-!schematron-cli/tests/
 !schematron-cli/tests/main.rs
 
 # Optional offline crate cache populated by `bin/container cache` for
 # airgapped (`--network=none`) rebuild verification.
-!.container-cache/
 !.container-cache/cargo-config.toml
-!.container-cache/vendor/
 !.container-cache/vendor/**
+
+# Defense-in-depth exclusions (last matching rule wins).
+**/target
+**/target/**
+**/node_modules
+**/node_modules/**
+.git
+.git/**
+**/.env*
+**/*.pem
+**/*.key

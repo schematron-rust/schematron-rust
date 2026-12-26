@@ -184,6 +184,18 @@ schematron -s rules.sch --verbose data.xml # which rules actually fired
 
 Full option list, including `schematron fake`: [spec/cli/](spec/cli/index.md).
 
+Rootless Podman (`FROM scratch` static musl image, non-root `65532:65532`):
+
+```sh
+make container-build
+podman run --rm --network=none --read-only --cap-drop=ALL \
+  --security-opt=no-new-privileges --user 65532:65532 \
+  -v "$PWD:/work:ro" localhost/schematron-rust/schematron:0.26.0 \
+  -s /work/rules.sch /work/data.xml
+```
+
+See the [Podman containerization policy](https://github.com/schematron-rust/schematron-rust/blob/main/spec/containerization-with-podman/index.md).
+
 ---
 
 ## The one rule to internalise

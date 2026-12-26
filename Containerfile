@@ -68,6 +68,10 @@ WORKDIR /src
 COPY . /src
 
 RUN set -eux; \
+    if [ -e /src/.git ] || [ -e /src/schematron-core/target ] || [ -e /src/schematron-cli/target ]; then \
+        echo "error: .containerignore leaked .git or target/ into build context" >&2; \
+        exit 1; \
+    fi; \
     arch="$(uname -m)"; \
     case "${arch}" in \
         x86_64) musl_target="x86_64-unknown-linux-musl" ;; \
@@ -75,12 +79,25 @@ RUN set -eux; \
         *) echo "unsupported architecture: ${arch}" >&2; exit 1 ;; \
     esac; \
     offline_flag=""; \
+    remap_flags="--remap-path-prefix=/src=/build"; \
     if [ "${CARGO_OFFLINE}" = "true" ]; then \
         mkdir -p /src/.cargo; \
         cp /src/.container-cache/cargo-config.toml /src/.cargo/config.toml; \
         offline_flag="--offline"; \
+        remap_flags="${remap_flags} --remap-path-prefix=/src/.container-cache/vendor=/cargo-src"; \
+    else \
+        RUSTUP_TOOLCHAIN="${RUST_VERSION}" \
+            cargo fetch --locked \
+            --manifest-path schematron-cli/Cargo.toml \
+            --target "${musl_target}"; \
+        for reg_dir in /usr/local/cargo/registry/src/*; do \
+            if [ -d "${reg_dir}" ]; then \
+                remap_flags="${remap_flags} --remap-path-prefix=${reg_dir}=/cargo-src"; \
+            fi; \
+        done; \
     fi; \
-    CARGO_PROFILE_RELEASE_STRIP=symbols \
+    RUSTFLAGS="${remap_flags}" \
+        CARGO_PROFILE_RELEASE_STRIP=symbols \
         RUSTUP_TOOLCHAIN="${RUST_VERSION}" \
         cargo build --release --locked ${offline_flag} \
         --manifest-path schematron-cli/Cargo.toml \

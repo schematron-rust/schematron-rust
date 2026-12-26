@@ -1235,4 +1235,27 @@ fn containerfile_and_podman_spec_follow_supply_chain_policy() {
         checked_digests > 0,
         "Containerfile must pin at least one image by @sha256 digest"
     );
+
+    let container_script = read("bin/container");
+    let mut checked_script_digests = 0;
+    for raw_line in container_script.lines() {
+        let line = raw_line.trim();
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Some((_, digest)) = line.split_once("@sha256:") {
+            let hex: String = digest.chars().take_while(char::is_ascii_hexdigit).collect();
+            if hex.len() == 64 {
+                assert!(
+                    inventory.contains(&format!("sha256:{hex}")),
+                    "inventory.md does not record bin/container digest sha256:{hex}"
+                );
+                checked_script_digests += 1;
+            }
+        }
+    }
+    assert!(
+        checked_script_digests >= 2,
+        "bin/container must pin Trivy and zot images by @sha256 digest"
+    );
 }

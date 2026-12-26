@@ -31,7 +31,7 @@ timezone files.
 | Vulnerability scanner | `ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36` (or host `trivy` binary) | `0.77.0` | Scans the exported OCI archive and catalogs compiled-in Rust crates from `usr/share/doc/schematron/Cargo.lock` | **Flag:** Trivy's upstream default DB mirror list includes `mirror.gcr.io` (Google). `bin/container scan` overrides this with `--db-repository ghcr.io/aquasecurity/trivy-db:2`. Replace completely with `cargo deny check advisories` (RustSec advisory database) or `grype`. |
 | Vulnerability database | `ghcr.io/aquasecurity/trivy-db:2` | DB schema v2 | Advisory feed for Trivy scans | Use `CONTAINER_OFFLINE=1 bin/container scan` with a pre-fetched DB cache, or `cargo deny check advisories`. |
 | Release signing & identity | OpenSSH Ed25519 (`ssh-keygen -Y sign` / `verify`, namespace `schematron-rust.container`) | Host OpenSSH | Signs `release-manifest.json` with independently controlled keys and verifies against a separate `allowed_signers` file | No Sigstore, Fulcio, Rekor, or Google OIDC dependency. Replaceable with `gpg` or hardware-backed SSH keys. |
-| OCI registry | Self-hosted `zot` (OCI Distribution Spec) or any replaceable OCI registry | Configurable via `bin/container push` | Optional distribution target for verified releases | Portable `.oci.tar` archives plus SBOM, provenance, `release-manifest.json`, and `.sig` restore offline without any registry. |
+| OCI registry | `ghcr.io/project-zot/zot-minimal:v2.1.15@sha256:346cefc8dd90c6ffe1e714460ba4bb5f867eacae9b40ca87da3c2e7e034ad31a` (self-hosted `zot`, OCI Distribution Spec `1.1.1`) or any replaceable OCI registry | `v2.1.15` | Optional distribution target for verified releases and loopback push/pull-by-digest testing via `bin/container test-registry` | Portable `.oci.tar` archives plus SBOM, provenance, `release-manifest.json`, and `.sig` restore offline without any registry. |
 | Local and CI automation | `Containerfile`, `.containerignore`, `bin/container` | In-repo | Reproducible build, smoke testing, scanning, bundling, and verification | Pure POSIX shell, Python 3, Podman, and OpenSSH; runnable on any CI provider. |
 
 ## Security update ownership and publishing bounds
@@ -59,7 +59,7 @@ When generating fake documents with `schematron fake -o`, mount either a `tmpfs`
 ## Rebuild and offline verification
 
 ```sh
-# 1. Policy check, clean build, locked-down smoke checks, Trivy scan
+# 1. Policy check, deterministic build (--timestamp / SOURCE_DATE_EPOCH), locked-down checks, Trivy scan
 bin/container check-policy
 bin/container build
 bin/container test
@@ -70,35 +70,40 @@ bin/container cache
 bin/container build --offline
 bin/container test
 
-# 3. Export signed release bundle and verify offline on another host
+# 3. Verify push and pull-by-digest against an ephemeral loopback zot registry
+bin/container test-registry
+
+# 4. Export signed release bundle and verify offline on another host
 CONTAINER_SIGNING_KEY=/path/to/release_ed25519 bin/container release-bundle --out-dir target/container/bundle
 bin/container verify-bundle target/container/bundle /path/to/allowed_signers release@schematron-rust.internal
 
-# Run all 4 independence checks end-to-end
+# Run all independence checks end-to-end (including digest reproducibility and loopback zot)
 bin/container test-independence
 ```
 
 ## Measured independence verification
 
-Measured `2026-12-26T09:38:21Z` on Apple Silicon (`linux/arm64` via rootless Podman `6.2.1`) by running `bin/container test-independence`:
+Measured `2026-12-26T11:37:32Z` on Apple Silicon (`linux/arm64` via rootless Podman `6.2.1`) by running `bin/container test-independence`:
 
 | Metric | Value |
 |---|---|
 | Version | `0.26.0` |
 | Host architecture | `linux/arm64` |
-| Bundled offline-rebuilt OCI digest | `sha256:dea091aa311a53c1e7c3618dac64613100e994931d2b2d4a7f6dfced82c61f80` |
-| Runtime image size (`FROM scratch`) | `2,762,788` bytes (~2.63 MiB; offline rebuild `2,762,211` bytes) |
+| Reproducible OCI manifest digest | `sha256:bde2c2d40b1f7243216f441619c243c565ac70ee1062eefa52a9a4dabd888e1b` |
+| Reproducible online/offline OCI digest match | `true` (`--timestamp`, `cargo vendor --versioned-dirs`, `--remap-path-prefix`) |
+| Runtime image size (`FROM scratch`) | `2,762,806` bytes (~2.63 MiB) |
 | Trivy cataloged Cargo packages | `78` (`0` blocking high/critical findings) |
 | CycloneDX 1.5 SBOM components | `85` |
 
 Passed checks:
 
-- `check-policy`: zero Docker/Google image references, SHA-256 pinned digests, `FROM scratch` final stage, non-root `65532:65532`, executable-form `ENTRYPOINT`, default-deny `.containerignore`.
-- Rootless Podman build with static musl ELF verification (no `INTERP`, no `(NEEDED)`).
+- `check-policy`: zero Docker/Google/Sigstore image references across all non-comment lines, SHA-256 pinned digests, `FROM scratch` final stage, non-root `65532:65532`, executable-form `ENTRYPOINT`, `curl` TLS 1.3 + `sha256sum -c`, default-deny `**` `.containerignore` with explicit `**/target` exclusion and no bare crate-directory negations.
+- Rootless Podman build with build-context leak check (no `.git` or `target/`) and static musl ELF verification (no `INTERP`, no `(NEEDED)`).
 - Locked-down runtime checks (`--network=none`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=64`, `--memory=256m`, `--cpus=1`, no shell, `--tmpfs` scratch output, durable mounted output and re-validation).
 - Trivy `0.77.0` vulnerability scan using non-Google `--db-repository ghcr.io/aquasecurity/trivy-db:2` with verified `Cargo.lock` coverage.
-- Offline rebuild (`--no-cache --network=none`) from the cached toolchain stage and vendored Cargo crates, isolated from `rust-toolchain.toml`.
+- Offline rebuild (`--no-cache --network=none --timestamp`) from the cached toolchain stage and versioned vendored Cargo crates, isolated from `rust-toolchain.toml`, producing a byte-identical OCI manifest digest matching the online build.
 - OpenSSH Ed25519 signing of `release-manifest.json`, isolated transfer copy, signature/checksum/provenance/OCI-digest verification, offline `podman load`, and full runtime checks against the loaded image.
+- Self-hosted loopback `zot` (`v2.1.15`, OCI Distribution Spec `1.1.1`) push, `Docker-Content-Digest` verification, pull by immutable `@sha256` digest, and locked-down `--version` execution.
 
 Skipped locally:
 
@@ -111,3 +116,4 @@ Remaining provider dependencies:
 - `static.rust-lang.org` (SHA-256 verified `rustup-init` and Rust toolchain; replaceable with Fedora signed `rust`/`cargo` RPMs).
 - `crates.io` (`Cargo.lock` SHA-256 checksummed crates; replaceable offline with `cargo vendor`).
 - `ghcr.io/aquasecurity/trivy-db:2` (Trivy vulnerability DB override avoiding Google `mirror.gcr.io`; replaceable with `cargo deny check advisories` / RustSec).
+- `ghcr.io/project-zot/zot-minimal:v2.1.15` (self-hosted OCI registry test image; replaceable with any OCI Distribution Spec registry).
