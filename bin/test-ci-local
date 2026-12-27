@@ -243,7 +243,10 @@ chmod +x "$hook_repo/bin/ci-local"
   [ "$call_count" = "2" ] || fail "expected CI_PRE_PUSH_NO_CACHE=1 to run again, got $call_count"
 
   # CI_PRE_PUSH_MODE=off skips execution.
-  printf '%s\n' "$push_line" | CI_PRE_PUSH_MODE=off CI_PRE_PUSH_NO_CACHE=1 ./.githooks/pre-push origin "git@github.com:schematron-rust/schematron-rust.git" >/dev/null
+  # The disabled hook exits without reading stdin. A pipe races that exit.
+  CI_PRE_PUSH_MODE=off CI_PRE_PUSH_NO_CACHE=1 ./.githooks/pre-push origin "git@github.com:schematron-rust/schematron-rust.git" >/dev/null <<EOF
+$push_line
+EOF
   call_count=$(wc -l < "$hook_calls" | tr -d ' ')
   [ "$call_count" = "2" ] || fail "expected CI_PRE_PUSH_MODE=off to skip, got $call_count"
 

@@ -255,13 +255,13 @@ fn naming_an_unknown_phase_is_an_error() {
     ))
     .unwrap();
     let document = Document::from_str("<a/>").unwrap();
-    let error = schema
-        .validate_with(
-            &document,
-            &ValidateOptions::new().with_phase(PhaseSelection::Named("nope".into())),
-        )
-        .unwrap_err();
+    let options = ValidateOptions::new().with_phase(PhaseSelection::Named("nope".into()));
+    let error = schema.validate_with(&document, &options).unwrap_err();
     assert_contains!(error.to_string(), "unknown phase");
+    let indexed_error = schema
+        .validate_with_pattern_indices(&document, &options)
+        .unwrap_err();
+    assert_eq!(indexed_error.to_string(), error.to_string());
 }
 
 #[test]

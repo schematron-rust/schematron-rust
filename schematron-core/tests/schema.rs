@@ -504,6 +504,12 @@ fn annotation_expressions_are_compiled_at_every_scope() {
             "{result:?}"
         );
     }
+    // Both elements are allowed in a title, but a name cannot contain markup.
+    let nested = "<title><name><emph/></name></title>";
+    for result in [schema(nested, "", "", ""), schema("", "", nested, "")] {
+        let message = result.unwrap_err().to_string();
+        assert_contains!(message, "<emph> is not allowed inside <name>");
+    }
     let title = r#"<title><emph>hello</emph><span><name path="."/></span></title>"#;
     let compiled = schema(
         title,
