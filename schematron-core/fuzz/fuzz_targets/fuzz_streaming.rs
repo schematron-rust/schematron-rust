@@ -1,6 +1,6 @@
 //! Fuzz streaming validation against ordinary validation.
 //!
-//! Two properties under test, for **any** pair of inputs:
+//! Three properties under test, for **any** pair of inputs:
 //!
 //! 1. `Schema::validate_streaming` terminates and returns `Ok` or `Err`,
 //!    never a panic and never a hang — the same bar `fuzz_validate` holds
@@ -41,7 +41,14 @@ fuzz_target!(|input: Input<'_>| {
         return;
     };
 
-    let options = ValidateOptions::new().with_max_failures(1_000);
+    // Both evaluations must see the same clock. A failure cap would rule
+    // out every schema with more than one active pattern.
+    let options = ValidateOptions::new().with_current_time(0.0);
+    let options = if schema.patterns().len() == 1 {
+        options.with_max_failures(1_000)
+    } else {
+        options
+    };
 
     let Ok(streamed) = schema.validate_streaming(input.document.as_bytes(), &options) else {
         return;
@@ -67,24 +74,9 @@ fuzz_target!(|input: Input<'_>| {
         return;
     };
 
-    // Reduce each report to what must match: kind, location, and message,
-    // in the order findings occurred — the same comparison
-    // `tests/streaming.rs`'s `assert_streaming_matches_full` makes by hand.
-    let reduce = |report: &schematron_core::Report| -> Vec<String> {
-        report
-            .patterns
-            .iter()
-            .flat_map(|pattern| &pattern.rules)
-            .flat_map(|rule| &rule.assertions)
-            .map(|a| format!("{:?} {} {}", a.kind, a.location, a.text))
-            .collect()
-    };
-
     assert_eq!(
-        reduce(&streamed),
-        reduce(&full),
-        "streaming and full validation disagreed\nschema: {:?}\ndocument: {:?}",
-        input.schema,
-        input.document,
+        streamed, full,
+        "schema: {:?}, document: {:?}",
+        input.schema, input.document
     );
 });

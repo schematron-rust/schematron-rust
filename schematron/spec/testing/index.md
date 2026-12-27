@@ -299,7 +299,7 @@ Each target also checks an invariant beyond "did not crash":
 - `fuzz_validate` asserts that SVRL this crate emits is XML this crate can
   read back.
 - `fuzz_streaming` re-validates the same input through `Schema::validate_with`
-  and asserts the two reports agree, item for item — the property
+  with a shared clock and no failure cap for multiple patterns. It compares complete reports — the property
   `tests/streaming.rs` states by hand, fuzzed instead of enumerated. When
   streaming accepts a document, it also asserts that `Document::from_bytes`
   accepts it, unless the whole document exceeds the namespace node cap that
@@ -437,19 +437,11 @@ Two of these earn their keep specifically:
   finding. Fixing it — by precomputing sibling positions and subtree ranges,
   see [xml/](../xml/index.md) — made the 10 000-element case fourteen times faster
   and restored linear scaling.
-- **`bench_streaming` measures throughput, not memory** — criterion has no
-  way to, so `--stream`'s actual point (bounded memory, see
-  [streaming/](../streaming/index.md)) was checked separately, and the first
-  check was misleading in a way worth recording. Resident set alone
-  (`/usr/bin/time -l`) crept up with record count for streaming too — 10 000
-  records held 8.3 MB, one million held 282 MB — which looked like the
-  design wasn't actually bounded. A custom global allocator counting bytes
-  actually **live** when `validate_streaming` returned settled it: identical
-  at 10 000, 100 000, and 1 000 000 records. The resident-set creep is the
-  system allocator retaining freed pages from many small alloc/free cycles
-  rather than returning them to the OS — ordinary behavior under this
-  access pattern, not a leak — and exactly why a memory claim here means
-  "live bytes, counted directly," not "resident set, read off a monitor."
+- **`bench_streaming` measures end-to-end throughput.** Both arms parse
+  identical UTF-8 bytes inside the timer and disable fired-rule retention.
+  Neither times schema compilation. Streaming retains the wrapper and one
+  direct child subtree. Findings and, by default, fired rules accumulate in
+  the report. Measure peak memory separately with those settings recorded.
 
 Indicative numbers on an M-series laptop:
 

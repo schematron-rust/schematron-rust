@@ -32,9 +32,10 @@ let report = schema.validate_streaming(file, &ValidateOptions::new())?;
 
 The repeating unit is **the document element's direct children** —
 `/root/record` — the single most common "batch file" shape: a wrapper
-element (`<orders>`) around many repeating children (`<order>`). Deeper
-nesting (`/root/group/record`) is not recognised; a document shaped that
-way validates only under ordinary, non-streaming validation.
+element (`<orders>`) around many repeating children (`<order>`). For deeper nesting
+such as `/root/group/record`, each group and all its descendants form one
+record. A rule can match a nested node. A single large group therefore
+requires memory for the whole group.
 
 `--stream`/[`Schema::validate_streaming`] parses the document element
 itself (the "skeleton") once, then parses and validates each of its direct
@@ -60,9 +61,9 @@ The compiler checks the following schema constructs before reading the input.
 | A schema-scoped, phase-scoped, or pattern-scoped `<let>` | Each is evaluated exactly once, against the document root, **before any record has been parsed** — even one using only safe axes would silently see none of the document's actual content |
 | `pattern/@documents` | Validates *other* whole documents against the same pattern; orthogonal to streaming the primary one |
 
-Rule-scoped and assertion-scoped `<let>` use the node on which the rule
-fires. Their expressions have the same record-locality requirement as
-assertion tests.
+Of the four binding scopes (schema, phase, pattern and rule), streaming
+allows rule-scoped `<let>`. Its expression runs at the matched node and
+must stay within the record. A `<let>` inside an assertion binds no variable.
 
 The check covers the whole schema, including inactive patterns. A listed
 construct produces `Error::Streaming`. The input wrapper and validation options determine the

@@ -776,3 +776,17 @@ fn streaming_propagates_option_phase_and_record_eval_errors() {
         )
         .is_err());
 }
+
+#[test]
+fn nested_records_preserve_both_patterns_and_all_metadata() {
+    assert_streaming_matches_full(
+        &schema_with(
+            r#"<pattern id="first"><rule context="r" id="rule">
+          <assert test="@id" flag="missing" role="required" diagnostics="help">missing</assert>
+        </rule></pattern>
+        <pattern id="second"><rule context="r"><report test="true()">seen</report></rule></pattern>
+        <diagnostics><diagnostic id="help">supply an id</diagnostic></diagnostics>"#,
+        ),
+        "<root><group><r/><r id='ok'/></group><group><r/></group></root>",
+    );
+}
