@@ -353,6 +353,32 @@ fn inspect(cli: &Cli, schema: &Schema) -> Result<u8, Exit> {
     })
 }
 
+fn validation_options(cli: &Cli) -> ValidateOptions {
+    let record_fired_rules = !cli.quiet
+        && match cli.format {
+            Format::Svrl => !cli.svrl_findings_only,
+            #[cfg(feature = "serde")]
+            Format::Json => true,
+            Format::Text => cli.verbose,
+        };
+    let mut validate_options = ValidateOptions::new()
+        .with_phase(
+            cli.phase
+                .as_deref()
+                .map_or(PhaseSelection::Default, PhaseSelection::from),
+        )
+        .with_record_fired_rules(record_fired_rules)
+        .with_parallel_patterns(cli.parallel);
+    if let Some(limit) = cli.max_failures {
+        // The cap must count only what --flag keeps, or discarded findings
+        // can exhaust it and the filtered report would claim validity.
+        validate_options = validate_options
+            .with_max_failures(limit)
+            .with_failure_flags(cli.flag.iter().cloned());
+    }
+    validate_options
+}
+
 fn execute(cli: &Cli) -> Result<u8, Exit> {
     if let Some(Command::Fake(args)) = &cli.command {
         return fake(args);
@@ -398,29 +424,7 @@ fn execute(cli: &Cli) -> Result<u8, Exit> {
         })?;
     }
 
-    let record_fired_rules = !cli.quiet
-        && match cli.format {
-            Format::Svrl => !cli.svrl_findings_only,
-            #[cfg(feature = "serde")]
-            Format::Json => true,
-            Format::Text => cli.verbose,
-        };
-    let mut validate_options = ValidateOptions::new()
-        .with_phase(
-            cli.phase
-                .as_deref()
-                .map_or(PhaseSelection::Default, PhaseSelection::from),
-        )
-        .with_record_fired_rules(record_fired_rules)
-        .with_parallel_patterns(cli.parallel);
-    if let Some(limit) = cli.max_failures {
-        // The cap must count only what --flag keeps, or discarded findings
-        // can exhaust it and the filtered report would claim validity.
-        validate_options = validate_options
-            .with_max_failures(limit)
-            .with_failure_flags(cli.flag.iter().cloned());
-    }
-
+    let validate_options = validation_options(cli);
     let mut rendered = String::new();
     let mut code = EXIT_VALID;
 
