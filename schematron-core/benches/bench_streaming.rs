@@ -55,6 +55,21 @@ fn bench_full_validate_orders(c: &mut Criterion) {
     group.finish();
 }
 
+/// Isolate validation for callers that already hold a parsed document.
+fn bench_validate_parsed_orders(c: &mut Criterion) {
+    let schema = Schema::from_str(SCHEMA).unwrap();
+    let options = ValidateOptions::new().with_record_fired_rules(false);
+    let mut group = c.benchmark_group("orders_full_validate_only");
+    for count in [10_usize, 1_000, 100_000] {
+        let document = Document::from_bytes(orders_of(count).as_bytes()).unwrap();
+        group.throughput(Throughput::Elements(count as u64));
+        group.bench_with_input(BenchmarkId::from_parameter(count), &document, |b, doc| {
+            b.iter(|| schema.validate_with(black_box(doc), &options).unwrap());
+        });
+    }
+    group.finish();
+}
+
 fn bench_streaming_validate_orders(c: &mut Criterion) {
     let schema = Schema::from_str(SCHEMA).unwrap();
     let options = ValidateOptions::new().with_record_fired_rules(false);
@@ -76,6 +91,7 @@ fn bench_streaming_validate_orders(c: &mut Criterion) {
 criterion_group!(
     benches,
     bench_full_validate_orders,
-    bench_streaming_validate_orders
+    bench_streaming_validate_orders,
+    bench_validate_parsed_orders
 );
 criterion_main!(benches);

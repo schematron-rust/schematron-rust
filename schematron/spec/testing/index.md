@@ -439,7 +439,9 @@ Two of these earn their keep specifically:
   and restored linear scaling.
 - **`bench_streaming` measures end-to-end throughput.** Both arms parse
   identical UTF-8 bytes inside the timer and disable fired-rule retention.
-  Neither times schema compilation. Streaming retains the wrapper and one
+  Neither times schema compilation. A separate `orders_full_validate_only`
+  baseline reuses an already parsed document to isolate validation costs.
+  Streaming retains the wrapper and one
   direct child subtree. Findings and, by default, fired rules accumulate in
   the report. Measure peak memory separately with those settings recorded.
 
