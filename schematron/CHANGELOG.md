@@ -3,6 +3,15 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## Unreleased
+
+- Fixed false validation successes near midnight. XPath now keeps decimal
+  seconds through time parsing, comparisons and date arithmetic.
+- Comparing dates outside the supported instant range now raises an
+  evaluation error. This also applies to functions that compare dates.
+- Bundle export now requires a new destination directory and preserves
+  existing files and links.
+
 ## 0.26.1 - 2026-12-26
 
 Validation behavior, the library API, and CLI options are unchanged from

@@ -2301,3 +2301,27 @@ fn node_order_operators_lex_at_any_offset() {
     assert!(check("not(b[1] >> b[2])", "<a><b/><b/></a>"));
     assert!(check("b[1] &lt;&lt; b[2]", "<a><b/><b/></a>"));
 }
+
+#[test]
+fn decimal_seconds_survive_calendar_operations() {
+    let xml = "<doc><a/></doc>";
+    let document = Document::from_str(xml).unwrap();
+    for binding in ["xslt2", "xslt3"] {
+        for test in [
+            "xs:date('2024-01-01') + xs:dayTimeDuration('PT86399.9999999999999999S') = xs:date('2024-01-01')",
+            "xs:date('2024-01-01') - xs:dayTimeDuration('PT0.0000000000000001S') = xs:date('2023-12-31')",
+            "xs:time('12:00:01.0000000000000001') ne xs:time('12:00:01')",
+            "xs:time('12:00:59.9999999999999999') + xs:dayTimeDuration('PT0.0000000000000001S') eq xs:time('12:01:00')",
+            "seconds-from-time(xs:time('12:00:59.9999999999999999')) eq 59.9999999999999999",
+            "xs:time('12:00:01.0000000000000001') - xs:time('12:00:01') eq xs:dayTimeDuration('PT0.0000000000000001S')",
+            "string(adjust-dateTime-to-timezone(xs:dateTime('2024-01-01T23:00:01.0000000000000001Z') + xs:yearMonthDuration('P1M'), xs:dayTimeDuration('PT1H'))) eq '2024-02-02T00:00:01.0000000000000001+01:00'",
+            "count(distinct-values((xs:time('12:00:01.0000000000000001'), xs:time('12:00:01')))) eq 2",
+        ] {
+            let body = format!(r#"<pattern><rule context="a"><assert test="{test}">failed</assert></rule></pattern>"#);
+            let schema = Schema::from_str(&schema_with(binding, &body)).unwrap();
+            assert!(schema.validate(&document).unwrap().is_valid(), "{binding} {test}");
+            let report = schema.validate_streaming(xml.as_bytes(), &schematron_core::ValidateOptions::new()).unwrap();
+            assert!(report.is_valid(), "streaming {binding} {test}");
+        }
+    }
+}

@@ -1,5 +1,65 @@
 # Production readiness tasks
 
+## Audit 2026-12-26
+
+See the [reproductions and expected results](docs/audits/2026-12-26.md).
+
+### P0 · Data loss and incorrect validation
+
+- [x] **A01** Bundle export creates a new directory exclusively. The
+  `bin/test-ci-local` fixtures cover existing files, directories, symlinks
+  and an unsuccessful Podman save.
+- [x] **A02** Kept decimal seconds through parsing, arithmetic, comparisons,
+  component extraction and formatting. Tested both sides of midnight in
+  whole-document and streaming validation under `xslt2` and `xslt3`.
+- [x] **A03** Reported a range error for unrepresentable date comparisons.
+  Covered all twelve comparison operators and five functions that compare
+  dates. Numeric NaN semantics are unchanged.
+
+### P1 · Verification and correctness
+
+- [ ] **A04** Bind bundle provenance and image labels to the actual build inputs.
+- [ ] **A05** Require a verified match for every pinned digest.
+- [ ] **A06** Check scan coverage and enforce the documented release policy.
+- [ ] **A07** Assert the actual CLI JSON fields in the container smoke test.
+- [ ] **A08** Exercise multiple streaming patterns and compare complete reports in fuzzing.
+- [ ] **A09** Benchmark equivalent streaming work and document memory use accurately.
+- [ ] **A10** Check the specific expected reference divergence for each case.
+- [ ] **A11** Identify fired external rules correctly in fake data warnings.
+- [ ] **A12** Align title markup and paragraph expression checking with the specification.
+- [ ] **A13** Detect swapped exit code descriptions in the synchronization test.
+
+### P2 · Edge cases and documentation
+
+- [ ] **A14** Preserve the highest exit code when a document error precedes
+  an unknown phase. Test both input orders (introduced in `89a6325`).
+- [ ] **A15** Correct the streaming memory boundary and binding scopes.
+- [ ] **A16** Refresh corpus counts and platform results.
+- [ ] **A17** Keep the audit index current as new reports arrive.
+
+## Review of Claude co-authored changes (2026-12-27)
+
+The review covered December 12–26. Commit trailers identify participation.
+The audit above covers the whole repository. A14 is tracked there once.
+
+- [x] **XPath results.** Preserve repeated path inputs and their order, and
+  handle large positive rounding precision (E40 and E45, introduced in
+  `3f36dfd`, fixed in `c51f4e0`).
+- [x] **Reference tests.** Reject different exact integers and decimals in
+  the Saxon comparison, including adjacent integers above 2^53 (E49,
+  fixed in `c51f4e0`). Include a negative control for each tolerance change.
+- [ ] **CLI coverage.** Restore exact function and merged-region checks for
+  CLI code after the crate split (`cb37772`, `b7512cc`). Retain the core gate.
+- [ ] **Review size.** Separate parser, evaluator and unrelated function
+  changes into independently testable commits. Keep regression tests with
+  each fix. The 31-file change in `3f36dfd` combined all three.
+- [ ] **Configuration drift.** Review repeated Cargo profiles, lint settings
+  and lockfile updates across the four crates. Share settings or check them
+  for consistency while preserving independent packaging.
+- [ ] **Coverage-driven changes.** Review the exponent fallback in
+  `shift_point` (`08f8929`). Pin finite and nonfinite behavior in tests and
+  make any production fallback explicit about which inputs require it.
+
 ## Next, in priority order (2026-12-26)
 
 1. [ ] **G08** Decide whether to make `SvrlOptions` and `TextOptions`

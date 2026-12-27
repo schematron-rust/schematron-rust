@@ -35,17 +35,7 @@ pub(super) fn arithmetic(op: BinaryOp, a: f64, b: f64) -> f64 {
     }
 }
 
-/// `a op b` for two numbers of seconds, as the decimals they are written as, so
-/// that 0.1 and 0.2 make 0.3. XPath 2.0 defines seconds as `xs:decimal`.
-///
-/// Fallback: [`arithmetic`], for a value too large to be an exact decimal.
-pub(super) fn decimal_digits(op: BinaryOp, a: f64, b: f64) -> f64 {
-    exact_digits(op, a, b)
-        .and_then(|result| result.value.to_string().parse().ok())
-        .unwrap_or_else(|| arithmetic(op, a, b))
-}
-
-/// The `xs:decimal` behind [`decimal_digits`], if there is one.
+/// Arithmetic on the decimal spellings of two doubles, when representable.
 pub(super) fn exact_digits(op: BinaryOp, a: f64, b: f64) -> Option<Exact> {
     let exact = |value: f64| {
         let value = decimal::parse_lexical(&value.to_string())?;

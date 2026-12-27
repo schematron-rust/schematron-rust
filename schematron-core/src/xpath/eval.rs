@@ -16,7 +16,9 @@ use std::collections::HashSet;
 use super::decimal::{self, Exact};
 use super::functions;
 use super::numeric;
-use super::temporal::{add_months, add_time_parts, Duration, DurationKind, Temporal, TemporalKind};
+use super::temporal::{
+    add_decimal_seconds, add_months, Duration, DurationKind, Temporal, TemporalKind,
+};
 use super::types::integer_type_range;
 use super::value::{flatten_into_sequence, format_number, FunctionItem, Item, NumericType, Value};
 use super::version::XPathVersion;
@@ -1202,32 +1204,29 @@ fn compare_temporals(
     right: &Value,
     context: &EvalContext<'_>,
 ) -> Result<Value, EvalError> {
-    use std::cmp::Ordering;
-
     let kind = temporal_kind_of(left, right);
     let a = temporal_operands(left, kind, context.document)?;
     let b = temporal_operands(right, kind, context.document)?;
-    let zone = context.implicit_timezone;
-
-    let holds = a.iter().any(|x| {
-        b.iter().any(|y| {
-            let ordering = x.compare_in(y, zone);
-            match op {
-                BinaryOp::Equal => ordering == Some(Ordering::Equal),
-                BinaryOp::NotEqual => ordering != Some(Ordering::Equal),
-                BinaryOp::Less => ordering == Some(Ordering::Less),
-                BinaryOp::LessEqual => {
-                    matches!(ordering, Some(Ordering::Less | Ordering::Equal))
-                }
-                BinaryOp::Greater => ordering == Some(Ordering::Greater),
-                BinaryOp::GreaterEqual => {
-                    matches!(ordering, Some(Ordering::Greater | Ordering::Equal))
-                }
+    for x in &a {
+        for y in &b {
+            let order = x
+                .compare_in(y, context.implicit_timezone)
+                .ok_or_else(temporal_range)?;
+            let holds = match op {
+                BinaryOp::Equal => order.is_eq(),
+                BinaryOp::NotEqual => !order.is_eq(),
+                BinaryOp::Less
+                | BinaryOp::LessEqual
+                | BinaryOp::Greater
+                | BinaryOp::GreaterEqual => ordering_satisfies(op, order),
                 _ => unreachable!("caller limits the operators"),
+            };
+            if holds {
+                return Ok(Value::Boolean(true));
             }
-        })
-    });
-    Ok(Value::Boolean(holds))
+        }
+    }
+    Ok(Value::Boolean(false))
 }
 
 /// Multiplying or dividing a duration.
@@ -1346,7 +1345,7 @@ fn duration_seconds(duration: Duration) -> Result<Exact, EvalError> {
 }
 
 /// The refusal for date or time arithmetic whose result cannot be represented.
-fn temporal_range() -> EvalError {
+pub(super) fn temporal_range() -> EvalError {
     EvalError::new("the result is outside the range of dates and times this engine represents")
 }
 
@@ -1841,14 +1840,13 @@ pub(super) fn temporal_arithmetic(
                 .ok()
                 .filter(|&minutes| numeric::i64_to_f64(minutes).is_some())
                 .ok_or_else(temporal_range)?;
-            let seconds =
-                numeric::exact_digits(op, left_second, right_second).ok_or_else(temporal_range)?;
+            let seconds = left_second
+                .checked_sub(right_second)
+                .ok_or_else(temporal_range)?;
             let whole =
                 rust_decimal::Decimal::from(delta_minutes) * rust_decimal::Decimal::from(60);
             item(Item::Duration(Duration::from_decimal(
-                whole
-                    .checked_add(seconds.value)
-                    .ok_or_else(temporal_range)?,
+                whole.checked_add(seconds).ok_or_else(temporal_range)?,
             )))
         }
 
@@ -1920,10 +1918,7 @@ fn add_duration_to_temporal(
         }
         DurationKind::DayTime => {
             let total = duration_seconds(*duration)?.value * rust_decimal::Decimal::from(signed);
-            let minutes =
-                i64::try_from(total.trunc().mantissa() / 60).map_err(|_| temporal_range())?;
-            let rest = decimal::to_f64(total % rust_decimal::Decimal::from(60));
-            add_time_parts(temporal, minutes, rest).ok_or_else(temporal_range)
+            add_decimal_seconds(temporal, total).ok_or_else(temporal_range)
         }
     }
 }
@@ -2021,14 +2016,14 @@ fn compare_items(
 ) -> Result<Option<std::cmp::Ordering>, EvalError> {
     let (a, b) = (a.atomize_node(document), b.atomize_node(document));
 
-    compare_atomic_items(&a, &b, implicit_timezone).map_err(|(left, right)| {
-        EvalError::new(format!(
+    compare_atomic_items(&a, &b, implicit_timezone, |left, right| {
+        Err(EvalError::new(format!(
             "`{}` compares a {left} with a {right}, and a value comparison requires the \
              same type on both sides. Everything in an XML document is untyped \
              and so counts as a string; cast it, or use `{}`, which coerces.",
             op.as_str(),
             general_counterpart(op)
-        ))
+        )))
     })
 }
 
@@ -2038,16 +2033,18 @@ pub(super) fn compare_atomic_items(
     a: &Item,
     b: &Item,
     implicit_timezone: i32,
-) -> Result<Option<Ordering>, (&'static str, &'static str)> {
+    incompatible: impl FnOnce(&str, &str) -> Result<Option<Ordering>, EvalError>,
+) -> Result<Option<Ordering>, EvalError> {
     match (a, b) {
         (Item::String(x), Item::String(y)) => Ok(Some(x.cmp(y))),
         (Item::Number(x, tx), Item::Number(y, ty)) => Ok(numeric::compare((*x, *tx), (*y, *ty))),
         (Item::Boolean(x), Item::Boolean(y)) => Ok(Some(x.cmp(y))),
-        (Item::Temporal(x), Item::Temporal(y)) if x.kind() == y.kind() => {
-            Ok(x.compare_in(y, implicit_timezone))
-        }
+        (Item::Temporal(x), Item::Temporal(y)) if x.kind() == y.kind() => x
+            .compare_in(y, implicit_timezone)
+            .map(Some)
+            .ok_or_else(temporal_range),
         (Item::Duration(x), Item::Duration(y)) if x.kind() == y.kind() => Ok(x.partial_cmp(y)),
-        _ => Err((a.type_name(), b.type_name())),
+        _ => incompatible(a.type_name(), b.type_name()),
     }
 }
 
@@ -4392,7 +4389,11 @@ mod tests {
         };
         let far = instant(1_000_000, 7.922_816_251_426_433e28);
         assert!(temporal_arithmetic(BinaryOp::Subtract, &far, &instant(2000, 0.0), 0).is_err());
-        assert!(numeric::decimal_digits(BinaryOp::Add, f64::NAN, 0.0).is_nan());
+        // Each component fits a decimal, but their difference does not.
+        let positive = instant(2000, 5e28);
+        let negative = instant(2000, -5e28);
+        assert!(temporal_arithmetic(BinaryOp::Subtract, &positive, &negative, 0).is_err());
+        assert!(numeric::exact_digits(BinaryOp::Add, f64::NAN, 0.0).is_none());
     }
 
     #[test]

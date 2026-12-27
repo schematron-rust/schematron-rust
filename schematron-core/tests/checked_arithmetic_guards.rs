@@ -115,3 +115,29 @@ fn invalid_options_are_refused_before_a_streaming_run_reads_anything() {
         .unwrap_err();
     assert!(error.to_string().contains("implicit_timezone"), "{error}");
 }
+
+#[test]
+fn date_comparisons_outside_the_instant_range_are_errors() {
+    let date = "xs:date('30000000000000-01-01')";
+    for op in [
+        "=", "!=", "<", "<=", ">", ">=", "eq", "ne", "lt", "le", "gt", "ge",
+    ] {
+        let expression = format!("{date} {op} {date}");
+        assert!(
+            failure(&expression).contains("outside the range"),
+            "{expression}"
+        );
+    }
+    for expression in [
+        format!("min(({date}, {date}))"),
+        format!("max(({date}, {date}))"),
+        format!("index-of({date}, {date})"),
+        format!("deep-equal({date}, {date})"),
+        format!("distinct-values(({date}, {date}))"),
+    ] {
+        assert!(
+            failure(&expression).contains("outside the range"),
+            "{expression}"
+        );
+    }
+}

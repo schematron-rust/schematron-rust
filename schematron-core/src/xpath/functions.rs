@@ -10,7 +10,9 @@
 use super::aggregate::aggregate;
 use super::context::EvalContext;
 use super::decimal::Exact;
-use super::eval::{cast_item, compare_atomic_items, require_numeric, value_is_empty, EvalError};
+use super::eval::{
+    cast_item, compare_atomic_items, require_numeric, temporal_range, value_is_empty, EvalError,
+};
 use super::numeric::{self, round_half_up};
 use super::temporal::{
     adjust_to_timezone, from_unix_seconds, Duration, DurationKind, Temporal, TemporalKind,
@@ -1410,12 +1412,15 @@ fn deep_equal_call(args: &[Value], context: &EvalContext<'_>) -> Result<Value, E
     }
     let a = sequence_items(&args[0]);
     let b = sequence_items(&args[1]);
-    Ok(Value::Boolean(
-        a.len() == b.len()
-            && a.iter()
-                .zip(b.iter())
-                .all(|(x, y)| deep_equal_item(x, y, context)),
-    ))
+    if a.len() != b.len() {
+        return Ok(Value::Boolean(false));
+    }
+    for (x, y) in a.iter().zip(&b) {
+        if !deep_equal_item(x, y, context)? {
+            return Ok(Value::Boolean(false));
+        }
+    }
+    Ok(Value::Boolean(true))
 }
 
 /// Whether two items are deep-equal, per `fn:deep-equal`.
@@ -1424,8 +1429,8 @@ fn deep_equal_call(args: &[Value], context: &EvalContext<'_>) -> Result<Value, E
 /// — that is the whole difference between the two functions — and `NaN`
 /// deep-equals `NaN`, also unlike `eq`. A node compares structurally via
 /// [`deep_equal_node`], never against an atomic value.
-fn deep_equal_item(a: &Item, b: &Item, context: &EvalContext<'_>) -> bool {
-    match (a, b) {
+fn deep_equal_item(a: &Item, b: &Item, context: &EvalContext<'_>) -> Result<bool, EvalError> {
+    Ok(match (a, b) {
         (Item::Node(x), Item::Node(y)) => deep_equal_node(*x, *y, context.document),
         (Item::String(x), Item::String(y)) => x == y,
         (Item::Number(x, tx), Item::Number(y, ty)) => numeric::compare((*x, *tx), (*y, *ty))
@@ -1433,11 +1438,13 @@ fn deep_equal_item(a: &Item, b: &Item, context: &EvalContext<'_>) -> bool {
         (Item::Boolean(x), Item::Boolean(y)) => x == y,
         (Item::Temporal(x), Item::Temporal(y)) => {
             x.kind() == y.kind()
-                && x.compare_in(y, context.implicit_timezone) == Some(std::cmp::Ordering::Equal)
+                && x.compare_in(y, context.implicit_timezone)
+                    .ok_or_else(temporal_range)?
+                    .is_eq()
         }
         (Item::Duration(x), Item::Duration(y)) => x == y,
         _ => false,
-    }
+    })
 }
 
 /// Whether two nodes are deep-equal: same kind, and then recursively —
@@ -1652,8 +1659,7 @@ fn distinct_values(value: &Value, context: &EvalContext<'_>) -> Result<Value, Ev
         Boolean(bool),
         Exact(rust_decimal::Decimal),
         Double(u64),
-        Temporal(TemporalKind, i128, u64),
-        TemporalLexical(TemporalKind, String),
+        Temporal(TemporalKind, i128, Decimal),
         Duration(i64, Result<Decimal, u64>),
     }
 
@@ -1681,14 +1687,12 @@ fn distinct_values(value: &Value, context: &EvalContext<'_>) -> Result<Value, Ev
                     !exact_as_double.contains(&bits) && seen.insert(Key::Double(bits))
                 }
             }
-            Item::Temporal(t) => match t.normalized_instant_in(context.implicit_timezone) {
-                Some((utc_minutes, second)) => seen.insert(Key::Temporal(
-                    t.kind(),
-                    utc_minutes,
-                    distinct_double_bits(second),
-                )),
-                None => seen.insert(Key::TemporalLexical(t.kind(), t.to_lexical())),
-            },
+            Item::Temporal(t) => {
+                let (minutes, second) = t
+                    .normalized_instant_in(context.implicit_timezone)
+                    .ok_or_else(temporal_range)?;
+                seen.insert(Key::Temporal(t.kind(), minutes, second))
+            }
             Item::Duration(d) => {
                 let seconds = d.to_seconds();
                 seconds.is_nan()
@@ -1732,8 +1736,8 @@ fn index_of(args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalErro
         let equal = match (&item, &wanted) {
             (Item::Duration(x), Item::Duration(y)) => x == y,
             _ => {
-                compare_atomic_items(&item, &wanted, context.implicit_timezone)
-                    == Ok(Some(std::cmp::Ordering::Equal))
+                compare_atomic_items(&item, &wanted, context.implicit_timezone, |_, _| Ok(None))?
+                    == Some(std::cmp::Ordering::Equal)
             }
         };
         if equal {
@@ -2066,14 +2070,6 @@ fn duration_component(name: &str, args: &[Value], document: &Document) -> Result
     .into_value())
 }
 
-/// A component of a date, a time or a duration as an exact number. XPath 2.0
-/// gives an `xs:decimal` for the seconds and an `xs:integer` for the others.
-fn exact_component(value: f64) -> Result<Decimal, EvalError> {
-    Decimal::try_from(value)
-        .map(|value| value.normalize())
-        .map_err(|_| EvalError::new("a component is too large to be an exact number"))
-}
-
 /// Extracts a typed temporal value of `kind`, rejecting a different temporal
 /// kind rather than leaking `Temporal`'s internal reference date, or casts an
 /// untyped value.
@@ -2149,8 +2145,7 @@ fn component_of(name: &str, args: &[Value], document: &Document) -> Result<Value
         "day" => Decimal::from(temporal.day()),
         "hours" => Decimal::from(temporal.hour()),
         "minutes" => Decimal::from(temporal.minute()),
-        // Below 60, so it always fits.
-        "seconds" => exact_component(temporal.second()).unwrap_or_default(),
+        "seconds" => temporal.decimal_second().ok_or_else(temporal_range)?,
         other => {
             return Err(EvalError::new(format!(
                 "{other:?} is not a component of {}",
@@ -2951,7 +2946,13 @@ mod tests {
         let document = Document::from_str("<r/>").unwrap();
         let huge = Value::Sequence(vec![Item::Duration(Duration::from_seconds(f64::MAX))]);
         assert!(duration_component("days-from-duration", &[huge], &document).is_err());
-        assert!(exact_component(f64::MAX).is_err());
+        let invalid = Temporal::from_utc(TemporalKind::Time, 1972, 12, 31, 0, 0, f64::MAX);
+        let value = Value::Sequence(vec![Item::Temporal(invalid)]);
+        assert!(component_of("seconds-from-time", &[value], &document).is_err());
+        assert_eq!(
+            invalid.to_lexical(),
+            format!("00:00:{}Z", super::super::value::format_number(f64::MAX))
+        );
     }
 
     #[test]

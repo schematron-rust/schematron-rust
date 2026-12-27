@@ -13,9 +13,8 @@
 //! run reproducible on any machine, which this crate values more. See
 //! `spec/xpath2/`.
 
-use super::ast::BinaryOp;
 use super::decimal;
-use super::numeric::{self, decimal_digits};
+use super::numeric;
 use rust_decimal::Decimal;
 use std::fmt;
 
@@ -402,14 +401,10 @@ pub fn add_months(temporal: &Temporal, months: i64) -> Option<Temporal> {
     let day = temporal.day().min(days_in_month(year, month));
 
     Some(Temporal {
-        kind: temporal.kind(),
         year,
         month,
         day,
-        hour: temporal.hour(),
-        minute: temporal.minute(),
-        second: temporal.second(),
-        offset_minutes: temporal.offset_minutes(),
+        ..*temporal
     })
 }
 
@@ -432,33 +427,24 @@ fn split_month_index(year: i64, month: u32, months: i64) -> (i128, i128) {
 /// `None` when the instant, or the result, cannot be represented exactly.
 #[must_use]
 pub fn add_seconds(temporal: &Temporal, seconds: f64) -> Option<Temporal> {
-    if !seconds.is_finite() {
-        return None;
-    }
-    let whole_minutes_f = (seconds / 60.0).trunc();
-    let whole_minutes = numeric::f64_to_i64(whole_minutes_f)?;
-    // Both parts are less than a minute, so at most one minute carries.
-    let rest = decimal_digits(BinaryOp::Modulo, seconds, 60.0);
-    add_time_parts(temporal, whole_minutes, rest)
+    add_decimal_seconds(temporal, Duration::from_seconds(seconds).decimal_seconds()?)
 }
 
-pub(super) fn add_time_parts(
-    temporal: &Temporal,
-    whole_minutes: i64,
-    rest: f64,
-) -> Option<Temporal> {
+/// Keep the carry separate from the fractional part. Even a decimal sum
+/// can round up to 60 if its integer digits leave too few fractional places.
+pub(super) fn add_decimal_seconds(temporal: &Temporal, seconds: Decimal) -> Option<Temporal> {
     let (utc_minutes, sec) = temporal.normalized_instant_in(UTC_OFFSET_MINUTES)?;
     let offset = temporal.offset_minutes().unwrap_or(UTC_OFFSET_MINUTES);
-    let mut second = decimal_digits(BinaryOp::Add, sec, rest);
-    let mut carry_minutes = 0_i128;
-    if second < 0.0 {
-        second = decimal_digits(BinaryOp::Add, second, 60.0);
-        carry_minutes = -1;
-    }
-    // Also catches a tiny negative remainder that rounded up to 60 above.
-    if second >= 60.0 {
-        second = decimal_digits(BinaryOp::Subtract, second, 60.0);
-        carry_minutes += 1;
+    let whole_minutes = i64::try_from(seconds.trunc().mantissa() / 60).ok()?;
+    let fractions = sec.fract() + seconds.fract();
+    let fraction = fractions - fractions.floor();
+    let whole =
+        sec.trunc().mantissa() + seconds.trunc().mantissa() % 60 + fractions.floor().mantissa();
+    let carry_minutes = whole.div_euclid(60);
+    let second = Decimal::from(whole.rem_euclid(60)) + fraction;
+    // Dates discard the time after the carry. A time must retain all digits.
+    if temporal.kind() != TemporalKind::Date && second.fract() != fraction {
+        return None;
     }
     let local_minutes =
         utc_minutes + i128::from(offset) + i128::from(whole_minutes) + carry_minutes;
@@ -573,8 +559,9 @@ pub struct Temporal {
     day: u32,
     hour: u32,
     minute: u32,
-    /// Seconds, including any fractional part.
+    /// Keep the public const accessor alongside the decimal used by XPath.
     second: f64,
+    exact_second: Option<Decimal>,
     /// Offset from UTC in minutes; `None` means none was written.
     offset_minutes: Option<i32>,
 }
@@ -616,10 +603,14 @@ impl Temporal {
         self.minute
     }
 
-    /// The seconds, including any fractional part.
+    /// The seconds, including any fractional part, rounded to a double.
     #[must_use]
     pub const fn second(&self) -> f64 {
         self.second
+    }
+
+    pub(super) const fn decimal_second(self) -> Option<Decimal> {
+        self.exact_second
     }
 
     /// The timezone offset in minutes, if the value carried one.
@@ -647,6 +638,7 @@ impl Temporal {
             hour,
             minute,
             second,
+            exact_second: Duration::from_seconds(second).decimal_seconds(),
             offset_minutes: Some(0),
         }
     }
@@ -665,7 +657,7 @@ impl Temporal {
         let (body, offset) = split_timezone(trimmed).ok_or_else(reject)?;
 
         let parsed = match kind {
-            TemporalKind::Date => parse_date(body).map(|(y, m, d)| (y, m, d, 0, 0, 0.0)),
+            TemporalKind::Date => parse_date(body).map(|(y, m, d)| (y, m, d, 0, 0, Decimal::ZERO)),
             TemporalKind::Time => parse_time(body).map(|(h, mi, s)| {
                 (
                     TIME_REFERENCE.0,
@@ -703,7 +695,8 @@ impl Temporal {
             day,
             hour: hour % 24,
             minute,
-            second,
+            second: decimal::to_f64(second),
+            exact_second: Some(second),
             offset_minutes: offset,
         })
     }
@@ -719,6 +712,7 @@ impl Temporal {
                 hour: 0,
                 minute: 0,
                 second: 0.0,
+                exact_second: Some(Decimal::ZERO),
                 ..self
             }),
             (TemporalKind::DateTime, TemporalKind::Time) => Some(Temporal {
@@ -786,15 +780,14 @@ impl Temporal {
 
     /// Normalizes the instant to exact UTC minutes plus residual seconds in
     /// `[0, 60)`, keeping sub-microsecond precision intact on modern dates.
-    pub(crate) fn normalized_instant_in(&self, implicit_minutes: i32) -> Option<(i128, f64)> {
+    pub(crate) fn normalized_instant_in(&self, implicit_minutes: i32) -> Option<(i128, Decimal)> {
         let days = days_from_civil(self.year, self.month, self.day)?;
         let _ = numeric::i64_to_f64(days)?;
         let offset = i128::from(self.offset_minutes.unwrap_or(implicit_minutes));
         let utc_minutes =
             i128::from(days) * 1_440 + i128::from(self.hour) * 60 + i128::from(self.minute)
                 - offset;
-        let second = if self.second == 0.0 { 0.0 } else { self.second };
-        Some((utc_minutes, second))
+        Some((utc_minutes, self.decimal_second()?))
     }
 
     /// Orders two values, reading a value with no timezone as being in
@@ -805,12 +798,9 @@ impl Temporal {
         other: &Temporal,
         implicit_minutes: i32,
     ) -> Option<std::cmp::Ordering> {
-        let (left_minutes, left_second) = self.normalized_instant_in(implicit_minutes)?;
-        let (right_minutes, right_second) = other.normalized_instant_in(implicit_minutes)?;
-        match left_minutes.cmp(&right_minutes) {
-            std::cmp::Ordering::Equal => left_second.partial_cmp(&right_second),
-            ordering => Some(ordering),
-        }
+        let left = self.normalized_instant_in(implicit_minutes)?;
+        let right = other.normalized_instant_in(implicit_minutes)?;
+        Some(left.cmp(&right))
     }
 
     /// The lexical form, as XPath's `string()` would render it.
@@ -833,8 +823,9 @@ impl Temporal {
         }
         if matches!(self.kind, TemporalKind::Time | TemporalKind::DateTime) {
             out.push_str(&format!("{:02}:{:02}:", self.hour, self.minute));
-            let second = if self.second == 0.0 { 0.0 } else { self.second };
-            let formatted = super::value::format_number(second);
+            let formatted = self
+                .decimal_second()
+                .map_or_else(|| super::value::format_number(self.second), decimal::format);
             if formatted.find('.').unwrap_or(formatted.len()) == 1 {
                 out.push('0');
             }
@@ -861,8 +852,7 @@ impl fmt::Display for Temporal {
 
 impl PartialEq for Temporal {
     fn eq(&self, other: &Self) -> bool {
-        self.normalized_instant_in(UTC_OFFSET_MINUTES)
-            == other.normalized_instant_in(UTC_OFFSET_MINUTES)
+        self.compare_in(other, UTC_OFFSET_MINUTES) == Some(std::cmp::Ordering::Equal)
     }
 }
 
@@ -962,7 +952,7 @@ fn parse_date(text: &str) -> Option<(i64, u32, u32)> {
 }
 
 /// Parses `hh:mm:ss` with optional fractional seconds.
-fn parse_time(text: &str) -> Option<(u32, u32, f64)> {
+fn parse_time(text: &str) -> Option<(u32, u32, Decimal)> {
     if let Some(suffix) = text.strip_prefix("24:00:00") {
         // Test the digits directly so a tiny nonzero fraction cannot
         // underflow to zero and pass as midnight.
@@ -970,7 +960,7 @@ fn parse_time(text: &str) -> Option<(u32, u32, f64)> {
             || suffix.strip_prefix('.').is_some_and(|fraction| {
                 !fraction.is_empty() && fraction.bytes().all(|digit| digit == b'0')
             });
-        return midnight.then_some((24, 0, 0.0));
+        return midnight.then_some((24, 0, Decimal::ZERO));
     }
     let parts: Vec<&str> = text.split(':').collect();
     if parts.len() != 3 {
@@ -993,9 +983,16 @@ fn parse_time(text: &str) -> Option<(u32, u32, f64)> {
     if integral.len() != 2 || !integral.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let second: f64 = seconds_text.parse().unwrap_or(f64::NAN);
+    // Rounding excess digits could make two different times compare equal.
+    // Trailing fractional zeros need no extra precision.
+    let digits = if integral == seconds_text {
+        integral
+    } else {
+        seconds_text.trim_end_matches('0').trim_end_matches('.')
+    };
+    let second = Decimal::from_str_exact(digits).ok()?;
 
-    if hour > 23 || minute > 59 || !(0.0..60.0).contains(&second) {
+    if hour > 23 || minute > 59 || second >= Decimal::from(60) {
         return None;
     }
     Some((hour, minute, second))
@@ -1140,7 +1137,7 @@ pub fn from_unix_seconds(kind: TemporalKind, seconds: f64) -> Option<Temporal> {
 fn from_local_minutes_and_seconds(
     kind: TemporalKind,
     local_minutes: i128,
-    second: f64,
+    second: Decimal,
     offset_minutes: Option<i32>,
 ) -> Option<Temporal> {
     // Callers start from a day count below 2^53 and move it by at most
@@ -1153,7 +1150,6 @@ fn from_local_minutes_and_seconds(
     let (year, month, day) = civil_from_days(days).expect("every i64 day count has a date");
     let hour = day_minutes / 60;
     let minute = day_minutes % 60;
-    let second = if second == 0.0 { 0.0 } else { second };
     Some(match kind {
         TemporalKind::Date => Temporal {
             kind,
@@ -1163,6 +1159,7 @@ fn from_local_minutes_and_seconds(
             hour: 0,
             minute: 0,
             second: 0.0,
+            exact_second: Some(Decimal::ZERO),
             offset_minutes,
         },
         TemporalKind::DateTime => Temporal {
@@ -1172,7 +1169,8 @@ fn from_local_minutes_and_seconds(
             day,
             hour,
             minute,
-            second,
+            second: decimal::to_f64(second),
+            exact_second: Some(second),
             offset_minutes,
         },
         TemporalKind::Time => Temporal {
@@ -1182,7 +1180,8 @@ fn from_local_minutes_and_seconds(
             day: TIME_REFERENCE.2,
             hour,
             minute,
-            second,
+            second: decimal::to_f64(second),
+            exact_second: Some(second),
             offset_minutes,
         },
     })
@@ -1196,9 +1195,13 @@ mod tests {
     #[test]
     fn adding_seconds_carries_at_most_one_minute_and_refuses_the_unrepresentable() {
         let midnight = Temporal::parse("2026-12-07T00:00:00Z", TemporalKind::DateTime).unwrap();
-        // A remainder so small that adding a minute to it rounds to 60.
+        // A remainder so small that adding a minute as a double rounds to 60.
         let earlier = add_seconds(&midnight, -1e-17).unwrap();
-        assert_eq!(earlier.to_lexical(), "2026-12-07T00:00:00Z");
+        assert_eq!(
+            earlier.to_lexical(),
+            "2026-12-06T23:59:59.99999999999999999Z"
+        );
+        assert!(add_seconds(&midnight, -1e-28).is_none());
         assert!(add_seconds(&midnight, f64::NAN).is_none());
         assert!(add_seconds(&midnight, f64::INFINITY).is_none());
         // More minutes than an i64 holds.
@@ -1237,6 +1240,12 @@ mod tests {
     fn parses_a_time() {
         let t = Temporal::parse("23:59:59", TemporalKind::Time).unwrap();
         assert_eq!((t.hour(), t.minute()), (23, 59));
+        let zeros = "0".repeat(28);
+        assert_eq!(
+            Temporal::parse(&format!("23:59:59.{zeros}0"), TemporalKind::Time).unwrap(),
+            t
+        );
+        assert!(Temporal::parse(&format!("23:59:59.{zeros}1"), TemporalKind::Time).is_err());
     }
 
     #[test]

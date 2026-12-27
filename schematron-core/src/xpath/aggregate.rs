@@ -129,12 +129,12 @@ fn ordered_extreme(
     };
     let mut chosen = &items[0];
     for item in &items[1..] {
-        let ordering = compare_atomic_items(item, chosen, context.implicit_timezone);
-        let ordering = ordering.map_err(|(one, other)| {
-            EvalError::new(format!(
-                "FORG0006: {name}() cannot compare a {one} with a {other}"
-            ))
-        })?;
+        let ordering =
+            compare_atomic_items(item, chosen, context.implicit_timezone, |one, other| {
+                Err(EvalError::new(format!(
+                    "FORG0006: {name}() cannot compare a {one} with a {other}"
+                )))
+            })?;
         if ordering == Some(wanted) {
             chosen = item;
         }

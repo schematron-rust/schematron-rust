@@ -914,7 +914,7 @@ fn casts_function_item_rejections_deep_equal_id_and_distinct_values_are_conforma
         "deep-equal(item[2]/text(), item[2]/text())",
         "not(deep-equal(item[1], item[3]))",
         "count(id(('x', 'y'))) = 2",
-        "count(distinct-values((xs:date('999999999999999-01-01'), xs:date('999999999999999-01-01')))) = 1",
+        "count(distinct-values((xs:date('24000000000000-01-01'), xs:date('24000000000000-01-01')))) = 1",
         "translate('abcba', 'ab', '1') = '1c1'",
     ] {
         assert!(check_v3(test, xml), "{test}");
@@ -924,6 +924,7 @@ fn casts_function_item_rejections_deep_equal_id_and_distinct_values_are_conforma
         "data((true#0))",
         "deep-equal(true#0, true#0)",
         "deep-equal(1, true#0)",
+        "count(distinct-values((xs:date('999999999999999-01-01'), xs:date('999999999999999-01-01'))))",
         "string-join((true#0), ',')",
         "sum((true#0))",
     ] {

@@ -163,7 +163,7 @@ other side's duration subtype) raises `XPTY0004`.
 | `one-or-more(sequence)` | Passes through a sequence of 1 or more items; raises on the empty sequence |
 | `exactly-one(sequence)` | Passes through a sequence of exactly 1 item; raises otherwise |
 | `data(sequence)` | Atomizes: a node becomes its string value, everything else passes through |
-| `deep-equal(sequence, sequence)` | Structural equality: same length, and each pair of items deep-equal — never an error, unlike `eq`; `NaN` deep-equals `NaN`; a node never deep-equals an atomic value |
+| `deep-equal(sequence, sequence)` | Structural equality requires equal lengths and deep-equal pairs. Unlike `eq`, different atomic types compare unequal. `NaN` deep-equals `NaN`. A node never deep-equals an atomic value. |
 | `root()`, `root(node)` | The root of the tree that holds the node |
 | `base-uri()`, `base-uri(node)` | The document's URI, changed by every `xml:base` on the way to the node; empty when neither exists |
 | `document-uri(node)` | The document's URI, for a document node |
@@ -241,10 +241,13 @@ Mixing the two duration types in one operation is a **type error**, for the
 same reason the types are separate. So is any other arithmetic, and `abs()` or
 `round()`, on a date or a duration.
 
-Day-time durations retain decimal seconds through parsing, comparison,
-formatting and arithmetic within the same precision and range as `xs:decimal`.
-For example, `PT0.1S` plus `PT0.2S` equals
-`PT0.3S`.
+Times, dateTimes and day-time durations keep `xs:decimal` seconds through
+parsing, comparison, formatting and arithmetic. `PT0.1S` plus `PT0.2S`
+equals `PT0.3S`. Midnight minus `PT0.0000000000000001S` falls on the prior day.
+A time or dateTime with more significant fractional digits than fit is rejected.
+
+Comparing dates over 2^53 days from the epoch raises an evaluation error,
+including in `min`, `max`, `index-of`, `deep-equal` and `distinct-values`.
 
 ## Type operators
 
