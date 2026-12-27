@@ -1273,14 +1273,20 @@ fn round_double(number: f64, places: i64, to_even: bool) -> f64 {
 /// `number` times ten to the power of `places`, by its text, because a double
 /// cannot hold most powers of ten.
 fn shift_point(number: f64, places: i64) -> f64 {
+    if !number.is_finite() {
+        return number;
+    }
     let text = format!("{number:e}");
-    let (digits, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+    let (digits, exponent) = text
+        .split_once('e')
+        .expect("finite lower-exponential format");
     let exponent = exponent
         .parse::<i64>()
-        .unwrap_or_default()
+        .expect("a double exponent fits i64")
         .saturating_add(places);
-    // Infinities and `NaN` have no exponent, and stay as they are.
-    format!("{digits}e{exponent}").parse().unwrap_or(number)
+    format!("{digits}e{exponent}")
+        .parse()
+        .expect("decimal significand and signed exponent")
 }
 
 /// The base URI of a node: its document's, changed by every `xml:base` on the
@@ -2939,6 +2945,18 @@ mod tests {
         }
         // Still an XPath 2.0 function, so an XPath 1.0 binding refuses it.
         assert!(check_function("current-date", 0, XPathVersion::V1).is_err());
+    }
+
+    #[test]
+    fn shifting_decimal_places_handles_finite_and_nonfinite_doubles() {
+        assert_eq!(shift_point(1.25, 2), 125.0);
+        assert_eq!(shift_point(125.0, -2), 1.25);
+        assert_eq!(shift_point(-0.0, 3).to_bits(), (-0.0_f64).to_bits());
+        assert_eq!(shift_point(10.0, i64::MAX), f64::INFINITY);
+        assert_eq!(shift_point(0.1, i64::MIN), 0.0);
+        for special in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(shift_point(special, -1).to_bits(), special.to_bits());
+        }
     }
 
     #[test]
