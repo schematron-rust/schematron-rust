@@ -233,8 +233,8 @@ expression results. It does not measure agreement over entire schemas.
 ## Known defects
 
 The [December 26 audit](../../../docs/audits/2026-12-26.md) identified
-decimal time and date comparison defects in 0.26.1. The
-[task list](../../../tasks.md#audit-2026-12-26) records fixes and open work.
+decimal time and date comparison defects in 0.26.1. Version 0.27.0 fixes
+both. The [task list](../../../tasks.md#audit-2026-12-26) records the regression checks.
 The corpus exercises selected cases and gives no general guarantee of agreement.
 
 ## Known divergences

@@ -6,6 +6,13 @@ crate's behavior. The crate's own release notes are
 everything else that is worth a reader noticing, starting from when this file
 was created.
 
+## 2026-12-27
+
+- **`schematron` 0.27.0** fixes comparisons near midnight, checks XPath
+  in titles and paragraphs, and corrects external rule coverage in generated
+  data. The [changelog](schematron/CHANGELOG.md) describes the new
+  `title_content` fields and the changes to container release checks.
+
 ## 2026-12-26
 
 - **`schematron` 0.26.1** ships rootless Podman `FROM scratch` static musl

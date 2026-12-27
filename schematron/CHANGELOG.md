@@ -3,7 +3,7 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
-## Unreleased
+## 0.27.0 - 2026-12-27
 
 - Fixed false validation successes near midnight. XPath now keeps decimal
   seconds through time parsing, comparisons and date arithmetic.
