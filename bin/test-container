@@ -2,6 +2,7 @@
 """Offline positive and negative controls for the container release checks."""
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -79,6 +80,20 @@ class ContainerChecks(unittest.TestCase):
                     checks.check_pin("example.com/test:tag@" + checks.digest(raw + b"\n"))
             with self.assertRaises(SystemExit):
                 checks.check_manifest(raw, "")
+
+    def test_all_pins_checked_on_mismatch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            skopeo = Path(folder) / "skopeo"
+            skopeo.write_text('#!/bin/sh\necho "$3" >> "$0.refs"\necho "{}"\n')
+            skopeo.chmod(0o755)
+            result = subprocess.run(
+                [checks.ROOT / "bin/container", "check-digests"],
+                env={**os.environ, "PATH": folder + os.pathsep + os.environ["PATH"]},
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            refs = skopeo.with_suffix(".refs").read_text().splitlines()
+            self.assertEqual(len(set(refs)), 3)
 
     def test_invoice(self):
         rule = {"context":"invoice", "location":"/invoice[1]", "assertions":[]}

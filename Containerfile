@@ -4,7 +4,7 @@
 # Base image: Fedora 45 multi-arch OCI index (amd64, arm64, ppc64le, s390x).
 # Non-Docker, non-Google registry. Verify digest updates with:
 #   bin/container check-digests
-ARG BASE_IMAGE=registry.fedoraproject.org/fedora:45@sha256:d6fed9d867dfa666f09fb8b1a2447b8e80bc63fefd59c6b2e1860232f19605e3
+ARG BASE_IMAGE=registry.fedoraproject.org/fedora:45@sha256:e8f557c53f9cf21c1d1ee7a48630a1ab719ce43e3d3685b3c09ece33954eae8e
 ARG RUSTUP_VERSION=1.29.4
 ARG RUST_VERSION=1.100.1
 ARG TOOLCHAIN_IMAGE=toolchain

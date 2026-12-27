@@ -1023,9 +1023,11 @@ PY
 cmd_check_digests() {
   cmd_check_policy
   base_ref=$(sed -n 's/^ARG BASE_IMAGE=//p' "$containerfile" | head -n 1)
+  pin_status=0
   for ref in "$base_ref" "$TRIVY_IMAGE" "$ZOT_IMAGE"; do
-    python3 "$script_dir/_container.py" pin "$ref"
+    python3 "$script_dir/_container.py" pin "$ref" || pin_status=1
   done
+  return "$pin_status"
 }
 
 cmd_push() {
