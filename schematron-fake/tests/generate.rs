@@ -544,3 +544,17 @@ fn rule_text_hides_the_outer_value_during_repair() {
     .unwrap();
     assert!(check(&schema, "#ALL", 77).contains("inner"));
 }
+
+#[test]
+fn unnamed_external_patterns_have_distinct_coverage() {
+    use schematron_core::schema::{MemoryResolver, SchemaOptions};
+    let resolver = MemoryResolver::new().with("other.xml", "<outside/>");
+    let options = SchemaOptions::new().with_resolver(std::sync::Arc::new(resolver));
+    let schema = Schema::from_str_with(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+        <pattern><rule context="r"><assert test="@id">missing</assert></rule></pattern>
+        <pattern documents="'other.xml'"><rule context="outside"><assert test="true()">one</assert></rule></pattern>
+        <pattern documents="'other.xml'"><rule context="outside"><assert test="true()">two</assert></rule></pattern>
+        </schema>"#, &options).unwrap();
+    check(&schema, "#ALL", 7);
+}

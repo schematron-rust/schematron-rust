@@ -404,28 +404,14 @@ impl<'a> Search<'a> {
         if let Some(uri) = self.base_uri {
             document.set_base_uri(uri);
         }
-        let report = self.schema.validate_with(&document, &self.validate)?;
+        let (report, indices) = self
+            .schema
+            .validate_with_pattern_indices(&document, &self.validate)?;
         let mut fired = BTreeSet::new();
         let mut failures = Vec::new();
-        // Each primary pattern produces exactly one report, in schema order.
-        // A documents expression can instead produce zero or many reports.
-        let mut primary = self
-            .active
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.documents.is_none());
-        for run in &report.patterns {
-            let pattern = if run.documents.is_some() {
-                self.active
-                    .iter()
-                    .enumerate()
-                    .find(|(_, p)| p.documents.is_some() && p.id == run.id)
-            } else {
-                primary.next()
-            };
+        for (run, index) in report.patterns.iter().zip(indices) {
             for rule in &run.rules {
-                let identity = pattern.and_then(|(index, _)| {
-                    let &r = self.rules[index].get(rule.context.as_str())?;
+                let identity = self.rules[index].get(rule.context.as_str()).and_then(|&r| {
                     fired.insert((index, r));
                     run.documents.is_none().then_some((index, r))
                 });

@@ -761,3 +761,27 @@ fn very_long_flat_chains_evaluate_without_overflowing_the_stack() {
     let chain = vec!["1 = 1"; 1000].join(" = ");
     assert_eq!(evaluated("xslt", &format!("string({chain})")), "true");
 }
+
+#[test]
+fn target_indices_follow_active_patterns_even_with_empty_and_repeated_targets() {
+    use schematron_core::schema::{MemoryResolver, SchemaOptions};
+    let resolver = MemoryResolver::new()
+        .with("one.xml", "<outside/>")
+        .with("two.xml", "<outside/>");
+    let options = SchemaOptions::new().with_resolver(std::sync::Arc::new(resolver));
+    let schema = schematron_core::Schema::from_str_with(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+        <pattern documents="()"><rule context="outside"><assert test="true()">zero</assert></rule></pattern>
+        <pattern documents="('one.xml','two.xml')"><rule context="outside"><assert test="true()">two</assert></rule></pattern>
+        <pattern><rule context="r"><assert test="document('one.xml')/outside">one</assert></rule></pattern>
+        </schema>"#, &options).unwrap();
+    let document = schematron_core::Document::from_str("<r/>").unwrap();
+    for parallel in [false, true] {
+        let opts = schematron_core::ValidateOptions::new().with_parallel_patterns(parallel);
+        let (report, indices) = schema
+            .validate_with_pattern_indices(&document, &opts)
+            .unwrap();
+        assert_eq!(indices, [1, 1, 2]);
+        assert_eq!(report, schema.validate_with(&document, &opts).unwrap());
+    }
+}

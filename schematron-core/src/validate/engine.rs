@@ -130,13 +130,14 @@ pub(crate) fn validate(
     schema: &Schema,
     document: &Document,
     options: &ValidateOptions,
+    indices: Option<&mut Vec<usize>>,
 ) -> Result<Report> {
     options.validate()?;
     let time = ValidationTime::from_options(options);
     if !schema.uses_document_function() {
-        return validate_once(schema, document, &Documents::new(), options, time);
+        return validate_once(schema, document, &Documents::new(), options, time, indices);
     }
-    validate_loading_documents(schema, document, options, time)
+    validate_loading_documents(schema, document, options, time, indices)
 }
 
 /// Validates a streamed document: one repeating record parsed, matched,
@@ -276,6 +277,7 @@ fn validate_loading_documents(
     document: &Document,
     options: &ValidateOptions,
     time: ValidationTime,
+    mut indices: Option<&mut Vec<usize>>,
 ) -> Result<Report> {
     // A working copy, because merging documents in mutates the arena and the
     // caller's document must not change under them.
@@ -284,7 +286,18 @@ fn validate_loading_documents(
 
     for _ in 0..MAX_DOCUMENT_PASSES {
         documents.clear_missing();
-        let outcome = validate_once(schema, &working, &documents, options, time);
+        // Discard the mapping from the previous, incomplete pass.
+        if let Some(previous) = &mut indices {
+            previous.clear();
+        }
+        let outcome = validate_once(
+            schema,
+            &working,
+            &documents,
+            options,
+            time,
+            indices.as_deref_mut(),
+        );
 
         let wanted = documents.missing();
         if wanted.is_empty() {
@@ -371,6 +384,7 @@ fn validate_once(
     documents: &Documents,
     options: &ValidateOptions,
     time: ValidationTime,
+    indices: Option<&mut Vec<usize>>,
 ) -> Result<Report> {
     let keys = build_keys(schema, document, time)?;
     let run = Run {
@@ -420,9 +434,9 @@ fn validate_once(
     }
 
     report.patterns = if options.is_parallel() && active.len() > 1 {
-        run_patterns_in_parallel(run, &active, &variables)?
+        run_patterns_in_parallel(run, &active, &variables, indices)?
     } else {
-        run_patterns_sequentially(run, &active, &mut variables)?
+        run_patterns_sequentially(run, &active, &mut variables, indices)?
     };
     Ok(report)
 }
@@ -432,11 +446,16 @@ fn run_patterns_sequentially(
     run: Run<'_>,
     active: &[&Pattern],
     variables: &mut Variables,
+    mut indices: Option<&mut Vec<usize>>,
 ) -> Result<Vec<ActivePattern>> {
     let mut out = Vec::new();
     let mut failures = 0;
-    for pattern in active {
-        if run_over_targets(run, pattern, variables, &mut failures, &mut out)? {
+    for (index, pattern) in active.iter().enumerate() {
+        let done = run_over_targets(run, pattern, variables, &mut failures, &mut out)?;
+        if let Some(indices) = &mut indices {
+            indices.resize(out.len(), index);
+        }
+        if done {
             break;
         }
     }
@@ -493,6 +512,7 @@ fn run_patterns_in_parallel(
     run: Run<'_>,
     active: &[&Pattern],
     variables: &Variables,
+    indices: Option<&mut Vec<usize>>,
 ) -> Result<Vec<ActivePattern>> {
     // One thread per pattern would be wasteful for a schema with fifty of
     // them, so the patterns are dealt out into at most this many chunks.
@@ -554,6 +574,9 @@ fn run_patterns_in_parallel(
         ordered.extend(result?);
     }
     ordered.sort_by_key(|(index, _)| *index);
+    if let Some(indices) = indices {
+        indices.extend(ordered.iter().map(|(index, _)| *index));
+    }
     Ok(ordered.into_iter().map(|(_, pattern)| pattern).collect())
 }
 

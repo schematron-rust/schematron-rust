@@ -1027,7 +1027,25 @@ impl Schema {
         document: &Document,
         options: &crate::ValidateOptions,
     ) -> Result<crate::Report> {
-        crate::validate::validate(self, document, options)
+        crate::validate::validate(self, document, options, None)
+    }
+
+    /// Validates and returns the zero-based active pattern index of each
+    /// entry in [`Report::patterns`](crate::Report::patterns). A pattern
+    /// with `@documents` may contribute zero or several entries, even when
+    /// it has no ID. Indices follow schema order within the selected phase.
+    ///
+    /// # Errors
+    ///
+    /// As [`Schema::validate_with`].
+    pub fn validate_with_pattern_indices(
+        &self,
+        document: &Document,
+        options: &crate::ValidateOptions,
+    ) -> Result<(crate::Report, Vec<usize>)> {
+        let mut indices = Vec::new();
+        let report = crate::validate::validate(self, document, options, Some(&mut indices))?;
+        Ok((report, indices))
     }
 
     /// Validates a document read from `source` one record at a time, never

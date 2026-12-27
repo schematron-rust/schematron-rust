@@ -336,3 +336,11 @@ different execution strategy: one repeating record parsed, matched, fired,
 and discarded at a time, rather than one pass over an already-complete tree.
 Only for a schema whose active patterns are provably local to one record's
 own subtree; anything else is refused by name rather than approximated.
+
+## Pattern identity across external targets
+
+`Schema::validate_with_pattern_indices` returns the report and one zero-based
+active pattern index per report pattern. Indices follow schema order after
+phase selection. A pattern with no targets contributes no entry. Each of
+several targets repeats its pattern's index. This lets fake data generation
+track unnamed patterns independently without changing serialized reports.
