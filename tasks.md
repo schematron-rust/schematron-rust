@@ -1,5 +1,19 @@
 # Production readiness tasks
 
+## Release 0.27.0 handoff (2026-12-27)
+
+- [x] Published and verified the four crates, six [release archives](https://github.com/schematron-rust/schematron-rust/releases/tag/v0.27.0),
+  [website](https://schematron-rust.github.io/) and four [Homebrew bottles](https://github.com/schematron-rust/homebrew-tap/releases/tag/schematron-0.27.0).
+  The macOS ARM64 bottle passed installation and the formula test.
+- [ ] **Submit winget 0.27.0.** GitHub denied pull request creation for
+  `joelparkerhenderson` in `microsoft/winget-pkgs`. After resolving access,
+  [open the prepared pull request](https://github.com/microsoft/winget-pkgs/compare/master...joelparkerhenderson:winget-pkgs:schematron-rust.schematron-0.27.0?expand=1).
+  The [fork commit](https://github.com/joelparkerhenderson/winget-pkgs/commit/151900eee99653c2f8c93d6d8a468281e8deeba6)
+  adds only the three manifests. The [Windows job](https://github.com/schematron-rust/schematron-rust/actions/runs/52040856374/job/160915109518)
+  passed validation, local manifest installation, version checking and uninstall.
+  After Microsoft merges it, verify installation from the public catalog and
+  update the installation notes listed below.
+
 ## Audit 2026-12-26
 
 See the [reproductions and expected results](docs/audits/2026-12-26.md).
@@ -72,7 +86,7 @@ The audit above covers the whole repository. A14 is tracked there once.
   `shift_point` (`08f8929`) with explicit nonfinite handling. Tested finite
   extremes, signed zero, infinities and NaN.
 
-## Next, in priority order (2026-12-26)
+## Next, in priority order (2026-12-27)
 
 1. [ ] **G08** Decide whether to make `SvrlOptions` and `TextOptions`
    `#[non_exhaustive]` before 1.0. The builders are ready. This breaks
@@ -100,6 +114,7 @@ The audit above covers the whole repository. A14 is tracked there once.
    maintain a documented `mmdebstrap` minimal Debian builder recipe as a drop-in
    Stage 1 replacement.
 6. [ ] **Finish winget onboarding once Microsoft merges the initial package review.**
+   The 0.27.0 submission is blocked as described in the release handoff above.
    Submissions are open for 0.23.0
    ([`microsoft/winget-pkgs#515173`](https://github.com/microsoft/winget-pkgs/pull/515173)),
    0.26.0
@@ -264,8 +279,8 @@ fails without the change, the specification matches the code, and the
 - [x] **Homebrew.** `brew install schematron-rust/tap/schematron`, from the
   formula `bin/homebrew-formula` writes. It installs the binaries that the
   release workflow attaches to each GitHub release, from bottles attached to the
-  tap repository's releases, so it needs no developer tools. `0.26.1` bottles
-  are published on `schematron-rust/homebrew-tap` (`schematron-0.26.1`).
+  tap repository's releases, so it needs no developer tools. `0.27.0` bottles
+  are published on `schematron-rust/homebrew-tap` (`schematron-0.27.0`).
 - [ ] **winget package.** The release workflow builds Windows binaries, and
   `bin/winget-manifest` writes the manifest. `winget install` works once
   Microsoft merges one of the open initial package submissions:
