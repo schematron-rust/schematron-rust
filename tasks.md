@@ -18,24 +18,36 @@ See the [reproductions and expected results](docs/audits/2026-12-26.md).
 
 ### P1 · Verification and correctness
 
-- [ ] **A04** Bind bundle provenance and image labels to the actual build inputs.
-- [ ] **A05** Require a verified match for every pinned digest.
-- [ ] **A06** Check scan coverage and enforce the documented release policy.
-- [ ] **A07** Assert the actual CLI JSON fields in the container smoke test.
-- [ ] **A08** Exercise multiple streaming patterns and compare complete reports in fuzzing.
-- [ ] **A09** Benchmark equivalent streaming work and document memory use accurately.
-- [ ] **A10** Check the specific expected reference divergence for each case.
-- [ ] **A11** Identify fired external rules correctly in fake data warnings.
-- [ ] **A12** Align title markup and paragraph expression checking with the specification.
-- [ ] **A13** Detect swapped exit code descriptions in the synchronization test.
+- [x] **A04** Require clean build inputs and verify the archived image's
+  revision, platform, version and embedded CLI lockfile before signing.
+- [x] **A05** Compare all three raw manifests with their pins and require the
+  loopback registry digest header. Refreshed the verified Fedora 45 pin.
+- [x] **A06** Check every locked package name and version, apply the release
+  policy including known exploitation, and document the lockfile scan scope.
+- [x] **A07** Check the fired invoice rule and nested assertion results for
+  valid and invalid documents. Reject missing report structure.
+- [x] **A08** Compare complete reports at one fixed time in the streaming
+  fuzzer, including multi-pattern runs without a failure cap.
+- [x] **A09** Time parsing and validation with identical input and retention
+  settings. Keep a separate baseline for already parsed documents.
+- [x] **A10** Match the expected differences for each of seven ISO cases.
+  Reject unrelated changes, including errors in place of valid results.
+- [x] **A11** Track source pattern indices across external runs, including
+  two unnamed patterns with the same target and rule context.
+- [x] **A12** Retain title markup and compile title and paragraph expressions
+  at every scope. Cover inherited parameters and streaming eligibility.
+- [x] **A13** Match each exit code with the description on its own row.
+  Test swapped schema and document codes as a negative control.
 
 ### P2 · Edge cases and documentation
 
-- [ ] **A14** Preserve the highest exit code when a document error precedes
-  an unknown phase. Test both input orders (introduced in `89a6325`).
-- [ ] **A15** Correct the streaming memory boundary and binding scopes.
-- [ ] **A16** Refresh corpus counts and platform results.
-- [ ] **A17** Keep the audit index current as new reports arrive.
+- [x] **A14** Preserve the highest observed exit when an unknown phase stops
+  a batch. Test both input orders (introduced in `89a6325`).
+- [x] **A15** Document direct-child subtree retention, accumulated report
+  data and the four supported binding scopes.
+- [x] **A16** Record results for all 32 cases, with 23 agreements on macOS
+  and 25 on Ubuntu. Distinguish reference limitations and divergences.
+- [x] **A17** Link the audit directory from the specification index.
 
 ## Review of Claude co-authored changes (2026-12-27)
 
@@ -48,17 +60,17 @@ The audit above covers the whole repository. A14 is tracked there once.
 - [x] **Reference tests.** Reject different exact integers and decimals in
   the Saxon comparison, including adjacent integers above 2^53 (E49,
   fixed in `c51f4e0`). Include a negative control for each tolerance change.
-- [ ] **CLI coverage.** Restore exact function and merged-region checks for
-  CLI code after the crate split (`cb37772`, `b7512cc`). Retain the core gate.
-- [ ] **Review size.** Separate parser, evaluator and unrelated function
-  changes into independently testable commits. Keep regression tests with
-  each fix. The 31-file change in `3f36dfd` combined all three.
-- [ ] **Configuration drift.** Review repeated Cargo profiles, lint settings
-  and lockfile updates across the four crates. Share settings or check them
-  for consistency while preserving independent packaging.
-- [ ] **Coverage-driven changes.** Review the exponent fallback in
-  `shift_point` (`08f8929`). Pin finite and nonfinite behavior in tests and
-  make any production fallback explicit about which inputs require it.
+- [x] **CLI coverage.** Restored 100% function and merged-region checks for
+  the CLI after the crate split (`cb37772`, `b7512cc`). Retained the core gate.
+- [x] **Review size.** Added contribution guidance on independently testable
+  changes with regression tests. Split these fixes by concern in response
+  to the 31-file change in `3f36dfd`.
+- [x] **Configuration drift.** Added `bin/check-crate-settings` to local CI
+  to compare profiles, lints and shared dependency versions across the
+  four independently packaged crates.
+- [x] **Coverage-driven changes.** Replaced the exponent fallback in
+  `shift_point` (`08f8929`) with explicit nonfinite handling. Tested finite
+  extremes, signed zero, infinities and NaN.
 
 ## Next, in priority order (2026-12-26)
 

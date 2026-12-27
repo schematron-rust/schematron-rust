@@ -11,6 +11,17 @@ git history; this file starts where the first output-affecting change did.
   evaluation error. This also applies to functions that compare dates.
 - Bundle export now requires a new destination directory and preserves
   existing files and links.
+- The CLI keeps an earlier document error (exit 4) when validation stops
+  at an unknown phase (exit 3).
+- Titles retain mixed content. The new `title_content` field on `SchemaModel`
+  and `Pattern` requires updating exhaustive struct literals. The existing
+  `title` field still provides plain text. Invalid XPath in titles and
+  paragraphs now fails schema compilation.
+- `Schema::validate_with_pattern_indices` identifies the source pattern for
+  each run. Fake data generation uses it to track unnamed external patterns
+  separately and avoid false warnings about unfired rules.
+- Container release checks now verify source revision, embedded lockfile,
+  registry digests, scan coverage and invoice report contents.
 
 ## 0.26.1 - 2026-12-26
 
