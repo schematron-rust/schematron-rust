@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Offline positive and negative controls for the container release checks."""
+import io
+import json
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import _container as checks
+
+
+def archive(entries):
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w") as output:
+        for name, raw in entries.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(raw)
+            output.addfile(info, io.BytesIO(raw))
+    return data.getvalue()
+
+
+class ContainerChecks(unittest.TestCase):
+    def test_source(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            def git(*args):
+                subprocess.run(["git", *args], cwd=root, check=True)
+            git("init", "-q")
+            (root / ".containerignore").write_text("**\n!src/**\n")
+            (root / "src").mkdir()
+            source = root / "src/lib.rs"
+            source.write_text("original")
+            git("add", ".containerignore", "src/lib.rs")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.org",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+            self.assertTrue(checks.revision(root))
+            source.write_text("changed")
+            with self.assertRaises(SystemExit):
+                checks.revision(root)
+            source.write_text("original")
+            (root / "src/new.rs").touch()
+            with self.assertRaises(SystemExit):
+                checks.revision(root)
+
+    def test_archive(self):
+        files = {}
+        def blob(data):
+            key = checks.digest(data)
+            files["blobs/" + key.replace(":", "/")] = data
+            return {"digest": key}
+        config = {"os": "linux", "architecture": "arm64", "config": {"Labels": {
+            "org.opencontainers.image.version": "1", "org.opencontainers.image.revision": "abc"}}}
+        for lock in [(checks.ROOT / "schematron-cli/Cargo.lock").read_bytes(), b"other"]:
+            manifest = {"config": blob(json.dumps(config).encode()),
+                        "layers": [blob(archive({checks.LOCK: lock}))]}
+            files["index.json"] = json.dumps({"manifests": [blob(json.dumps(manifest).encode())]}).encode()
+            def verify(*args):
+                checks.verify_archive(io_path, *args)
+            with tempfile.TemporaryDirectory() as folder:
+                io_path = Path(folder) / "oci.tar"
+                io_path.write_bytes(archive(files))
+                if lock != b"other":
+                    verify("1", "abc", "arm64")
+                else:
+                    with self.assertRaises(SystemExit):
+                        verify("1", "abc", "arm64")
+                for args in [("2", "abc", "arm64"), ("1", "old", "arm64"), ("1", "abc", "amd64")]:
+                    with self.assertRaises(SystemExit):
+                        verify(*args)
+
+    def test_registry(self):
+        for raw in [b'{"manifests":[]}', b'{"layers":[]}']:
+            with patch("subprocess.check_output", return_value=raw):
+                checks.check_pin("example.com/test:tag@" + checks.digest(raw))
+                with self.assertRaises(SystemExit):
+                    checks.check_pin("example.com/test:tag@" + checks.digest(raw + b"\n"))
+            with self.assertRaises(SystemExit):
+                checks.check_manifest(raw, "")
+
+    def test_invoice(self):
+        rule = {"context":"invoice", "location":"/invoice[1]", "assertions":[]}
+        report = {"patterns":[{"id":"structure", "rules":[rule]}]}
+        checks.check_invoice(report, False)
+        with self.assertRaises((KeyError, SystemExit)):
+            checks.check_invoice({}, False)
+        rule["assertions"].append({"kind":"FailedAssert", "test":"@id"})
+        checks.check_invoice(report, True)
+        with self.assertRaises(SystemExit):
+            checks.check_invoice(report, False)
+
+    def test_scan(self):
+        packages = [{"Name":"a", "Version":"1"}, {"Name":"a", "Version":"2"}]
+        result = {"Type":"cargo", "Target":checks.LOCK, "Packages":packages}
+        def scan():
+            checks.check_scan({"Results":[result]}, {"exceptions":[]},
+                              {"package":[{"name":"a","version":v} for v in ["1","2"]]},
+                              lambda: {"CVE-2026-12345"})
+        scan()
+        for subset in [packages[:1], [packages[0], {"Name":"a","Version":"3"}]]:
+            result["Packages"] = subset
+            with self.assertRaises(SystemExit):
+                scan()
+        result["Packages"] = packages
+        for fields in [{"KnownExploited":True}, {"Aliases":["CVE-2026-12345"]},
+                       {"Severity":"HIGH"}, {"Severity":"CRITICAL","FixedVersion":"2"}]:
+            result["Vulnerabilities"] = [{"Severity":"MEDIUM","VulnerabilityID":"GHSA-example", **fields}]
+            with self.assertRaises(SystemExit):
+                scan()
+
+
+if __name__ == "__main__":
+    unittest.main()

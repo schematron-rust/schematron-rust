@@ -78,6 +78,22 @@ available locally and in continuous integration (CI).
 - Automate digest update proposals, rebuilds, and tests. Rescan released
   images regularly, even when application code has not changed.
 
+### Local verification
+
+Use Python 3.11 or later. Builds and exports require committed build inputs.
+The image records the full revision. Export checks the OCI platform, version,
+revision, blob digests and embedded lockfile before producing metadata.
+`check-digests` requires Skopeo and compares the raw manifest or index bytes
+for each upstream tag with its pin. The loopback registry must return a
+matching `Docker-Content-Digest` header.
+
+The weekly scan covers the final scratch image. Its lockfile includes dev
+and platform dependencies. Check every name and version against the CLI
+lockfile. For reported vulnerabilities, consult the CISA KEV feed (supply a
+current JSON copy via `CONTAINER_KEV_FILE` offline). Block known exploited
+findings regardless of severity and block fixable high or critical findings.
+Only unfixed high or critical findings may use a documented, unexpired exception.
+
 ## Test independence
 
 1. On a clean runner, block access to Docker and Google services. Build and

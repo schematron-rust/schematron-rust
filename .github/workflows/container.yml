@@ -9,7 +9,7 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    # Weekly rescan of base image and locked Rust dependencies even when source
+    # Weekly rescan of the scratch image and its embedded Cargo.lock even when source
     # code has not changed.
     - cron: '17 6 * * 1'
   workflow_dispatch:

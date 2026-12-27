@@ -42,7 +42,7 @@ Commands:
       and execute a locked-down --version check.
   scan [--archive PATH | --image IMAGE]
       Scan the OCI archive with Trivy (non-Google DB repo), enforce Cargo.lock
-      package coverage, and block unexcepted fixable HIGH/CRITICAL findings.
+      package coverage, block known exploited and fixable HIGH/CRITICAL findings.
   release-bundle [--image IMAGE] [--out-dir DIR]
       Export OCI archive, CycloneDX 1.5 SBOM, in-toto/SLSA provenance,
       release-manifest.json, and optional OpenSSH signature
@@ -52,7 +52,7 @@ Commands:
       Verify signature, artifact checksums, provenance subject digest, and OCI
       index digest; load the archive offline; and run smoke tests.
   check-digests
-      Compare pinned SHA-256 image digests against live upstream manifests.
+      Compare pinned SHA-256 digests against raw upstream manifests using skopeo.
   push <REGISTRY_IMAGE>
       Push the local image to an explicitly specified OCI registry reference.
   test-independence
@@ -70,7 +70,7 @@ read_rust_version() {
 }
 
 read_git_revision() {
-  GIT_CONFIG_GLOBAL=/dev/null git -C "$repo_root" rev-parse --short=12 HEAD 2>/dev/null || echo "unknown"
+  python3 "$script_dir/_container.py" revision
 }
 
 read_source_date_epoch() {
@@ -450,6 +450,7 @@ cmd_build() {
       podman tag "$tag" "${IMAGE_NAME}:${version}"
     fi
   fi
+  [ "$revision" = "$(read_git_revision)" ] || { echo "error: build inputs changed" >&2; exit 1; }
   podman image inspect "$tag" --format 'built {{.Id}} size={{.Size}}'
 }
 
@@ -540,18 +541,12 @@ PY
 
   echo "==> Test valid XML document (JSON report)"
   json_out=$(run_locked -v "$fixtures:/work:ro" "$image" -s /work/invoice.sch -f json /work/invoice-good.xml)
-  python3 - "$json_out" <<'PY'
-import json
-import sys
-
-report = json.loads(sys.argv[1])
-if not isinstance(report, dict) or report.get("failed_asserts"):
-    raise SystemExit(f"error: expected valid JSON report, got: {sys.argv[1][:300]}")
-PY
+  printf '%s' "$json_out" | python3 "$script_dir/_container.py" invoice good
 
   echo "==> Test invalid XML document (expect exit 1)"
   status=0
-  run_locked -v "$fixtures:/work:ro" "$image" -s /work/invoice.sch /work/invoice-bad.xml >/dev/null || status=$?
+  bad_json=$(run_locked -v "$fixtures:/work:ro" "$image" -s /work/invoice.sch -f json /work/invoice-bad.xml) || status=$?
+  printf '%s' "$bad_json" | python3 "$script_dir/_container.py" invoice bad
   if [ "$status" -ne 1 ]; then
     echo "error: expected exit code 1 for invalid document, got $status" >&2
     exit 1
@@ -670,70 +665,9 @@ cmd_scan() {
   fi
   rm_container_dir "$oci_dir" "$trivy_out"
 
-  python3 - "$report_json" "$exceptions_file" <<'PY'
-import datetime
-import json
-import pathlib
-import sys
+  cmd_check_policy
+  python3 "$script_dir/_container.py" scan "$report_json" "$exceptions_file"
 
-report = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-exceptions_data = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))
-today = datetime.date.today()
-
-valid_exceptions = {}
-for entry in exceptions_data.get("exceptions", []):
-    exp_date = datetime.date.fromisoformat(entry["expires"])
-    if exp_date >= today:
-        valid_exceptions[entry["id"]] = entry
-
-results = report.get("Results") or []
-cargo_results = [r for r in results if r.get("Type") == "cargo"]
-if not cargo_results:
-    raise SystemExit("error: scanner coverage failed — no Cargo.lock result found in Trivy report")
-
-pkg_names = set()
-for r in cargo_results:
-    for pkg in r.get("Packages") or []:
-        name = pkg.get("Name")
-        if name:
-            pkg_names.add(name)
-
-required_pkgs = {"quick-xml", "clap", "regex", "rust_decimal", "thiserror"}
-missing = sorted(required_pkgs - pkg_names)
-if len(pkg_names) < 10 or missing:
-    raise SystemExit(
-        f"error: scanner coverage incomplete — cataloged={len(pkg_names)}, missing={missing}"
-    )
-
-blocking = []
-review_needed = []
-for r in results:
-    for v in r.get("Vulnerabilities") or []:
-        sev = (v.get("Severity") or "").upper()
-        vid = v.get("VulnerabilityID") or "unknown"
-        fixed = bool(v.get("FixedVersion"))
-        if sev in ("HIGH", "CRITICAL"):
-            if vid in valid_exceptions:
-                print(f"note: excepted {sev} {vid} (expires {valid_exceptions[vid]['expires']})")
-            elif fixed:
-                blocking.append((sev, vid, v.get("PkgName"), v.get("InstalledVersion"), v.get("FixedVersion")))
-            else:
-                review_needed.append((sev, vid, v.get("PkgName"), v.get("InstalledVersion")))
-
-if review_needed:
-    print("error: unfixed HIGH/CRITICAL findings require documented exception in exceptions.json:", file=sys.stderr)
-    for item in review_needed:
-        print(f"  - {item}", file=sys.stderr)
-    sys.exit(1)
-
-if blocking:
-    print("error: fixable HIGH/CRITICAL vulnerabilities block release:", file=sys.stderr)
-    for item in blocking:
-        print(f"  - {item}", file=sys.stderr)
-    sys.exit(1)
-
-print(f"scan OK: cataloged_cargo_packages={len(pkg_names)} blocking=0")
-PY
 }
 
 cmd_release_bundle() {
@@ -761,7 +695,6 @@ cmd_release_bundle() {
   fi
   version=$(read_version)
   rust_version=$(read_rust_version)
-  revision=$(read_git_revision)
   arch=$(detect_arch)
 
   # Reserve the final directory in one operation. Never reuse a previous
@@ -784,7 +717,9 @@ cmd_release_bundle() {
   echo "==> Exporting OCI archive: ${out_dir}/${archive_file}"
   podman save --format oci-archive -o "${out_dir}/${archive_file}" "$image"
 
-  metadata_json="$work_root/cargo-metadata.json"
+  revision=$(read_git_revision)
+  python3 "$script_dir/_container.py" archive "$out_dir/$archive_file" "$version" "$revision" "$arch"
+  metadata_json=$(mktemp "$out_dir/metadata.XXXXXXXX")
   mkdir -p "$work_root"
   toolchain_tag=$(default_toolchain_tag)
   if command -v cargo >/dev/null 2>&1; then
@@ -988,6 +923,7 @@ print(f"bundle OK: digest={oci_digest} components={len(components)}")
 PY
 
   rm -f "$metadata_json"
+  [ "$revision" = "$(read_git_revision)" ] || { echo "error: bundle inputs changed" >&2; exit 1; }
 
   if [ -n "${CONTAINER_SIGNING_KEY:-}" ]; then
     echo "==> Signing ${manifest_file} with OpenSSH Ed25519 key"
@@ -1088,17 +1024,8 @@ cmd_check_digests() {
   cmd_check_policy
   base_ref=$(sed -n 's/^ARG BASE_IMAGE=//p' "$containerfile" | head -n 1)
   for ref in "$base_ref" "$TRIVY_IMAGE" "$ZOT_IMAGE"; do
-    unpinned="${ref%@sha256:*}"
-    pinned_digest="${ref#*@}"
-    live_digest=$(podman manifest inspect "$unpinned" | python3 -c '
-import json, sys, hashlib
-raw = sys.stdin.read()
-doc = json.loads(raw)
-print("sha256:" + hashlib.sha256(raw.encode("utf-8")).hexdigest() if "manifests" in doc else "")
-')
-    echo "${unpinned}: pinned=${pinned_digest} (live manifest checked, raw-hash=${live_digest:-n/a})"
+    python3 "$script_dir/_container.py" pin "$ref"
   done
-  echo "note: use 'skopeo inspect --raw docker://<ref> | sha256sum' or Dependabot docker PRs for exact registry Index digests."
 }
 
 cmd_push() {
@@ -1215,10 +1142,12 @@ PY
     echo "==> Pushing ${image} -> docker://${pushed_ref}"
     podman push --tls-verify=false --format oci "$image" "docker://${pushed_ref}"
 
-    reg_digest=$(python3 - "$host_addr" "${version}-linux-${arch}" <<'PY'
+    reg_digest=$(python3 - "$script_dir" "$host_addr" "${version}-linux-${arch}" <<'PY'
 import hashlib, sys, urllib.request
 
-host, tag = sys.argv[1], sys.argv[2]
+sys.path.insert(0, sys.argv[1])
+from _container import check_manifest
+host, tag = sys.argv[2:]
 req = urllib.request.Request(
     f"http://{host}/v2/schematron-rust/schematron/manifests/{tag}",
     headers={"Accept": "application/vnd.oci.image.manifest.v1+json"},
@@ -1226,10 +1155,7 @@ req = urllib.request.Request(
 with urllib.request.urlopen(req, timeout=5) as resp:
     body = resp.read()
     hdr = resp.headers.get("Docker-Content-Digest", "").strip()
-computed = "sha256:" + hashlib.sha256(body).hexdigest()
-if hdr and hdr != computed:
-    raise SystemExit(f"error: Docker-Content-Digest mismatch: header={hdr} computed={computed}")
-print(computed)
+print(check_manifest(body, hdr))
 PY
 )
     echo "==> Verified zot manifest digest: ${reg_digest}"
@@ -1336,7 +1262,7 @@ for r in trivy_report.get("Results") or []:
     if r.get("Type") == "cargo":
         for pkg in r.get("Packages") or []:
             if pkg.get("Name"):
-                cargo_pkgs.add(pkg["Name"])
+                cargo_pkgs.add((pkg["Name"], pkg["Version"]))
 
 other_arch = "amd64" if arch == "arm64" else "arm64"
 passed = [
