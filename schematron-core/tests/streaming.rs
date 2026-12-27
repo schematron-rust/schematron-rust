@@ -36,25 +36,27 @@ fn findings(report: &schematron_core::Report) -> Vec<String> {
 /// exactly — the property every other test in this file that isn't
 /// specifically about *refusing* a schema ultimately reduces to.
 #[track_caller]
-fn assert_streaming_matches_full(schema_source: &str, document: &str) {
+fn assert_streaming_matches_full(schema_source: &str, document: &str) -> schematron_core::Report {
     let schema = Schema::from_str(schema_source).expect("schema should compile");
     schema
         .streaming_eligible()
         .unwrap_or_else(|reason| panic!("expected this schema to be streaming-eligible: {reason}"));
 
     let full_document = Document::from_str(document).expect("document should parse");
+    let options = ValidateOptions::new().with_current_time(0.0);
     let full = schema
-        .validate(&full_document)
+        .validate_with(&full_document, &options)
         .expect("full validation should run");
 
     let streamed = schema
-        .validate_streaming(document.as_bytes(), &ValidateOptions::new())
+        .validate_streaming(document.as_bytes(), &options)
         .expect("streaming validation should run");
 
     assert_eq!(
         streamed, full,
         "streaming and full validation disagreed for:\n{document}"
     );
+    streamed
 }
 
 #[test]
@@ -779,7 +781,7 @@ fn streaming_propagates_option_phase_and_record_eval_errors() {
 
 #[test]
 fn nested_records_preserve_both_patterns_and_all_metadata() {
-    assert_streaming_matches_full(
+    let report = assert_streaming_matches_full(
         &schema_with(
             r#"<pattern id="first"><rule context="r" id="rule">
           <assert test="@id" flag="missing" role="required" diagnostics="help">missing</assert>
@@ -789,4 +791,32 @@ fn nested_records_preserve_both_patterns_and_all_metadata() {
         ),
         "<root><group><r/><r id='ok'/></group><group><r/></group></root>",
     );
+    assert_eq!(report.patterns.len(), 2);
+    let mut changed = report.clone();
+    let flag = changed.patterns[0].rules[0].assertions[0].flag.take();
+    assert_eq!(flag.as_deref(), Some("missing"));
+    assert_ne!(changed, report);
+    let mut missing = report.clone();
+    let clean = missing.patterns[0].rules.remove(1);
+    assert!(clean.assertions.is_empty());
+    assert_ne!(missing, report);
+}
+
+#[test]
+fn clean_record_retention_depends_on_the_report_option() {
+    let schema = Schema::from_str(&schema_with(
+        r#"<pattern><rule context="r"><assert test="@id">needs id</assert></rule></pattern>"#,
+    ))
+    .unwrap();
+    let source = "<root><r id='a'/><r id='b'/></root>";
+    let document = Document::from_str(source).unwrap();
+    for (retain, count) in [(true, 2), (false, 0)] {
+        let options = ValidateOptions::new().with_record_fired_rules(retain);
+        let full = schema.validate_with(&document, &options).unwrap();
+        let streamed = schema
+            .validate_streaming(source.as_bytes(), &options)
+            .unwrap();
+        assert_eq!(streamed, full);
+        assert_eq!(streamed.count_fired_rules(), count);
+    }
 }
