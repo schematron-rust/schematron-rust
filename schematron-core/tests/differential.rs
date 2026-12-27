@@ -126,6 +126,41 @@ const KNOWN_DIVERGENCES: &[(&str, &str)] = &[
     ),
 ];
 
+/// A listed exception covers exactly the recorded findings, dispatch and
+/// locations on both sides. Never accept a parse failure as a difference.
+fn divergence_record(svrl: &str) -> Result<String, String> {
+    let mut record = format!("rules {:?}\n", fired_rules(svrl)?);
+    for (finding, location) in findings(svrl)?.iter().zip(locations(svrl)?) {
+        record.push_str(&format!("{location} {finding:?}\n"));
+    }
+    Ok(record)
+}
+
+fn expected_divergence(name: &str, reference: &str, ours: &str) -> bool {
+    let (Ok(reference), Ok(ours)) = (divergence_record(reference), divergence_record(ours)) else {
+        return false;
+    };
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/differential")
+        .join(format!("{name}.txt"));
+    let expected = std::fs::read_to_string(path).expect("known divergence fixture");
+    format!("reference\n{reference}crate\n{ours}") == expected
+}
+
+#[test]
+fn known_differences_do_not_excuse_invalid_or_unrelated_reports() {
+    let empty = r#"<svrl:schematron-output xmlns:svrl="http://purl.oclc.org/dsdl/svrl"/>"#;
+    let other = empty.replace(
+        "/>",
+        r#"><svrl:active-pattern/><svrl:fired-rule context="other"/></svrl:schematron-output>"#,
+    );
+    assert!(divergence_record(&other).is_ok());
+    for &(name, _) in KNOWN_DIVERGENCES {
+        assert!(!expected_divergence(name, "invalid", empty));
+        assert!(!expected_divergence(name, empty, &other));
+    }
+}
+
 /// Some libxslt releases reject these redeclarations. A missing file or a
 /// failure in a different stage must still fail the comparison.
 fn refused_shadowing(case: &str, error: &str) -> bool {
@@ -522,8 +557,8 @@ fn we_agree_with_the_reference_implementation() {
             (None, true) => stale.push(format!(
                 "{name}: listed as a known divergence, but the two now agree"
             )),
-            (Some(_), true) => diverged += 1,
-            (Some(why), false) => unexpected.push(why),
+            (Some(_), true) if expected_divergence(&name, &reference, &ours) => diverged += 1,
+            (Some(why), _) => unexpected.push(why),
         }
     }
 

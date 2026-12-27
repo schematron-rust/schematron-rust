@@ -1,0 +1,10 @@
+reference
+rules ["/@a"]
+/a Finding { kind: "failed-assert", test: "false()", text: "A [ae]", flag: None, role: None, diagnostics: [] }
+/a Finding { kind: "failed-assert", test: "false()", text: "B [a and e]", flag: None, role: None, diagnostics: [] }
+/a Finding { kind: "failed-assert", test: "false()", text: "C [ae]", flag: None, role: None, diagnostics: [] }
+crate
+rules ["/@a"]
+/a[1] Finding { kind: "failed-assert", test: "false()", text: "A [a e]", flag: None, role: None, diagnostics: [] }
+/a[1] Finding { kind: "failed-assert", test: "false()", text: "B [a and e]", flag: None, role: None, diagnostics: [] }
+/a[1] Finding { kind: "failed-assert", test: "false()", text: "C [ae]", flag: None, role: None, diagnostics: [] }

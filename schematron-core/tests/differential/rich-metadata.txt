@@ -1,0 +1,8 @@
+reference
+rules ["meta/line-rule@line"]
+/order/line Finding { kind: "failed-assert", test: "@qty", text: "Needs a qty.", flag: Some("error"), role: Some("required"), diagnostics: ["qty-help: Quantity is a positive count of units."] }
+/order/line Finding { kind: "successful-report", test: "@legacy", text: "Uses the legacy form.", flag: None, role: None, diagnostics: [] }
+crate
+rules ["meta/line-rule@line"]
+/order[1]/line[1] Finding { kind: "failed-assert", test: "@qty", text: "Needs a qty.", flag: Some("error"), role: Some("required"), diagnostics: ["qty-help: Quantity is a positive count of units."] }
+/order[1]/line[1] Finding { kind: "successful-report", test: "@legacy", text: "Uses the legacy form.", flag: Some("warning"), role: Some("structure"), diagnostics: [] }

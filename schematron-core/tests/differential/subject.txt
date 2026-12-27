@@ -1,0 +1,8 @@
+reference
+rules ["/@invoice"]
+/invoice Finding { kind: "failed-assert", test: "number(total) > 0", text: "The total must be positive.", flag: None, role: None, diagnostics: [] }
+/invoice Finding { kind: "failed-assert", test: "@id", text: "The invoice needs an id.", flag: None, role: None, diagnostics: [] }
+crate
+rules ["/@invoice"]
+/invoice[1]/total[1] Finding { kind: "failed-assert", test: "number(total) > 0", text: "The total must be positive.", flag: None, role: None, diagnostics: [] }
+/invoice[1] Finding { kind: "failed-assert", test: "@id", text: "The invoice needs an id.", flag: None, role: None, diagnostics: [] }

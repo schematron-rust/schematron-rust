@@ -1,0 +1,9 @@
+reference
+rules ["/@@x"]
+/@x Finding { kind: "failed-assert", test: "false()", text: "attribute x", flag: None, role: None, diagnostics: [] }
+crate
+rules ["/@@x", "/@text()", "/@comment()", "/@processing-instruction()"]
+/a[1]/@x Finding { kind: "failed-assert", test: "false()", text: "attribute x", flag: None, role: None, diagnostics: [] }
+/a[1]/text()[1] Finding { kind: "failed-assert", test: "false()", text: "text", flag: None, role: None, diagnostics: [] }
+/a[1]/comment()[1] Finding { kind: "failed-assert", test: "false()", text: "comment", flag: None, role: None, diagnostics: [] }
+/a[1]/processing-instruction('pi')[1] Finding { kind: "failed-assert", test: "false()", text: "pi", flag: None, role: None, diagnostics: [] }

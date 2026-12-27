@@ -1,0 +1,11 @@
+reference
+rules ["/@e"]
+/root/e Finding { kind: "successful-report", test: "count(following::a) = 1", text: "from the element: only the one after", flag: None, role: None, diagnostics: [] }
+/root/e Finding { kind: "successful-report", test: "count(@x/preceding::a) = 1", text: "preceding from the attribute: only the one before", flag: None, role: None, diagnostics: [] }
+/root/e Finding { kind: "successful-report", test: "name(@x/parent::*) = 'e'", text: "the parent of an attribute is its element", flag: None, role: None, diagnostics: [] }
+crate
+rules ["/@e"]
+/root[1]/e[1] Finding { kind: "successful-report", test: "count(@x/following::a) = 3", text: "from the attribute: the two inside e, plus the one after", flag: None, role: None, diagnostics: [] }
+/root[1]/e[1] Finding { kind: "successful-report", test: "count(following::a) = 1", text: "from the element: only the one after", flag: None, role: None, diagnostics: [] }
+/root[1]/e[1] Finding { kind: "successful-report", test: "count(@x/preceding::a) = 1", text: "preceding from the attribute: only the one before", flag: None, role: None, diagnostics: [] }
+/root[1]/e[1] Finding { kind: "successful-report", test: "name(@x/parent::*) = 'e'", text: "the parent of an attribute is its element", flag: None, role: None, diagnostics: [] }

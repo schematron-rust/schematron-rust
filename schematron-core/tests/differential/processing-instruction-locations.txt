@@ -1,0 +1,8 @@
+reference
+rules []
+crate
+rules ["/@processing-instruction()", "/@processing-instruction()", "/@processing-instruction()", "/@processing-instruction()"]
+/a[1]/processing-instruction('pi')[1] Finding { kind: "failed-assert", test: "false()", text: "pi pi one", flag: None, role: None, diagnostics: [] }
+/a[1]/processing-instruction('other')[1] Finding { kind: "failed-assert", test: "false()", text: "pi other two", flag: None, role: None, diagnostics: [] }
+/a[1]/processing-instruction('pi')[2] Finding { kind: "failed-assert", test: "false()", text: "pi pi three", flag: None, role: None, diagnostics: [] }
+/a[1]/b[1]/processing-instruction('pi')[1] Finding { kind: "failed-assert", test: "false()", text: "pi pi four", flag: None, role: None, diagnostics: [] }

@@ -185,11 +185,17 @@ The ISO Schematron reference implementation compiles a schema into a
 validator. The [differential suite](../testing/index.md) compares ordered
 findings, diagnostics, flags, roles, rule firings and locations.
 
-On the Ubuntu CI runner, **24 of 31 corpus cases agree**. The seven
-differences are listed in `tests/differential.rs` and explained here or in
-[Known divergences](#known-divergences). On macOS with libxslt 1.1.35,
-22 agree and two fail to run because of variable redeclarations
-(`let-shadowing` and `let-phase-scope`).
+On December 27, 2026, the 32 corpus cases produced these results.
+Ubuntu reference outputs were generated with xsltproc in Ubuntu 26.04
+and compared by the same harness on macOS.
+
+| Reference environment | Agree | Known differences | Redeclarations refused |
+|---|---:|---:|---:|
+| Ubuntu 26.04, libxslt 1.1.45 | 25 | 7 | 0 |
+| macOS, libxslt 1.1.35 | 23 | 7 | 2 |
+
+Both comparisons skipped three unresolvable reference locations.
+The two redeclarations are `let-shadowing` and `let-phase-scope`.
 
 ### Rules on text, comments and processing instructions
 
@@ -226,9 +232,10 @@ expression results. It does not measure agreement over entire schemas.
 
 ## Known defects
 
-None in the validator. The open work of the 2026-12-22 audit, on the command
-line, fake data, tests and project settings, is in the
-[task list](../../../tasks.md#audit-2026-12-22).
+The [December 26 audit](../../../docs/audits/2026-12-26.md) identified
+decimal time and date comparison defects in 0.26.1. The
+[task list](../../../tasks.md#audit-2026-12-26) records fixes and open work.
+The corpus exercises selected cases and gives no general guarantee of agreement.
 
 ## Known divergences
 

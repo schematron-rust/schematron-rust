@@ -125,7 +125,9 @@ SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test main differential -- --ignor
 
 The test reports agreements and checks the cases listed in
 `KNOWN_DIVERGENCES` in both directions. Unexpected differences and newly
-agreeing cases both fail the test. Two shadowing cases can fail on some
+agreeing cases both fail the test. For a listed difference both SVRL documents
+must parse and match the findings, fired rules and locations in the case's
+`tests/differential/` fixture. Two shadowing cases can fail on some
 libxslt releases. Only the expected global variable redeclaration in the
 generated validator is accepted. See [conformance/](../conformance/index.md).
 

@@ -1,0 +1,16 @@
+reference
+rules ["/@@x", "/@@x", "/@@x", "/@@x", "/@root"]
+/@x Finding { kind: "successful-report", test: "true()", text: "@x claims x on c", flag: None, role: None, diagnostics: [] }
+/@*[local-name()='x' and namespace-uri()='http://example.com/p'] Finding { kind: "successful-report", test: "true()", text: "@x claims p:x on c", flag: None, role: None, diagnostics: [] }
+/@x Finding { kind: "successful-report", test: "true()", text: "@x claims x on d", flag: None, role: None, diagnostics: [] }
+/@*[local-name()='x' and namespace-uri()='http://example.com/p'] Finding { kind: "successful-report", test: "true()", text: "@x claims p:x on e", flag: None, role: None, diagnostics: [] }
+/root Finding { kind: "successful-report", test: "count(//@x) = 2", text: "two attributes named x in no namespace", flag: None, role: None, diagnostics: [] }
+/root Finding { kind: "successful-report", test: "count(//@p:x) = 2", text: "two attributes named x in the p namespace", flag: None, role: None, diagnostics: [] }
+crate
+rules ["/@@x", "/@@p:x", "/@@x", "/@@p:x", "/@root"]
+/root[1]/c[1]/@x Finding { kind: "successful-report", test: "true()", text: "@x claims x on c", flag: None, role: None, diagnostics: [] }
+/root[1]/c[1]/@*[local-name()='x' and namespace-uri()='http://example.com/p'] Finding { kind: "successful-report", test: "true()", text: "@p:x claims p:x on c", flag: None, role: None, diagnostics: [] }
+/root[1]/d[1]/@x Finding { kind: "successful-report", test: "true()", text: "@x claims x on d", flag: None, role: None, diagnostics: [] }
+/root[1]/e[1]/@*[local-name()='x' and namespace-uri()='http://example.com/p'] Finding { kind: "successful-report", test: "true()", text: "@p:x claims p:x on e", flag: None, role: None, diagnostics: [] }
+/root[1] Finding { kind: "successful-report", test: "count(//@x) = 2", text: "two attributes named x in no namespace", flag: None, role: None, diagnostics: [] }
+/root[1] Finding { kind: "successful-report", test: "count(//@p:x) = 2", text: "two attributes named x in the p namespace", flag: None, role: None, diagnostics: [] }
