@@ -25,9 +25,9 @@ Assertions use the `assertables` crate, matching the house style of the
 sibling SixArm crates.
 
 Coverage is a regression gate, not a substitute for the semantic layers
-above. The complete all-feature suite of `schematron-core` must cover every
+above. The all-feature suites of `schematron-core` and `schematron-cli` must cover every
 function and every merged executable Rust source region. The suites of
-`schematron-fake`, `schematron-cli` and `schematron` must cover 99% of their
+`schematron-fake` and `schematron` must cover 99% of their
 own crate's lines. CI and `make test-coverage` both run `bin/test-coverage`,
 which measures all four. Tests added to
 preserve the threshold must assert observable behaviour or an invariant

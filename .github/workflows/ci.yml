@@ -225,7 +225,7 @@ jobs:
           SCHEMATRON_SAXON: ${{ runner.temp }}/saxon
 
   coverage:
-    name: Coverage (100% of the core, 99% of lines of the rest)
+    name: Coverage (100% of core and CLI, 99% of lines of the rest)
     runs-on: ubuntu-latest
     env:
       RUSTUP_TOOLCHAIN: stable

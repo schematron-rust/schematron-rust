@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""Detect policy and shared dependency drift without coupling Cargo packages."""
+from pathlib import Path
+import tomllib
+
+root = Path(__file__).resolve().parents[1]
+shared = {}
+versions = {}
+for crate in ["schematron-core", "schematron", "schematron-fake", "schematron-cli"]:
+    path = root / crate
+    manifest = tomllib.loads((path / "Cargo.toml").read_text())
+    lints = manifest["lints"]
+    # Keep each crate's narrower set of intentional lint allowances.
+    local = {"assert_is_empty", "float_cmp"} if crate != "schematron-fake" else set()
+    if crate in ("schematron-core", "schematron"):
+        local.add("module_name_repetitions")
+    for name in local:
+        if lints["clippy"].pop(name, None) != "allow":
+            raise SystemExit(f"{crate}: review the crate-specific lint {name}")
+    for name, setting in [("lints", lints), ("release", manifest["profile"]["release"]),
+                          ("dev", manifest["profile"]["dev"])]:
+        if setting != shared.setdefault(name, setting):
+            raise SystemExit(f"{crate}: {name} settings differ from schematron-core")
+    if manifest["profile"]["release"].get("overflow-checks") is not True:
+        raise SystemExit(f"{crate}: release overflow checks must stay enabled")
+
+    # Different incompatible versions may be needed by different transitive
+    # dependencies. Compare shared releases within each Cargo compatibility line.
+    for pkg in tomllib.loads((path / "Cargo.lock").read_text())["package"]:
+        version = pkg["version"]
+        major, minor, patch = version.split(".", 2)
+        series = major if major != "0" else (major, minor) if minor != "0" else version
+        key = pkg["name"], series
+        value = version, pkg.get("source"), pkg.get("checksum")
+        if versions.setdefault(key, value) != value:
+            raise SystemExit(f"{crate}: inconsistent lock entry for {key}: {versions[key]} vs {value}")

@@ -192,8 +192,8 @@ make ci-minimum-supported-rust-version   # the MSRV boundary, Rust 1.98
   `deny.toml` of each crate and of `schematron-core/fuzz/`.
 - **Exact merged source coverage (`cargo llvm-cov`)** enforced via
   `bin/test-coverage` requires 100% function and merged executable region
-  coverage of `schematron-core` across its complete all-feature suite, and 99%
-  of the lines of the other three crates.
+  coverage of `schematron-core` and `schematron-cli` across their all-feature suites,
+  and 99% of the lines of the other two crates.
 - **Criterion benchmarks**, run against a saved baseline before a release,
   so a performance claim is a measurement rather than an impression.
 - **CI runs the crate, coverage, MSRV, dependency, differential and site jobs

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run every crate's tests with coverage, and require enough of it.
 
-schematron-core must have every function and every merged region exercised. The
-other three crates must have LINES percent of their lines exercised.
+schematron-core and schematron-cli must have every function and every merged region exercised. The
+other two crates must have LINES percent of their lines exercised.
 
 Usage: bin/test-coverage [CRATE ...]
 """
@@ -66,7 +66,7 @@ def check(crate: str) -> str:
     files = measure(crate)
     count, missing = regions(files)
     where = "\n  ".join(["", *missing])
-    if crate == "schematron-core":
+    if crate in ("schematron-core", "schematron-cli"):
         covered, functions = total(files, "functions")
         if covered != functions:
             raise SystemExit(f"Coverage failed: {functions - covered} function(s) of {crate} were not exercised")

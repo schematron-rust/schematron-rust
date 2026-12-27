@@ -501,6 +501,7 @@ out_err=$(bundle_export "$fresh" 2>&1) && fail "release-bundle swallowed save fa
 assert_contains "$out_err" "mock save to $fresh/" "fresh bundle destination"
 [ -d "$fresh" ] || fail "bundle directory was not created"
 
+python3 "$repo_root/bin/check-crate-settings"
 python3 -B "$repo_root/bin/test-container"
 
 echo "All ci-local self-tests passed."

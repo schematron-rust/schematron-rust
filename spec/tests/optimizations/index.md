@@ -9,11 +9,15 @@ Local optimizations speed up developer feedback without relaxing any release, sa
 - `-D warnings` remains mandatory for `cargo clippy` and `cargo doc` (`RUSTDOCFLAGS="-D warnings"`).
 - `overflow-checks = true` remains enabled in each crate's `Cargo.toml` `[profile.release]`, alongside `debug = "line-tables-only"` and `split-debuginfo = "unpacked"` in `[profile.dev]`.
 - `retries = 0` is enforced in every `nextest` profile (`default`, `ci`, `smoke`) so flaky tests cannot pass by retry.
-- `bin/test-packaged-features`, `bin/test-coverage` (100% merged source coverage of `schematron-core`, 99% of the lines of the other three crates), MSRV verification (`1.98`), differential tests, and Playwright site tests remain unaltered.
+- `bin/test-packaged-features`, `bin/test-coverage` (100% merged source coverage of `schematron-core` and `schematron-cli`, 99% of the lines of the other two crates), MSRV verification (`1.98`), differential tests, and Playwright site tests remain unaltered.
 
 ## Configuration and scripts
 
 ### 1. `schematron-core/.config/nextest.toml`
+
+`bin/test-ci-local` checks the four crates with `bin/check-crate-settings`.
+Keep release and dev profiles, shared lint policy, and compatible lockfile
+versions, sources and checksums aligned. Crate-specific allowances are explicit.
 
 There is no Cargo workspace, so `cargo nextest` reads this file only when run in `schematron-core/`, which holds the code and most tests. `bin/ci-local` tests the other three crates with `cargo test`:
 

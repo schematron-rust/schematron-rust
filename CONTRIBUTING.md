@@ -43,6 +43,11 @@ for the site's own `pnpm` commands.
 
 ## Making a change
 
+Keep parser, evaluator and unrelated function changes in independently
+testable commits. Include each regression test with its fix. When changing
+comparison tolerance, include a negative control that must still fail.
+
+
 1. Open an issue or a pull request describing what you want to change and
    why — for anything beyond a small fix, an issue first saves a rewritten
    PR later.
