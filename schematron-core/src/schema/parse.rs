@@ -171,7 +171,10 @@ impl Parser<'_> {
         for child in self.elements(node) {
             let name = self.local_name(child);
             match name.as_str() {
-                "title" => model.title = Some(self.plain_text(child, "schema/title")?),
+                "title" => {
+                    model.title = Some(self.plain_text(child, "schema/title")?);
+                    model.title_content = self.content(child)?;
+                }
                 "ns" => model.namespaces.push(self.ns(child)?),
                 "let" => model.lets.push(self.binding(child, "schema")?),
                 "phase" => model.phases.push(self.phase(child)?),
@@ -332,6 +335,7 @@ impl Parser<'_> {
             match self.local_name(child).as_str() {
                 "title" => {
                     pattern.title = Some(self.plain_text(child, &format!("{location}/title"))?);
+                    pattern.title_content = self.content(child)?;
                 }
                 "let" => pattern.lets.push(self.binding(child, &location)?),
                 "rule" => {
@@ -630,7 +634,12 @@ impl Parser<'_> {
 
     /// The plain text of a `<title>` element.
     fn plain_text(&self, node: NodeId, location: &str) -> Result<String> {
-        self.check_inline(node, "title", &["dir"], location)?;
+        self.check_inline(
+            node,
+            "title",
+            &["dir", "emph", "span", "value-of", "name"],
+            location,
+        )?;
         Ok(self.document.string_value(node).trim().to_string())
     }
 }

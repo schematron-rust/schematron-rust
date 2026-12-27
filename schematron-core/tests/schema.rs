@@ -478,3 +478,67 @@ fn loading_from_a_path_reports_the_binding_version_and_names_a_bad_file() {
         assert_contains!(error.to_string(), "schematron-bad-");
     }
 }
+
+#[test]
+fn annotation_expressions_are_compiled_at_every_scope() {
+    let schema = |root: &str, phase: &str, pattern: &str, rule: &str| {
+        Schema::from_str(&format!(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+            {root}<phase id="one">{phase}<active pattern="a"/></phase>
+            <pattern id="a">{pattern}<rule context="r">{rule}
+            <assert test="true()">ok</assert></rule></pattern></schema>"#
+        ))
+    };
+    let bad = r#"<p><span><value-of select="bogus("/></span></p>"#;
+    let bad_title = r#"<title><emph><name path="bad("/></emph></title>"#;
+    for result in [
+        schema(bad, "", "", ""),
+        schema("", bad, "", ""),
+        schema("", "", bad, ""),
+        schema("", "", "", bad),
+        schema(bad_title, "", "", ""),
+        schema("", "", bad_title, ""),
+    ] {
+        assert!(
+            matches!(result, Err(Error::XPathSyntax { .. })),
+            "{result:?}"
+        );
+    }
+    let title = r#"<title><emph>hello</emph><span><name path="."/></span></title>"#;
+    let compiled = schema(
+        title,
+        "",
+        title,
+        r#"<p><value-of select="document('unused.xml')"/></p>"#,
+    )
+    .unwrap();
+    assert!(compiled.streaming_eligible().is_ok());
+    assert!(compiled
+        .validate(&Document::from_str("<r/>").unwrap())
+        .unwrap()
+        .is_valid());
+    assert_eq!(compiled.title(), Some("hello"));
+    assert_eq!(compiled.model().title_content.len(), 2);
+    assert_eq!(
+        compiled.model().title_content,
+        compiled.patterns()[0].title_content
+    );
+}
+
+#[test]
+fn abstract_annotations_share_pattern_parameter_substitution() {
+    let schema = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+        <pattern abstract="true" id="template">
+        <title>Goods <emph><value-of select="$item"/></emph></title>
+        <p><span><dir value="ltr"><name path="$item"/></dir></span></p>
+        <rule context="r"><p><value-of select="$item"/></p><assert test="true()">ok</assert></rule>
+        </pattern><pattern is-a="template"><param name="item" value="@item"/></pattern>
+        </schema>"#,
+    )
+    .unwrap();
+    let pattern = &schema.patterns()[0];
+    assert_eq!(pattern.title_content.len(), 2);
+    assert_eq!(pattern.paragraphs.len(), 1);
+    assert_eq!(pattern.rules[0].paragraphs.len(), 1);
+}

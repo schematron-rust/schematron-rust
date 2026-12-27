@@ -148,7 +148,7 @@ sharing a test share one compiled expression. The expressions compiled are:
 - `rule/@context`, additionally checked for being a legal XSLT pattern
 - `assert/@test`, `report/@test`
 - `let/@value`
-- `value-of/@select`, `name/@path`
+- `value-of/@select`, `name/@path`, including mixed titles and paragraphs at every scope
 - `pattern/@documents`, `rule/@subject`, `assert/@subject`
 
 This pass also checks everything that can be checked without a document:

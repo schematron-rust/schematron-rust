@@ -185,6 +185,9 @@ pub struct Pattern {
     pub documents: Option<String>,
     /// The pattern's title.
     pub title: Option<String>,
+    /// Mixed title content, including presentation markup and XPath expressions.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub title_content: Vec<Content>,
     /// Pattern-scoped variables.
     pub lets: Vec<Let>,
     /// The rules, in the order they compete.
@@ -414,6 +417,9 @@ pub struct SchemaModel {
     pub id: Option<String>,
     /// The schema's title.
     pub title: Option<String>,
+    /// Mixed title content, including presentation markup and XPath expressions.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub title_content: Vec<Content>,
     /// The schema author's own version string, opaque to the processor.
     pub schema_version: Option<String>,
     /// The phase to run when the caller names none.

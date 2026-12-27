@@ -27,7 +27,7 @@ Every element below maps to a Rust type in `schematron::schema`.
 | `queryBinding` | Query language binding, see [conformance/](../conformance/index.md) |
 | `xml:lang` | Natural language of the human-readable text |
 
-Rust: `Schema { id, schema_version, default_phase, query_binding, lang, title, namespaces, lets, phases, patterns, keys, diagnostics, properties, paragraphs }`
+Rust: `Schema { id, schema_version, default_phase, query_binding, lang, title, title_content, namespaces, lets, phases, patterns, keys, diagnostics, properties, paragraphs }`
 
 ## `ns` — namespace binding
 
@@ -99,7 +99,7 @@ document; each resulting node's string value is a URI of an *external*
 document, and the pattern's rules run against each such document instead of
 the instance. See [validation/](../validation/index.md).
 
-Rust: `Pattern { id, is_abstract, is_a, documents, title, lets, rules, params, paragraphs }`
+Rust: `Pattern { id, is_abstract, is_a, documents, title, title_content, lets, rules, params, paragraphs }`
 
 ## `param` — abstract pattern argument
 
@@ -234,4 +234,7 @@ position the `extends` element occupies. See [parsing/](../parsing/index.md).
 ## `title` and `p`
 
 Human-readable annotations. `p` carries optional `@id`, `@class`, `@icon`.
-Neither affects validation.
+Schema and pattern titles retain their mixed fragments in `title_content`.
+The existing `title` field and report titles use trimmed literal text.
+Annotation expressions are checked at compilation and do not run against
+the instance. They cannot produce a finding.

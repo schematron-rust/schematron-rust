@@ -631,7 +631,7 @@ fn c12_unknown_schematron_children_are_refused() {
         ),
         (format!("<title>T {bad}</title>{good}"), "title"),
         (format!("<title><dir>{bad}</dir></title>{good}"), "title"),
-        (format!("<title><emph>e</emph></title>{good}"), "title"),
+        (format!("<title><emph>{bad}</emph></title>{good}"), "title"),
         (
             format!(
                 r#"<pattern><title>{bad}</title><rule context="r"><assert test="true()">m</assert></rule></pattern>"#

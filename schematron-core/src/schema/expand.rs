@@ -15,8 +15,8 @@ use crate::error::{Error, Result};
 /// The maximum depth of `extends` chains, as a runaway guard.
 const MAX_EXTENDS_DEPTH: usize = 64;
 
-/// How many rules, assertions, variables and `extends` elements a whole schema
-/// may copy out of its abstract rules and patterns.
+/// How many rules, assertions, variables, annotation fragments and `extends`
+/// elements a whole schema may copy out of its abstract rules and patterns.
 ///
 /// Bounding depth alone does not stop a DAG of abstract rules whose repeated
 /// `<extends rule="..."/>` references multiply exponentially, and a bound on
@@ -67,7 +67,25 @@ impl Budget {
                 .saturating_add(rule.paragraphs.len())
         });
         self.items = self.items.saturating_add(items);
+        for rule in rules {
+            for paragraph in &rule.paragraphs {
+                self.take_annotation(&paragraph.content);
+            }
+        }
         self.take(total(rules.iter().map(rule_bytes)).saturating_add(lets_bytes(lets)));
+    }
+
+    // Empty markup still allocates one fragment per copy.
+    fn take_annotation(&mut self, content: &[Content]) {
+        self.items = self.items.saturating_add(content.len());
+        for fragment in content {
+            match fragment {
+                Content::Emph(inner)
+                | Content::Dir { content: inner, .. }
+                | Content::Span { content: inner, .. } => self.take_annotation(inner),
+                _ => {}
+            }
+        }
     }
 
     /// An error once either limit is passed.
@@ -486,6 +504,18 @@ fn expand_patterns(
 
         budget.take_copy(&base.rules, &base.lets);
         budget.take(bytes_of(&[&base.title, &base.documents]));
+        budget.take_annotation(&base.title_content);
+        budget.take(content_bytes(&base.title_content));
+        budget.items = budget.items.saturating_add(base.paragraphs.len());
+        for paragraph in &base.paragraphs {
+            budget.take(bytes_of(&[
+                &paragraph.id,
+                &paragraph.class,
+                &paragraph.icon,
+            ]));
+            budget.take_annotation(&paragraph.content);
+            budget.take(content_bytes(&paragraph.content));
+        }
         budget.check("pattern", model.patterns[index].id.as_ref())?;
 
         let parameters: HashMap<String, String> = model.patterns[index]
@@ -511,7 +541,16 @@ fn expand_patterns(
         instance.lets = combined_lets;
         if instance.title.is_none() {
             instance.title.clone_from(&base.title);
+            instance.title_content =
+                substitute_content(base.title_content.clone(), &parameters, budget);
         }
+        let mut paragraphs = base.paragraphs.clone();
+        for paragraph in &mut paragraphs {
+            paragraph.content =
+                substitute_content(std::mem::take(&mut paragraph.content), &parameters, budget);
+        }
+        paragraphs.append(&mut instance.paragraphs);
+        instance.paragraphs = paragraphs;
         if instance.documents.is_none() {
             instance.documents = base
                 .documents
@@ -552,6 +591,10 @@ fn substitute_rule(
         .into_iter()
         .map(|binding| substitute_let(binding, parameters, budget))
         .collect();
+    for paragraph in &mut rule.paragraphs {
+        paragraph.content =
+            substitute_content(std::mem::take(&mut paragraph.content), parameters, budget);
+    }
     rule.body = rule
         .body
         .into_iter()

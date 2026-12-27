@@ -13,7 +13,9 @@ use std::sync::Arc;
 
 use super::expand::{expand, Expansion, LocatedRule};
 use super::include::resolve_includes;
-use super::model::{Assertion, Content, Let, LetValue, Pattern, QueryBinding, Rule, SchemaModel};
+use super::model::{
+    Assertion, Content, Let, LetValue, Paragraph, Pattern, QueryBinding, Rule, SchemaModel,
+};
 use super::parse::parse_schema;
 use super::resolver::{FileResolver, SharedResolver};
 use crate::error::{Error, Result};
@@ -257,7 +259,6 @@ impl Schema {
         schema.compile_expressions()?;
         check_unused_rules(&unused_rules, has_parameters)?;
         schema.check_references()?;
-        schema.uses_document_function = schema.expressions.values().any(calls_document_function);
         Ok(schema)
     }
 
@@ -304,20 +305,27 @@ impl Schema {
         // positives; see `spec/parsing/`.
         let bindable = self.bindable_names();
 
-        for (source, location, is_pattern) in work {
+        // An annotation must compile, but cannot force document loading
+        // or disqualify a record-local schema from streaming.
+        let executable = work.len();
+        collect_annotations(&self.model, &mut work);
+        for (index, (source, location, is_pattern)) in work.into_iter().enumerate() {
             // Generated and expanded schemas repeat expressions. Parsing, and
             // the checks that depend only on the source, run once. Those that
             // depend on the use run every time.
             if !self.expressions.contains_key(&source) {
                 let expr = self.compile_one(&source, &location)?;
                 Schema::check_variables(&expr, &source, &location, &bindable, &mut Vec::new())?;
+                if index < executable && calls_document_function(&expr) {
+                    self.uses_document_function = true;
+                }
                 self.expressions.insert(source.clone(), expr);
             }
             let expr = &self.expressions[&source];
             if is_pattern {
                 check_match_pattern(expr, &source, &location)?;
             }
-            if self.streaming_ineligible_reason.is_none() {
+            if index < executable && self.streaming_ineligible_reason.is_none() {
                 let reason = if is_pattern {
                     streaming_context_reason(expr)
                 } else {
@@ -1242,6 +1250,44 @@ pub(super) fn pattern_location(pattern: &Pattern, index: usize) -> String {
         || format!("pattern[{}]", index + 1),
         |id| format!("pattern[@id='{id}']"),
     )
+}
+
+fn collect_annotations(model: &SchemaModel, work: &mut Vec<(String, String, bool)>) {
+    collect_content(&model.title_content, "schema/title", work);
+    collect_paragraphs(&model.paragraphs, "schema", work);
+    for phase in &model.phases {
+        collect_paragraphs(
+            &phase.paragraphs,
+            &format!("phase[@id='{}']", phase.id),
+            work,
+        );
+    }
+    for (index, pattern) in model.patterns.iter().enumerate() {
+        let location = pattern_location(pattern, index);
+        collect_content(&pattern.title_content, &format!("{location}/title"), work);
+        collect_paragraphs(&pattern.paragraphs, &location, work);
+        for (i, rule) in pattern.rules.iter().enumerate() {
+            collect_paragraphs(
+                &rule.paragraphs,
+                &format!("{location}/rule[{}]", i + 1),
+                work,
+            );
+        }
+    }
+}
+
+fn collect_paragraphs(
+    paragraphs: &[Paragraph],
+    location: &str,
+    work: &mut Vec<(String, String, bool)>,
+) {
+    for (index, paragraph) in paragraphs.iter().enumerate() {
+        collect_content(
+            &paragraph.content,
+            &format!("{location}/p[{}]", index + 1),
+            work,
+        );
+    }
 }
 
 fn collect_pattern(pattern: &Pattern, index: usize, work: &mut Vec<(String, String, bool)>) {
