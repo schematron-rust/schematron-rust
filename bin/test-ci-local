@@ -471,4 +471,34 @@ expect_policy_fail "expired exception" "expired"
 printf '{"exceptions":[{"id":"CVE-2099-0001","reason":"r","owner":"o","mitigation":"","expires":"2099-01-01"}]}\n' > "$policy_dir/spec/containerization-with-podman/exceptions.json"
 expect_policy_fail "incomplete exception" "mitigation"
 
+echo "Testing release-bundle destination handling without a Podman daemon..."
+bundle_test="$tmpdir/bundle-test"
+mkdir -p "$bundle_test/bin" "$bundle_test/existing" "$bundle_test/empty"
+printf 'keep\n' > "$bundle_test/existing/.sentinel"
+ln -s existing "$bundle_test/link"
+ln -s missing "$bundle_test/dangling"
+cat > "$bundle_test/bin/podman" <<'EOF'
+#!/bin/sh
+case "$1" in
+  info) echo arm64 ;;
+  save) echo "mock save to $5" >&2; exit 42 ;;
+  *) exit 99 ;;
+esac
+EOF
+chmod +x "$bundle_test/bin/podman"
+bundle_export() {
+  PATH="$bundle_test/bin:$PATH" "$repo_root/bin/container" release-bundle --image fixture --out-dir "$1"
+}
+for destination in existing empty link dangling existing/.sentinel; do
+  out_err=$(bundle_export "$bundle_test/$destination" 2>&1) &&
+    fail "release-bundle accepted $destination"
+  assert_contains "$out_err" "new directory" "release-bundle refused $destination before save"
+done
+[ "$(cat "$bundle_test/existing/.sentinel")" = keep ] || fail "bundle export changed sentinel"
+[ -L "$bundle_test/link" ] && [ -L "$bundle_test/dangling" ] || fail "bundle export replaced a link"
+fresh="$bundle_test/nested/new bundle"
+out_err=$(bundle_export "$fresh" 2>&1) && fail "release-bundle swallowed save failure"
+assert_contains "$out_err" "mock save to $fresh/" "fresh bundle destination"
+[ -d "$fresh" ] || fail "bundle directory was not created"
+
 echo "All ci-local self-tests passed."

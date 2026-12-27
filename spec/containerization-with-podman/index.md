@@ -68,6 +68,10 @@ available locally and in continuous integration (CI).
 - Generate a software bill of materials (SBOM) and build provenance for
   each release. Sign the image digest with independently controlled keys.
   Verify the digest, signer, and provenance before deployment.
+- `bin/container release-bundle` creates a new directory at `--out-dir`
+  (default `target/container/bundle`). Existing files, directories and links
+  are refused before export. A failed export may leave a partial directory
+  for inspection. Choose another destination for the next attempt.
 - Publish to a replaceable OCI registry. A self-hosted registry such as zot
   can serve as the primary source. Keep portable OCI archives and the
   verification material needed to restore or migrate a release.

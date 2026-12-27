@@ -46,7 +46,8 @@ Commands:
   release-bundle [--image IMAGE] [--out-dir DIR]
       Export OCI archive, CycloneDX 1.5 SBOM, in-toto/SLSA provenance,
       release-manifest.json, and optional OpenSSH signature
-      (when CONTAINER_SIGNING_KEY is set).
+      (when CONTAINER_SIGNING_KEY is set). The destination must be a new
+      directory (default target/container/bundle).
   verify-bundle <BUNDLE_DIR> <ALLOWED_SIGNERS> <SIGNER_IDENTITY>
       Verify signature, artifact checksums, provenance subject digest, and OCI
       index digest; load the archive offline; and run smoke tests.
@@ -763,9 +764,16 @@ cmd_release_bundle() {
   revision=$(read_git_revision)
   arch=$(detect_arch)
 
-  rm -rf "$out_dir"
-  mkdir -p "$out_dir"
-  out_dir=$(CDPATH= cd -- "$out_dir" && pwd)
+  # Reserve the final directory in one operation. Never reuse a previous
+  # export or follow an existing link at the destination.
+  case "$out_dir" in
+    /*) ;;
+    *) out_dir="$PWD/$out_dir" ;;
+  esac
+  if ! mkdir -p "$(dirname "$out_dir")" || ! mkdir -m 700 "$out_dir"; then
+    echo "error: release-bundle requires a new directory: $out_dir" >&2
+    exit 1
+  fi
 
   stem="schematron-${version}-linux-${arch}"
   archive_file="${stem}.oci.tar"
