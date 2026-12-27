@@ -648,6 +648,13 @@ fn a_document_that_cannot_be_checked_does_not_hide_the_others() {
         assert_eq!(code(&check(&[&bad, &raises, &good])), 3);
     }
 
+    // A global error stops validation, but cannot erase an earlier parse error.
+    for (first, second, expected) in [(&broken, &good, 4), (&good, &broken, 3)] {
+        let result = run(&["-s", &schema, "--phase", "absent", first, second]);
+        assert_eq!(code(&result), expected);
+        assert!(String::from_utf8_lossy(&result.stderr).contains("unknown phase"));
+    }
+
     // With nothing to report, an earlier report is left alone.
     let report = file("report.txt", "earlier");
     let output = run(&["--schema", &schema, "--output", &report, &broken]);
@@ -817,27 +824,40 @@ fn every_documented_exit_code_is_described_consistently() {
     let spec = std::fs::read_to_string(library().join("spec/cli/index.md")).expect("spec/cli/");
     let readme = std::fs::read_to_string(root.join("README.md")).expect("README.md");
 
-    // All three places must agree on what each code means.
-    for (code, meaning) in [
-        (0, "valid"),
-        (1, "failed assertion"),
-        (2, "usage error"),
-        (3, "schema error"),
-        (4, "document error"),
-    ] {
-        for (name, text) in [
-            ("--help", &help),
-            ("spec/cli/", &spec),
-            ("README.md", &readme),
-        ] {
-            // Case-insensitive: a table cell reasonably starts with a capital.
-            let text = text.to_lowercase();
-            assert!(
-                text.contains(&code.to_string()) && text.contains(meaning),
-                "{name} does not describe exit code {code} as {meaning:?}"
-            );
-        }
+    for (name, text) in [("--help", help), ("spec/cli/", spec), ("README.md", readme)] {
+        assert!(exit_codes_match(&text), "{name} has incorrect exit codes");
+        let swapped = text
+            .replace("3  schema error", "4  schema error")
+            .replace("4  document error", "3  document error")
+            .replace("| 3 |", "| tmp |")
+            .replace("| 4 |", "| 3 |")
+            .replace("| tmp |", "| 4 |");
+        assert!(!exit_codes_match(&swapped), "{name} accepted swapped codes");
     }
+}
+
+fn exit_codes_match(text: &str) -> bool {
+    let text = text.to_lowercase();
+    [
+        "every document valid",
+        "at least one failed assertion",
+        "usage error",
+        "schema error",
+        "document error",
+    ]
+    .iter()
+    .enumerate()
+    .all(|(code, meaning)| {
+        text.lines().any(|line| {
+            let mut fields = line.trim_matches([' ', '|']).split_whitespace();
+            fields.next() == Some(code.to_string().as_str())
+                && fields
+                    .filter(|word| *word != "|")
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .starts_with(meaning)
+        })
+    })
 }
 
 /// Writes a schema to a temporary file and returns its path.

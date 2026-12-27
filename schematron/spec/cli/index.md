@@ -99,7 +99,7 @@ With several documents, one that cannot be read, or whose validation ends in an
 error, does not stop the run. The error goes to standard error with the
 document's path, the other documents are checked and reported, and the exit code
 is the highest that applies: 4, then 3, then 1. A problem that every document
-would meet, such as an unknown phase, stops the run at once. When no document
+would meet, such as an unknown phase, stops the run at once. An earlier document error still takes precedence. When no document
 could be checked, no report is written, and an existing `--output` file is left
 as it was.
 

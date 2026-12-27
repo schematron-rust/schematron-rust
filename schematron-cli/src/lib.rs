@@ -439,7 +439,10 @@ fn execute(cli: &Cli) -> Result<u8, Exit> {
                 code = code.max(exit.code);
                 continue;
             }
-            Err(Unchecked::Run(exit)) => return Err(exit),
+            Err(Unchecked::Run(mut exit)) => {
+                exit.code = code.max(exit.code);
+                return Err(exit);
+            }
         };
 
         if !cli.flag.is_empty() {
