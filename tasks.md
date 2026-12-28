@@ -113,11 +113,14 @@ The audit above covers the whole repository. A14 is tracked there once.
    image index (`podman manifest create` / `push`) and attach the portable
    `.oci.tar`, CycloneDX SBOM, SLSA provenance, `release-manifest.json`, and
    `.sig` bundles to tagged releases.
-5. [ ] **Evaluate signed distro musl packages or an `mmdebstrap` builder rootfs.**
-   Re-check whether Fedora packages signed static musl standard-library RPMs
-   (removing the `static.rust-lang.org` `rustup-init` download from Stage 1) or
-   maintain a documented `mmdebstrap` minimal Debian builder recipe as a drop-in
-   Stage 1 replacement.
+5. [x] **Evaluate signed distro musl packages or an `mmdebstrap` builder rootfs.**
+   Verified `2026-12-28` against the pinned Fedora 45 image: `rust`/`cargo`
+   `1.100.1-1.fc45` and `musl-gcc`/`musl-libc-static` `1.2.6-2.fc45` are
+   available, while `rust-std-static-{x86_64,aarch64}-unknown-linux-musl` are
+   not. Stage 1 therefore keeps SHA-256-verified `rustup-init` (cached offline
+   by `bin/container cache`), and the drop-in Debian `mmdebstrap` Stage 1
+   replacement recipe is documented in
+   [the container supply-chain inventory](spec/containerization-with-podman/inventory.md).
 6. [ ] **Finish winget onboarding once Microsoft merges the initial package review.**
    The 0.27.0 submission is blocked as described in the release handoff above.
    Submissions are open for 0.23.0
