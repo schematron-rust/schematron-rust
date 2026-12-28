@@ -234,7 +234,7 @@ schematron -s rules.sch -f json data.xml`}</code></CodeBlock>
 }`}</code></CodeBlock>
 
   <p>
-    JSON output needs the <code>serde</code> feature, which is on by default.
+    JSON output needs the <code>serde</code> feature.
   </p>
 </section>
 

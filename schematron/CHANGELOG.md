@@ -3,6 +3,15 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## Unreleased
+
+- **Breaking:** `cargo install schematron` no longer installs the command. Use
+  `cargo install schematron-cli`; the command is still named `schematron`.
+- **Breaking:** no feature of `schematron` is on by default. Add
+  `features = ["serde"]` for serialization and `Report::to_json`, or `"cli"`
+  for `schematron::cli`. The new `full` feature turns on `serde`, `cli` and
+  `fake`.
+
 ## 0.27.0 - 2026-12-27
 
 - Fixed false validation successes near midnight. XPath now keeps decimal

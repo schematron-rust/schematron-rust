@@ -1,5 +1,3 @@
-//! The documentation audit of the repository, and the installed command.
+//! The documentation audit of the repository.
 
-#[cfg(feature = "cli")]
-mod command;
 mod docs;

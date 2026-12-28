@@ -4,14 +4,14 @@
 //! [`schematron-core`](https://docs.rs/schematron-core), which holds the
 //! implementation, and adds the rest of the project through feature flags.
 //!
-//! | Feature | Default | Adds |
-//! |---|---|---|
-//! | `serde` | yes | Serialization of reports, and JSON output |
-//! | `cli` | yes | The `schematron` command, and [`cli`](https://docs.rs/schematron-cli) |
-//! | `fake` | no | Fake document generation, as [`fake`](https://docs.rs/schematron-fake) |
+//! | Feature | Adds |
+//! |---|---|
+//! | `serde` | Serialization of reports, and JSON output |
+//! | `cli` | The command line, as [`cli`](https://docs.rs/schematron-cli) |
+//! | `fake` | Fake document generation, as [`fake`](https://docs.rs/schematron-fake) |
 //!
-//! Library users who do not want the command line's dependencies can use
-//! `default-features = false, features = ["serde"]`.
+//! No feature is on by default, and `full` turns on all three. To install the
+//! `schematron` command, install `schematron-cli`.
 //!
 //! ```
 //! use schematron::{Document, Schema};

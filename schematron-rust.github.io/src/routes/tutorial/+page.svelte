@@ -257,8 +257,8 @@ schematron -s rules.sch --phase '#ALL' data.xml`}</code></CodeBlock>
   </p>
 
   <CodeBlock label="Run the worked example"><code>{`git clone https://github.com/schematron-rust/schematron-rust
-cd schematron-rust/schematron
-cargo run -- -s examples/invoice.sch -p strict -v examples/invoice-bad.xml`}</code></CodeBlock>
+cd schematron-rust/schematron-cli
+cargo run -- -s ../schematron/examples/invoice.sch -p strict -v ../schematron/examples/invoice-bad.xml`}</code></CodeBlock>
 
   <p style="margin-top: 2rem;">
     <CallToAction class="button button-primary" href={specUrl('tutorial/index.md')}>The full eighteen-step tutorial</CallToAction>

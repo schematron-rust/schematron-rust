@@ -187,14 +187,20 @@ conflating the two is the most common way to misuse Schematron.
 [`schematron-core`](../../../schematron-core/), which holds everything above,
 under the same paths.
 
-| Feature of `schematron` | Default | Effect |
-|---|---|---|
-| `serde` | on | `Serialize`/`Deserialize` on the schema model and the report, and `Report::to_json` |
-| `cli` | on | The `schematron` command, and `schematron::cli` ([`schematron-cli`](../../../schematron-cli/)); brings `clap` |
-| `fake` | off | `schematron::fake` ([`schematron-fake`](../../../schematron-fake/)) |
+No feature is on by default.
 
-With `default-features = false` the dependencies are `quick-xml`, `regex`,
-`rust_decimal` and `thiserror`, with text and SVRL output.
+| Feature of `schematron` | Effect |
+|---|---|
+| `serde` | `Serialize`/`Deserialize` on the schema model and the report, and `Report::to_json` |
+| `cli` | `schematron::cli` ([`schematron-cli`](../../../schematron-cli/)); brings `clap` |
+| `fake` | `schematron::fake` ([`schematron-fake`](../../../schematron-fake/)) |
+| `full` | All of the above |
+
+With no features the dependencies are `quick-xml`, `regex`, `rust_decimal`
+and `thiserror`, with text and SVRL output.
+
+The `schematron` command is installed by `schematron-cli`, not by
+`schematron`.
 
 ## Lower layers
 

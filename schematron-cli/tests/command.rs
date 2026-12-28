@@ -1,11 +1,11 @@
-//! The `schematron` command that this crate installs.
+//! The `schematron` command that this crate installs, run on the examples.
 
 use std::path::Path;
 use std::process::Command;
 
 #[test]
 fn the_command_validates_and_reports_its_version() {
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../schematron/examples");
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_schematron"))
             .current_dir(&examples)

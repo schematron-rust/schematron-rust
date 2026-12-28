@@ -20,24 +20,24 @@ schematron-core = { version = "0.27.0", path = "../schematron-core", default-fea
 schematron-cli = { version = "0.27.0", path = "../schematron-cli", default-features = false, optional = true }
 schematron-fake = { version = "0.27.0", path = "../schematron-fake", optional = true }
 
+# Nothing is on by default: the library alone is just schematron-core. The
+# `schematron` command is installed by schematron-cli.
 [features]
-# The same defaults as 0.21, so `cargo install schematron` still installs the command.
-default = ["serde", "cli"]
+default = []
 # Serialize reports, and JSON output.
 serde = ["schematron-core/serde", "schematron-cli?/serde"]
-# The `schematron` command, including `schematron fake`.
+# The command line, as `schematron::cli`.
 cli = ["dep:schematron-cli"]
 # Fake document generation, as `schematron::fake`.
 fake = ["dep:schematron-fake"]
+full = ["cli", "fake", "serde"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [[example]]
 name = "fake_data"
 required-features = ["fake"]
-
-[[bin]]
-name = "schematron"
-path = "src/main.rs"
-required-features = ["cli"]
 
 # All integration tests are modules of one binary, for link time.
 [[test]]
@@ -84,4 +84,3 @@ split-debuginfo = "unpacked"
 
 [profile.dev.package."*"]
 debug = false
-
