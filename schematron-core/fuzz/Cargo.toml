@@ -4,6 +4,9 @@ version = "0.0.0"
 publish = false
 edition = "2021"
 
+# Its own workspace, so that the repository's does not claim it.
+[workspace]
+
 [package.metadata]
 cargo-fuzz = true
 

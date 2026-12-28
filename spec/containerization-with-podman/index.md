@@ -88,8 +88,8 @@ for each upstream tag with its pin. The loopback registry must return a
 matching `Docker-Content-Digest` header.
 
 The weekly scan covers the final scratch image. Its lockfile includes dev
-and platform dependencies. Check every name and version against the CLI
-lockfile. For reported vulnerabilities, consult the CISA KEV feed (supply a
+and platform dependencies. Check every name and version against the
+workspace lockfile. For reported vulnerabilities, consult the CISA KEV feed (supply a
 current JSON copy via `CONTAINER_KEV_FILE` offline). Block known exploited
 findings regardless of severity and block fixable high or critical findings.
 Only unfixed high or critical findings may use a documented, unexpired exception.

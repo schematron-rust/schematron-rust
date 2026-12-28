@@ -1,5 +1,5 @@
 [workspace]
-members = ["cargo:schematron-cli"]
+members = ["cargo:."]
 
 # Config for 'dist' (cargo-dist).
 # GitHub Release CI stays in .github/workflows/release.yml so bin/check-release,

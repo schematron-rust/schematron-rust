@@ -1,3 +1,4 @@
+
 [package]
 name = "schematron-cli"
 version = "0.27.0"
@@ -46,23 +47,14 @@ assert_is_empty = "allow"
 float_cmp = "allow"
 format_push_string = "allow"
 
-# As in schematron/: arithmetic that overflows must panic, not wrap.
+# The workspace root's [profile.release], repeated. Inside the workspace Cargo
+# ignores this copy and warns about it, but a published crate has no workspace
+# root, so this is what `cargo install` builds with. Keep the two the same.
+# As in the workspace root: arithmetic that overflows must panic, not wrap.
 [profile.release]
 lto = true
 codegen-units = 1
 overflow-checks = true
-
-[profile.dev]
-debug = "line-tables-only"
-split-debuginfo = "unpacked"
-
-[profile.dev.package."*"]
-debug = false
-
-# The profile that 'dist' (cargo-dist) builds with.
-[profile.dist]
-inherits = "release"
-strip = true
 
 # The Debian package is named for the command, not the crate.
 [package.metadata.deb]

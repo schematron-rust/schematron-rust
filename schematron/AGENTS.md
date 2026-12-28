@@ -50,7 +50,7 @@ cargo +1.98 test --all-features               # the MSRV boundary
 The documentation audit, the command and the fake data are tested in the other
 three crates. `bin/ci-local --fast`, from the repository root, covers all four.
 
-Faster local runs with cargo-nextest (optional; `schematron-core/.config/nextest.toml`):
+Faster local runs with cargo-nextest (optional; `.config/nextest.toml` at the repository root):
 
 ```sh
 cargo nextest run --all-features    # one process per test

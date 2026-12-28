@@ -816,8 +816,26 @@ archive_sha256 = sha256_path(archive_path)
 metadata = json.loads(pathlib.Path(metadata_s).read_text(encoding="utf-8"))
 now_iso = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
+# The metadata covers the whole workspace. List only what schematron-cli reaches:
+# all of its own dependencies, then the non-development ones of each of those.
+resolve = metadata["resolve"]
+nodes = {node["id"]: node for node in resolve["nodes"]}
+reached, pending = set(), [resolve["root"]]
+while pending:
+    current = pending.pop()
+    if current in reached:
+        continue
+    reached.add(current)
+    pending.extend(
+        dep["pkg"]
+        for dep in nodes[current]["deps"]
+        if current == resolve["root"]
+        or any(kind["kind"] != "dev" for kind in dep["dep_kinds"])
+    )
+
 components = []
-for pkg in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
+for pkg in sorted((p for p in metadata["packages"] if p["id"] in reached),
+                  key=lambda p: (p["name"], p["version"])):
     comp = {
         "type": "library",
         "name": pkg["name"],
@@ -851,7 +869,7 @@ sbom_path.write_text(json.dumps(sbom, indent=2, sort_keys=True) + "\n", encoding
 cf_text = (root / "Containerfile").read_text(encoding="utf-8")
 m_base = re.search(r"^ARG\s+BASE_IMAGE=(.+)$", cf_text, re.MULTILINE)
 base_image_ref = m_base.group(1).strip() if m_base else "unknown"
-cargo_lock_sha = sha256_path(root / "schematron-cli" / "Cargo.lock")
+cargo_lock_sha = sha256_path(root / "Cargo.lock")
 containerfile_sha = sha256_path(root / "Containerfile")
 rustup_sha_match = re.findall(r'rustup_sha256="([0-9a-f]{64})"', cf_text)
 
@@ -888,7 +906,7 @@ provenance = {
                     "digest": {"sha256": containerfile_sha},
                 },
                 {
-                    "uri": "file://schematron-cli/Cargo.lock",
+                    "uri": "file://Cargo.lock",
                     "digest": {"sha256": cargo_lock_sha},
                 },
             ] + [

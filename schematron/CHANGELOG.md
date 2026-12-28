@@ -5,6 +5,9 @@ git history; this file starts where the first output-affecting change did.
 
 ## Unreleased
 
+- The repository is now one Cargo workspace with a single lockfile.
+  `schematron-cli` repeats the release profile, so `cargo install` of it keeps
+  overflow checks.
 - **Breaking:** `cargo install schematron` no longer installs the command. Use
   `cargo install schematron-cli`; the command is still named `schematron`.
 - **Breaking:** no feature of `schematron` is on by default. Add

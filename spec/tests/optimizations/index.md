@@ -13,13 +13,16 @@ Local optimizations speed up developer feedback without relaxing any release, sa
 
 ## Configuration and scripts
 
-### 1. `schematron-core/.config/nextest.toml`
+### 1. `.config/nextest.toml`
 
 `bin/test-ci-local` checks the four crates with `bin/check-crate-settings`.
-Keep release and dev profiles, shared lint policy, and compatible lockfile
-versions, sources and checksums aligned. Crate-specific allowances are explicit.
+The root `Cargo.toml` holds every profile. `schematron-cli` alone repeats
+`[profile.release]`, unchanged, so that `cargo install` of the published crate
+keeps overflow checks; Cargo warns that it ignores that copy inside the
+workspace. Shared lint policy stays aligned, and crate-specific allowances are
+explicit.
 
-There is no Cargo workspace, so `cargo nextest` reads this file only when run in `schematron-core/`, which holds the code and most tests. `bin/ci-local` tests the other three crates with `cargo test`:
+`cargo nextest` reads this file from the workspace root. `bin/ci-local` uses it in `schematron-core/`, which holds the code and most tests, and tests the other three crates with `cargo test`:
 
 | Profile | `fail-fast` | `retries` | `slow-timeout` | Output levels |
 |---|---|---|---|---|

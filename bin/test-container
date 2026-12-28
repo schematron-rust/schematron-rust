@@ -54,7 +54,7 @@ class ContainerChecks(unittest.TestCase):
             return {"digest": key}
         config = {"os": "linux", "architecture": "arm64", "config": {"Labels": {
             "org.opencontainers.image.version": "1", "org.opencontainers.image.revision": "abc"}}}
-        for lock in [(checks.ROOT / "schematron-cli/Cargo.lock").read_bytes(), b"other"]:
+        for lock in [(checks.ROOT / "Cargo.lock").read_bytes(), b"other"]:
             manifest = {"config": blob(json.dumps(config).encode()),
                         "layers": [blob(archive({checks.LOCK: lock}))]}
             files["index.json"] = json.dumps({"manifests": [blob(json.dumps(manifest).encode())]}).encode()

@@ -107,7 +107,7 @@ jobs:
       - name: Smoke test and package
         run: |
           case "$TARGET" in *windows*) exe=.exe ;; *) exe= ;; esac
-          bin="$PWD/schematron-cli/target/$TARGET/release/schematron$exe"
+          bin="$PWD/target/$TARGET/release/schematron$exe"
           if grep -qai vcruntime140 "$bin"; then echo "needs the Visual C++ package"; exit 1; fi
           work=$(mktemp -d)
           printf '%s' '<schema xmlns="http://purl.oclc.org/dsdl/schematron"><pattern><rule context="order"><assert test="total">total</assert></rule></pattern></schema>' > "$work/rules.sch"

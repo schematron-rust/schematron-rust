@@ -23,8 +23,9 @@ repository may assume.
 
 ## Where the MSRV is recorded
 
-This repository has four Rust crates and no Cargo workspace, so there is no
-workspace-level setting for them to inherit. Each declares the same value:
+This repository has four Rust crates in one Cargo workspace. They do not inherit
+this value from it, so each published manifest states it. Each declares the same
+value:
 
 | Location                       | Form                                    |
 | ------------------------------ | --------------------------------------- |
@@ -79,7 +80,7 @@ the policy allows.
 
 From the repository root, `make ci-minimum-supported-rust-version` checks
 all targets of `schematron-core` and `schematron` with all features, then runs the tests of all
-four crates, on each of the two older supported Rust minors. It uses the committed lockfile and
+four crates, on each of the two older supported Rust minors. It uses the workspace's committed lockfile and
 accepts rustup host toolchains installed by minor or by patch version.
 A missing toolchain or failed check makes the command fail.
 

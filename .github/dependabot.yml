@@ -1,35 +1,18 @@
 # See spec/dependabot/index.md for the policy behind this file.
 #
-# One entry per manifest directory in the monorepo, not one entry for the
-# whole repository: the crate, its nightly-only fuzz crate (a separate
-# Cargo.toml — there is no Cargo workspace in this repo for it to be a
-# member of, and it is not a path dependency of the crate either — but
+# One entry per lockfile, not one for the whole repository: the Cargo
+# workspace, its nightly-only fuzz crate (excluded from the workspace, but
 # still a real dependency tree), and the site each pin dependencies
 # independently and need their own update PRs.
 version: 2
 updates:
   - package-ecosystem: "cargo"
-    directory: "/schematron"
+    directory: "/"
     schedule:
       interval: "weekly"
 
   - package-ecosystem: "cargo"
     directory: "/schematron-core/fuzz"
-    schedule:
-      interval: "weekly"
-
-  - package-ecosystem: "cargo"
-    directory: "/schematron-cli"
-    schedule:
-      interval: "weekly"
-
-  - package-ecosystem: "cargo"
-    directory: "/schematron-core"
-    schedule:
-      interval: "weekly"
-
-  - package-ecosystem: "cargo"
-    directory: "/schematron-fake"
     schedule:
       interval: "weekly"
 

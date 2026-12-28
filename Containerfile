@@ -68,7 +68,7 @@ WORKDIR /src
 COPY . /src
 
 RUN set -eux; \
-    if [ -e /src/.git ] || [ -e /src/schematron-core/target ] || [ -e /src/schematron-cli/target ]; then \
+    if [ -e /src/.git ] || [ -e /src/target ] || [ -e /src/schematron-core/target ] || [ -e /src/schematron-cli/target ]; then \
         echo "error: .containerignore leaked .git or target/ into build context" >&2; \
         exit 1; \
     fi; \
@@ -102,7 +102,7 @@ RUN set -eux; \
         cargo build --release --locked ${offline_flag} \
         --manifest-path schematron-cli/Cargo.toml \
         --target "${musl_target}"; \
-    bin="/src/schematron-cli/target/${musl_target}/release/schematron"; \
+    bin="/src/target/${musl_target}/release/schematron"; \
     if readelf -l "${bin}" | grep -q 'INTERP'; then \
         echo "error: binary has a dynamic loader (INTERP)" >&2; \
         readelf -l "${bin}" >&2; \
@@ -119,7 +119,7 @@ RUN set -eux; \
     cp -R /src/schematron-cli/LICENSES /rootfs/usr/share/licenses/schematron/LICENSES; \
     find /rootfs/usr/share/licenses/schematron/LICENSES -type d -exec chmod 0755 {} +; \
     find /rootfs/usr/share/licenses/schematron/LICENSES -type f -exec chmod 0644 {} +; \
-    install -m 0644 /src/schematron-cli/Cargo.lock /rootfs/usr/share/doc/schematron/Cargo.lock; \
+    install -m 0644 /src/Cargo.lock /rootfs/usr/share/doc/schematron/Cargo.lock; \
     printf 'schematron:x:65532:65532:schematron:/work:/sbin/nologin\n' > /rootfs/etc/passwd; \
     printf 'schematron:x:65532:\n' > /rootfs/etc/group; \
     chmod 0644 /rootfs/etc/passwd /rootfs/etc/group; \

@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(prefix="schematron-wasm-") as temporary:
     root = Path(temporary)
     (root / "src").mkdir()
     # The versions this repository tests with.
-    shutil.copy(repository / "schematron-core" / "Cargo.lock", root / "Cargo.lock")
+    shutil.copy(repository / "Cargo.lock", root / "Cargo.lock")
     (root / "Cargo.toml").write_text(f"""
 [package]
 name = "schematron-wasm"

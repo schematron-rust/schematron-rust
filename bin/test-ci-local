@@ -719,9 +719,10 @@ pinentry-mode loopback
 passphrase ""
 EOF
 
-  printf '[workspace]\nmembers = ["cargo:schematron-cli"]\n' > "$cda_work/dist-workspace.toml"
+  printf '[workspace]\nmembers = ["cargo:."]\n' > "$cda_work/dist-workspace.toml"
+  printf '[workspace]\nmembers = ["schematron-cli"]\n' > "$cda_work/Cargo.toml"
   printf '[package]\nname = "schematron-cli"\nversion = "0.1.0"\n' > "$cda_work/schematron-cli/Cargo.toml"
-  printf '# lock\n' > "$cda_work/schematron-cli/Cargo.lock"
+  printf '# lock\n' > "$cda_work/Cargo.lock"
   git init --bare -b main "$cda_remote" >/dev/null
 
   cat > "$cda_bin/cargo" <<'EOF'

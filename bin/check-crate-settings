@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Detect policy and shared dependency drift without coupling Cargo packages."""
+"""Detect policy drift between the workspace and its crates."""
 from pathlib import Path
 import tomllib
 
 root = Path(__file__).resolve().parents[1]
-shared = {}
-versions = {}
+release = tomllib.loads((root / "Cargo.toml").read_text())["profile"]["release"]
+if release.get("overflow-checks") is not True:
+    raise SystemExit("Cargo.toml: release overflow checks must stay enabled")
+
+shared = None
 for crate in ["schematron-core", "schematron", "schematron-fake", "schematron-cli"]:
-    path = root / crate
-    manifest = tomllib.loads((path / "Cargo.toml").read_text())
+    manifest = tomllib.loads((root / crate / "Cargo.toml").read_text())
     lints = manifest["lints"]
     # Keep each crate's narrower set of intentional lint allowances.
     local = {"assert_is_empty", "float_cmp"} if crate != "schematron-fake" else set()
@@ -17,20 +19,16 @@ for crate in ["schematron-core", "schematron", "schematron-fake", "schematron-cl
     for name in local:
         if lints["clippy"].pop(name, None) != "allow":
             raise SystemExit(f"{crate}: review the crate-specific lint {name}")
-    for name, setting in [("lints", lints), ("release", manifest["profile"]["release"]),
-                          ("dev", manifest["profile"]["dev"])]:
-        if setting != shared.setdefault(name, setting):
-            raise SystemExit(f"{crate}: {name} settings differ from schematron-core")
-    if manifest["profile"]["release"].get("overflow-checks") is not True:
-        raise SystemExit(f"{crate}: release overflow checks must stay enabled")
+    if shared is None:
+        shared = lints
+    elif lints != shared:
+        raise SystemExit(f"{crate}: lints settings differ from schematron-core")
 
-    # Different incompatible versions may be needed by different transitive
-    # dependencies. Compare shared releases within each Cargo compatibility line.
-    for pkg in tomllib.loads((path / "Cargo.lock").read_text())["package"]:
-        version = pkg["version"]
-        major, minor, patch = version.split(".", 2)
-        series = major if major != "0" else (major, minor) if minor != "0" else version
-        key = pkg["name"], series
-        value = version, pkg.get("source"), pkg.get("checksum")
-        if versions.setdefault(key, value) != value:
-            raise SystemExit(f"{crate}: inconsistent lock entry for {key}: {versions[key]} vs {value}")
+    # A published crate has no workspace root, so the crate that installs the
+    # command repeats the release profile. Libraries take their user's profiles.
+    expected = {"release": release} if crate == "schematron-cli" else {}
+    if manifest.get("profile", {}) != expected:
+        raise SystemExit(
+            f"{crate}: profiles belong in the workspace Cargo.toml; only schematron-cli "
+            "repeats [profile.release], unchanged"
+        )

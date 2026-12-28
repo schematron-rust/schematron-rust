@@ -197,7 +197,7 @@ version=$(field version)
 arch=$(dpkg --print-architecture)
 pkg=$work/pkg
 
-target=${CARGO_TARGET_DIR:-$crate/target}
+target=${CARGO_TARGET_DIR:-$repo_root/target}
 CARGO_TARGET_DIR=$target cargo build --release --locked \
   --manifest-path "$crate/Cargo.toml"
 

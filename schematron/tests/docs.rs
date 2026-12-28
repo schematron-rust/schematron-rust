@@ -938,13 +938,7 @@ fn the_cryptography_inventory_names_every_dependency_it_must() {
         "the manifest readers found too little: {required:?}"
     );
 
-    for lock in [
-        "schematron/Cargo.lock",
-        "schematron-core/Cargo.lock",
-        "schematron-core/fuzz/Cargo.lock",
-        "schematron-cli/Cargo.lock",
-        "schematron-fake/Cargo.lock",
-    ] {
+    for lock in ["Cargo.lock", "schematron-core/fuzz/Cargo.lock"] {
         let lock = read(lock).replace('\r', "");
         for name in CRYPTO_CRATES {
             if lock.contains(&format!("\nname = \"{name}\"\n")) {

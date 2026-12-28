@@ -57,6 +57,9 @@ with tempfile.TemporaryDirectory(prefix="schematron-consumer-") as temporary:
             if not (shipped[crate] / "LICENSES" / name / "index.md").is_file():
                 raise SystemExit(f"The {crate} package is missing LICENSES/{name}/index.md")
 
+    # Build what was shipped with the versions this repository tests with.
+    shutil.copy(repository / "Cargo.lock", shipped["schematron-cli"] / "Cargo.lock")
+
     # The crate with no others below it can be packaged for real.
     cargo("package", "--locked", "--allow-dirty", "--no-verify", cwd=repository / "schematron-core")
     archive, = (root / "target" / "package").glob("schematron-core-*.crate")

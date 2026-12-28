@@ -50,8 +50,6 @@ jobs:
 
       - name: Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: schematron-core
 
       # Optimization level 1 for the crate under test only: it keeps debug
       # assertions, overflow checks and doctests, and roughly halves the
@@ -87,8 +85,9 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
-  # The command line and fake data crates sit beside the library, each with its
-  # own lockfile. The native job runs the same commands on macOS and Windows.
+  # The command line and fake data crates sit beside the library in one
+  # workspace; each is checked from its own directory. The native job runs the
+  # same commands on macOS and Windows.
   tools:
     name: Tool crates (${{ matrix.crate }})
     strategy:
@@ -108,8 +107,6 @@ jobs:
           toolchain: stable
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: ${{ matrix.crate }}
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo clippy --locked --all-targets --no-default-features -- -D warnings
@@ -121,8 +118,9 @@ jobs:
 
   # Advisories, yanked versions, licenses and sources, per each crate's deny.toml.
   # Dependabot proposes updates; this decides whether a dependency may land.
-  # The fuzz crate has its own lockfile, checked against schematron-core/fuzz/deny.toml
-  # (the same policy, plus what a libFuzzer harness needs).
+  # The fuzz crate is outside the workspace, with its own lockfile, checked
+  # against schematron-core/fuzz/deny.toml (the same policy, plus what a
+  # libFuzzer harness needs).
   dependencies:
     name: Dependency policy (cargo deny, ${{ matrix.manifest }})
     strategy:
@@ -165,12 +163,6 @@ jobs:
           toolchain: stable
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: |
-            schematron-core
-            schematron-fake
-            schematron-cli
-            schematron
       - name: Test schematron-core
         working-directory: schematron-core
         run: cargo --config 'profile.test.package.schematron-core.opt-level=1' test --locked --all-features
@@ -206,8 +198,6 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: schematron-core
       - name: Install xsltproc
         run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends xsltproc
       - name: Fetch the reference stylesheets
@@ -239,12 +229,6 @@ jobs:
         with:
           tool: cargo-llvm-cov
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: |
-            schematron-core
-            schematron-fake
-            schematron-cli
-            schematron
       - run: bin/test-coverage
 
   msrv:
@@ -280,8 +264,6 @@ jobs:
 
       - name: Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: schematron-core
 
       - name: Test all crates on both supported older Rust minors
         env:

@@ -7,7 +7,8 @@ usage() {
 Usage: bin/ci-changes [--stdin | --base REF] [--format=env|human]
 
 Classifies changed files into scopes:
-  rust     schematron/*, schematron-core/*, schematron-cli/*, schematron-fake/*, rust-toolchain.toml
+  rust     schematron/*, schematron-core/*, schematron-cli/*, schematron-fake/*, Cargo.toml,
+           Cargo.lock, .cargo/*, .config/*, rust-toolchain.toml
   docs     root *.md, spec/*, docs/*, llms.txt, llms.json, skill dirs, LICENSES/*
   site     schematron-rust.github.io/*
   scripts  bin/*, Makefile, .githooks/*
@@ -135,7 +136,7 @@ while IFS= read -r path; do
   [ -z "$path" ] && continue
   changed_count=$((changed_count + 1))
   case "$path" in
-    schematron|schematron/*|schematron-core|schematron-core/*|schematron-cli|schematron-cli/*|schematron-fake|schematron-fake/*|rust-toolchain.toml)
+    schematron|schematron/*|schematron-core|schematron-core/*|schematron-cli|schematron-cli/*|schematron-fake|schematron-fake/*|Cargo.toml|Cargo.lock|.cargo/*|.config/*|rust-toolchain.toml)
       rust=true
       ;;
     schematron-rust.github.io|schematron-rust.github.io/*)

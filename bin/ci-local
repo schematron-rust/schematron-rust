@@ -401,8 +401,8 @@ run_rust_no_default_features_tests() {
   fi
 }
 
-# The command line and fake data crates sit beside the library, each with its own
-# lockfile, so they are built from their own directories.
+# The command line and fake data crates sit beside the library in one workspace.
+# Each is built from its own directory, so only its own features are enabled.
 run_tool_crates() {
   for tool in schematron-fake schematron-cli schematron; do
     [ -d "$repo_root/$tool" ] || continue

@@ -61,7 +61,7 @@ def verify_archive(path, version, commit, arch):
         layer, = manifest["layers"]
         with tarfile.open(fileobj=io.BytesIO(blob(layer))) as files:
             lock = files.extractfile(LOCK).read()
-        require(lock == (ROOT / "schematron-cli/Cargo.lock").read_bytes(), "image Cargo.lock differs")
+        require(lock == (ROOT / "Cargo.lock").read_bytes(), "image Cargo.lock differs")
 
 
 def check_manifest(raw, expected):
@@ -136,6 +136,6 @@ if __name__ == "__main__":
         check_invoice(json.load(sys.stdin), args[0] == "bad")
     elif command == "scan":
         check_scan(json.loads(Path(args[0]).read_bytes()), json.loads(Path(args[1]).read_bytes()),
-                   tomllib.loads((ROOT / "schematron-cli/Cargo.lock").read_text()))
+                   tomllib.loads((ROOT / "Cargo.lock").read_text()))
     else:
         raise SystemExit("unknown container check")

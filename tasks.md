@@ -92,14 +92,37 @@ The audit above covers the whole repository. A14 is tracked there once.
   `shift_point` (`08f8929`) with explicit nonfinite handling. Tested finite
   extremes, signed zero, infinities and NaN.
 
-## Next, in priority order (2026-12-27)
+## Next, in priority order (2026-12-28)
 
 1. [x] **G08** Made `SvrlOptions` and `TextOptions` `#[non_exhaustive]`
    (recorded as a breaking change under `## Unreleased` in
    `schematron/CHANGELOG.md`; builders and `compile_fail` doctests cover it).
-2. [ ] **Publish from CI with OIDC** remains subject to the
+2. [ ] **Sync `gitlab.com` and `codefloe.com` `origin` mirrors.**
+   `git push origin main` pushed `5a6f3c1` to `github.com`, while `gitlab.com`
+   rejected with `ERROR: Your account has been blocked.`, leaving `gitlab.com`
+   and `codefloe.com` at `ca64a73`. Restore GitLab account access (or adjust
+   `origin` push URLs) and push `main` to sync all three mirrors.
+3. [ ] **Finish in-tree `bin/cargo-dist-apt` sync and root Cargo workspace migration.**
+   Verify and commit the working-tree `bin/cargo-dist-apt` update
+   (`drop_crate_named_debs` and `<crate>.asc` key retention when
+   `[package.metadata.deb]` sets `name = "schematron"`) together with the root
+   `Cargo.toml` workspace migration, checking `make dist-plan` and
+   `bin/test-ci-local`.
+4. [ ] **Release `0.28.0` and publish multi-version APT packages (`make dist-apt`).**
+   Once the queued `## Unreleased` breaking changes in
+   `schematron/CHANGELOG.md` settle, run the release recipe in
+   `schematron/agents/tasks.md` including `make dist-apt`
+   (`bin/cargo-dist-apt --gpg-key-id 82BF111F447042D14B08AF68D2724C1A0E3153FD`)
+   and verify `0.28.0` + `0.27.0` retention in `schematron-rust/apt`.
+5. [ ] **Extend `FollowingFromAnAttribute` portability lint to attribute rule contexts.**
+   Update `following_from_an_attribute` in `schematron-core/src/lint.rs` (and
+   `schematron/spec/linting/index.md`) so `Schema::portability()` flags bare
+   `following::…` (and `self::node()/following::…`) inside `<rule context="@x">`,
+   matching the ISO Divergence 4 check added to
+   `schematron-core/tests/differential.rs` for seed `70753`.
+6. [ ] **Publish from CI with OIDC** remains subject to the
    [all-forges requirement](spec/trusted-publishing/index.md).
-3. [ ] **Container registry destination and signing key custody.** Choose the
+7. [ ] **Container registry destination and signing key custody.** Choose the
    production replaceable OCI registry (for example a self-hosted `zot` instance
    or forge OCI registry), provision a maintainer-controlled OpenSSH Ed25519
    signing key outside the repository and a public `allowed_signers` location,
@@ -107,13 +130,13 @@ The audit above covers the whole repository. A14 is tracked there once.
    [cryptography inventory](spec/post-quantum-cryptography/inventory.md), and
    decide whether [release bounds](spec/release-process/index.md) widen beyond
    `crates.io` and git `origin` to cover `bin/container push`.
-4. [ ] **Multi-architecture OCI image index and release bundle publishing.**
+8. [ ] **Multi-architecture OCI image index and release bundle publishing.**
    Once a registry and signing key exist, combine the per-architecture
    `linux/amd64` and `linux/arm64` images into a signed multi-architecture OCI
    image index (`podman manifest create` / `push`) and attach the portable
    `.oci.tar`, CycloneDX SBOM, SLSA provenance, `release-manifest.json`, and
    `.sig` bundles to tagged releases.
-5. [x] **Evaluate signed distro musl packages or an `mmdebstrap` builder rootfs.**
+9. [x] **Evaluate signed distro musl packages or an `mmdebstrap` builder rootfs.**
    Verified `2026-12-28` against the pinned Fedora 45 image: `rust`/`cargo`
    `1.100.1-1.fc45` and `musl-gcc`/`musl-libc-static` `1.2.6-2.fc45` are
    available, while `rust-std-static-{x86_64,aarch64}-unknown-linux-musl` are
@@ -121,7 +144,7 @@ The audit above covers the whole repository. A14 is tracked there once.
    by `bin/container cache`), and the drop-in Debian `mmdebstrap` Stage 1
    replacement recipe is documented in
    [the container supply-chain inventory](spec/containerization-with-podman/inventory.md).
-6. [ ] **Finish winget onboarding once Microsoft merges the initial package review.**
+10. [ ] **Finish winget onboarding once Microsoft merges the initial package review.**
    The 0.27.0 submission is blocked as described in the release handoff above.
    Submissions are open for 0.23.0
    ([`microsoft/winget-pkgs#515173`](https://github.com/microsoft/winget-pkgs/pull/515173)),

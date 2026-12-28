@@ -1,0 +1,40 @@
+# One workspace for the four crates, so they share a lockfile, a target
+# directory and these profiles. Each crate still declares its own version,
+# dependencies and lints. The fuzz crate needs nightly and stays outside: its
+# manifest declares its own workspace.
+[workspace]
+resolver = "2"
+members = [
+    "schematron",
+    "schematron-cli",
+    "schematron-core",
+    "schematron-fake",
+]
+
+# RCA-ENF-4: a backstop. Any operator the lints miss panics, which is detectable,
+# instead of wrapping, which is not. RCA-P-1 still forbids the panic.
+# schematron-cli repeats this table for its published crate.
+[profile.release]
+lto = true
+codegen-units = 1
+overflow-checks = true
+
+# Faster dev/test builds: keep line tables for backtraces, drop the rest of the debug info.
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+debug = false
+
+# The profile that 'dist' (cargo-dist) builds with.
+[profile.dist]
+inherits = "release"
+strip = true
+
+# cargo-mutants builds every mutant once in a throwaway copy of the tree: no debug information and no
+# incremental state make each build quicker and smaller. `.cargo/mutants.toml` selects it.
+[profile.mutants]
+inherits = "test"
+debug = "none"
+incremental = false

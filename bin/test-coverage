@@ -24,7 +24,7 @@ def measure(crate: str) -> list[dict]:
     """The coverage of each source file of `crate`, as LLVM reports it."""
     # A target directory for each crate: in a shared one, another crate's test
     # programs are counted too, and what they do not call looks untested.
-    target = Path(os.environ.get("CARGO_TARGET_DIR", repository / crate / "target"))
+    target = Path(os.environ.get("CARGO_TARGET_DIR", repository / "target"))
     with tempfile.TemporaryDirectory(prefix="schematron-coverage-") as temporary:
         report = Path(temporary) / "coverage.json"
         subprocess.run(
