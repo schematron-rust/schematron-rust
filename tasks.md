@@ -1157,3 +1157,13 @@ inputs.
 - Possible later, needing a design decision first: a WASM build and browser
   playground, property-based tests that complement the fuzzers, and
   XPath 3.1 maps and arrays (see `spec/xpath3/`).
+
+## Handoff from Claude (2026-12-28)
+
+Codex was editing this repository at handoff; its uncommitted changes were left as they were.
+
+- [x] Workspace migration and `bin/cargo-dist-apt` sync committed as `6674d66`; CI and Container passed. GitLab accepts pushes again and all three mirrors received it.
+- [ ] Run `bin/container build`; it has not run since the migration.
+- [ ] Fix `.github/workflows/apt.yml`, which GitHub rejects as an invalid workflow file (failing since `5a6f3c1`).
+- [ ] Look into the failed Dependabot `github_actions` update (run `52370361528`).
+- [ ] Release 0.28.0; it also carries the release-profile fix to `cargo install`.
