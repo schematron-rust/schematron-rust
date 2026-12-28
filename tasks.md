@@ -321,9 +321,13 @@ fails without the change, the specification matches the code, and the
   the authoritative release workflow.
 - [x] **Coverage gate** for the other three crates: 99% of lines, as E20
   [above](#fourth-tests-ci-and-project).
-- [ ] **ISO comparison, seed 70753.** The generated cases avoid `@x/following::a`,
-  which the reference gets wrong ([divergence 4](schematron/spec/conformance/index.md)),
-  but not `following::a` in a rule whose context is an attribute.
+- [x] **ISO comparison, seed 70753.** Fixed in `schematron-core/tests/differential.rs`:
+  `generate_path` now avoids `following::` not only after `@x` steps but also
+  when the enclosing rule `@context` can bind an attribute node (including
+  abstract rules, `lib.sch#libr`, abstract patterns, and attribute-preserving
+  `node()` steps), verified by
+  `generated_attribute_contexts_avoid_following_axis_divergence` and the
+  ignored `xsltproc` comparison.
 - [ ] **Generator reach.** `matches()`, `key()`, `id()` and `document()`
   constraints are usually not satisfied, and mixed content is never written.
 

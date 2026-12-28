@@ -806,14 +806,19 @@ fn generate_predicate(rng: &mut Rng) -> String {
 }
 
 /// A location path, with an axis and optionally a predicate on each step.
-fn generate_path(rng: &mut Rng) -> String {
+fn generate_path(rng: &mut Rng, from_attribute: bool) -> String {
     let mut path = String::new();
-    let mut after_attribute = false;
-    match rng.below(6) {
-        0 => path.push('/'),
-        1 => path.push_str("//"),
-        _ => {}
-    }
+    let mut after_attribute = match rng.below(6) {
+        0 => {
+            path.push('/');
+            false
+        }
+        1 => {
+            path.push_str("//");
+            false
+        }
+        _ => from_attribute,
+    };
     for step in 0..=rng.below(2) {
         if step > 0 {
             path.push_str(if rng.chance(1, 5) { "//" } else { "/" });
@@ -821,14 +826,14 @@ fn generate_path(rng: &mut Rng) -> String {
         // `following::` taken from an attribute node is a documented
         // divergence — see `KNOWN_DIVERGENCES` — and the corpus pins it by
         // name. Generating it here would rediscover it in case after case
-        // and bury anything new, so the step after an attribute avoids it.
+        // and bury anything new, so avoid it both after an attribute step and
+        // when the enclosing rule context can select an attribute node.
         let axis = loop {
             let candidate = rng.pick(AXES);
             if !(after_attribute && candidate == "following::") {
                 break candidate;
             }
         };
-        after_attribute = axis == "attribute::";
         // The attribute axis has attributes as its principal node type, so a
         // name test on it names an attribute, not an element.
         let name = if axis == "attribute::" {
@@ -846,6 +851,16 @@ fn generate_path(rng: &mut Rng) -> String {
         } else {
             rng.pick(ELEMENTS)
         };
+        // `self::node()`, `descendant-or-self::node()` (including `//` between
+        // steps), and `ancestor-or-self::node()` preserve an attribute node in
+        // the node-set, so a following `following::` step still diverges.
+        after_attribute = axis == "attribute::"
+            || (after_attribute
+                && name == "node()"
+                && matches!(
+                    axis,
+                    "self::" | "descendant-or-self::" | "ancestor-or-self::"
+                ));
         path.push_str(axis);
         path.push_str(name);
         if rng.chance(1, 3) {
@@ -857,19 +872,19 @@ fn generate_path(rng: &mut Rng) -> String {
 
 /// A numeric expression, so that arithmetic and its precedence are exercised
 /// rather than only comparison.
-fn generate_number(rng: &mut Rng, depth: usize) -> String {
+fn generate_number(rng: &mut Rng, depth: usize, from_attribute: bool) -> String {
     if depth > 0 && rng.chance(1, 2) {
         let operator = rng.pick(&["+", "-", "*", "div", "mod"]);
         return format!(
             "({} {operator} {})",
-            generate_number(rng, depth - 1),
-            generate_number(rng, depth - 1)
+            generate_number(rng, depth - 1, from_attribute),
+            generate_number(rng, depth - 1, from_attribute)
         );
     }
     match rng.below(10) {
         0 => rng.pick(&["0", "1", "2", "3.5", "-1", "10"]).to_string(),
-        1 => format!("count({})", generate_path(rng)),
-        2 => format!("sum({})", generate_path(rng)),
+        1 => format!("count({})", generate_path(rng, from_attribute)),
+        2 => format!("sum({})", generate_path(rng, from_attribute)),
         3 => "string-length(.)".to_string(),
         4 => format!("number(@{})", rng.pick(ATTRIBUTES)),
         9 => format!(
@@ -884,16 +899,19 @@ fn generate_number(rng: &mut Rng, depth: usize) -> String {
                 ".//node()",
             ])
         ),
-        5 => format!("floor({})", generate_number(rng, 0)),
-        6 => format!("ceiling({})", generate_number(rng, 0)),
-        7 => format!("round({})", generate_number(rng, 0)),
+        5 => format!("floor({})", generate_number(rng, 0, from_attribute)),
+        6 => format!("ceiling({})", generate_number(rng, 0, from_attribute)),
+        7 => format!("round({})", generate_number(rng, 0, from_attribute)),
         // Deliberately not `last()`. Inside a predicate it is well defined,
         // and `generate_predicate` uses it there; bare in a rule's test it
         // means the size of whatever node list the reference's
         // `apply-templates` built, which no schema controls. A generated case
         // using it reports a difference between two XSLT processors, not a
         // defect here.
-        _ => format!("string-length(name({}))", generate_path(rng)),
+        _ => format!(
+            "string-length(name({}))",
+            generate_path(rng, from_attribute)
+        ),
     }
 }
 
@@ -913,24 +931,18 @@ fn generate_string(rng: &mut Rng) -> String {
 }
 
 /// An expression whose value both implementations must agree on.
-fn generate_expression(rng: &mut Rng, depth: usize, variables: &[String]) -> String {
+fn generate_expression(
+    rng: &mut Rng,
+    depth: usize,
+    variables: &[String],
+    from_attribute: bool,
+) -> String {
     if depth > 0 {
+        let sub = |r: &mut Rng| generate_expression(r, depth - 1, variables, from_attribute);
         match rng.below(8) {
-            0 => {
-                return format!(
-                    "({}) and ({})",
-                    generate_expression(rng, depth - 1, variables),
-                    generate_expression(rng, depth - 1, variables)
-                )
-            }
-            1 => {
-                return format!(
-                    "({}) or ({})",
-                    generate_expression(rng, depth - 1, variables),
-                    generate_expression(rng, depth - 1, variables)
-                )
-            }
-            2 => return format!("not({})", generate_expression(rng, depth - 1, variables)),
+            0 => return format!("({}) and ({})", sub(rng), sub(rng)),
+            1 => return format!("({}) or ({})", sub(rng), sub(rng)),
+            2 => return format!("not({})", sub(rng)),
             _ => {}
         }
     }
@@ -1004,24 +1016,30 @@ fn generate_expression(rng: &mut Rng, depth: usize, variables: &[String]) -> Str
                 "string(node())",
             ])
         ),
-        27 => format!("count({}) {comparison} {number}", generate_path(rng)),
-        31 => generate_path(rng),
-        28 => format!("{} {comparison} '{value}'", generate_path(rng)),
+        27 => format!(
+            "count({}) {comparison} {number}",
+            generate_path(rng, from_attribute)
+        ),
+        31 => generate_path(rng, from_attribute),
+        28 => format!(
+            "{} {comparison} '{value}'",
+            generate_path(rng, from_attribute)
+        ),
 
         // A union is a node-set built from two, in document order and with
         // duplicates removed — which is where an implementation that simply
         // concatenates goes wrong.
         29 => format!(
             "count({} | {}) {comparison} {number}",
-            generate_path(rng),
-            generate_path(rng)
+            generate_path(rng, from_attribute),
+            generate_path(rng, from_attribute)
         ),
 
         // Arithmetic, including precedence and the IEEE 754 edges.
         30 => format!(
             "{} {comparison} {}",
-            generate_number(rng, 2),
-            generate_number(rng, 1)
+            generate_number(rng, 2, from_attribute),
+            generate_number(rng, 1, from_attribute)
         ),
         _ => format!(
             "{} {comparison} {}",
@@ -1055,6 +1073,13 @@ const CONTEXTS: &[&str] = &[
     "//p:a", "p:a/b",
 ];
 
+/// Whether a rule's `context` match pattern can bind an attribute node.
+fn context_is_attribute(context: &str) -> bool {
+    let last = context.rsplit('/').next().unwrap_or(context);
+    let step = last.split('[').next().unwrap_or(last);
+    step.starts_with('@') || step.starts_with("attribute::")
+}
+
 /// One rule's body: an optional variable, then assertions.
 ///
 /// `visible` are the variable names already in scope from outside the rule;
@@ -1066,7 +1091,7 @@ const CONTEXTS: &[&str] = &[
 /// in the message the comparison already checks, so generating it costs
 /// nothing extra to compare and covers a whole element group that plain text
 /// never reaches.
-fn generate_message(rng: &mut Rng, label: &str) -> String {
+fn generate_message(rng: &mut Rng, label: &str, from_attribute: bool) -> String {
     let mut out = String::from(label);
     for part in 0..rng.below(3) {
         // After the label a plain space is part of a text node that already
@@ -1082,7 +1107,10 @@ fn generate_message(rng: &mut Rng, label: &str) -> String {
             // `name` with no `path` is the context node's name; with one, the
             // name of whatever the path selects first.
             1 => out.push_str("<name/>"),
-            2 => out.push_str(&format!("<name path=\"{}\"/>", escape(&generate_path(rng)))),
+            2 => out.push_str(&format!(
+                "<name path=\"{}\"/>",
+                escape(&generate_path(rng, from_attribute))
+            )),
             3 => out.push_str("<emph>emphasised</emph>"),
             4 => out.push_str("<span class=\"c\">spanned</span>"),
             _ => out.push_str("<dir value=\"ltr\">directed</dir>"),
@@ -1095,6 +1123,7 @@ fn generate_rule_body(
     rng: &mut Rng,
     label: &str,
     visible: &[String],
+    from_attribute: bool,
     out: &mut String,
     diagnostics: &mut Vec<String>,
     allow_diagnostics: bool,
@@ -1105,9 +1134,9 @@ fn generate_rule_body(
     if rng.chance(1, 2) {
         let name = format!("v{label}");
         let value = match rng.below(3) {
-            0 => generate_number(rng, 1),
+            0 => generate_number(rng, 1, from_attribute),
             1 => generate_string(rng),
-            _ => generate_path(rng),
+            _ => generate_path(rng, from_attribute),
         };
         out.push_str(&format!(
             "      <let name=\"{name}\" value=\"{}\"/>\n",
@@ -1118,7 +1147,7 @@ fn generate_rule_body(
 
     for assertion in 0..=rng.below(3) {
         let kind = if rng.chance(1, 2) { "assert" } else { "report" };
-        let test = escape(&generate_expression(rng, 2, &variables));
+        let test = escape(&generate_expression(rng, 2, &variables, from_attribute));
         let message = format!("{label}a{assertion}");
 
         // `@flag` and `@role` on the assertion itself. Never on the rule:
@@ -1149,7 +1178,7 @@ fn generate_rule_body(
             attributes.push_str(&format!(" diagnostics=\"{id}\""));
         }
 
-        let body = generate_message(rng, &message);
+        let body = generate_message(rng, &message, from_attribute);
         out.push_str(&format!(
             "      <{kind} test=\"{test}\"{attributes}>{body}</{kind}>\n"
         ));
@@ -1171,18 +1200,24 @@ fn generate_library(rng: &mut Rng) -> String {
     }
     // A whole pattern, for `include` to splice as an element.
     out.push_str("  <pattern id=\"libp\">\n");
-    out.push_str(&format!(
-        "    <rule context=\"{}\">\n",
-        CONTEXTS[rng.below(CONTEXTS.len())]
-    ));
-    generate_rule_body(rng, "libp", &[], &mut out, &mut diagnostics, false);
+    let context = CONTEXTS[rng.below(CONTEXTS.len())];
+    out.push_str(&format!("    <rule context=\"{context}\">\n"));
+    generate_rule_body(
+        rng,
+        "libp",
+        &[],
+        context_is_attribute(context),
+        &mut out,
+        &mut diagnostics,
+        false,
+    );
     out.push_str("    </rule>\n  </pattern>\n");
 
     // A bare rule, for `extends href` to splice the *children* of. It is not
     // in a pattern on purpose: nothing compiles this file as a schema, both
     // implementations only lift the element the fragment names out of it.
     out.push_str("  <rule id=\"libr\">\n");
-    generate_rule_body(rng, "libr", &[], &mut out, &mut diagnostics, false);
+    generate_rule_body(rng, "libr", &[], true, &mut out, &mut diagnostics, false);
     out.push_str("  </rule>\n");
 
     debug_assert!(
@@ -1200,17 +1235,23 @@ fn push_abstract_pattern(rng: &mut Rng, instance: &str, global: &[String], out: 
     out.push_str("  <pattern abstract=\"true\" id=\"abs0\">\n    <rule context=\"$ctx\">\n");
     out.push_str(&format!(
         "      <assert test=\"$val\">abs0a0</assert>\n      <report test=\"{}\">abs0a1</report>\n",
-        escape(&generate_expression(rng, 1, global))
+        escape(&generate_expression(rng, 1, global, true))
     ));
     out.push_str("    </rule>\n  </pattern>\n");
+    let context = CONTEXTS[rng.below(CONTEXTS.len())];
     out.push_str(&format!("  <pattern id=\"{instance}\" is-a=\"abs0\">\n"));
     out.push_str(&format!(
         "    <param name=\"ctx\" value=\"{}\"/>\n",
-        escape(CONTEXTS[rng.below(CONTEXTS.len())])
+        escape(context)
     ));
     out.push_str(&format!(
         "    <param name=\"val\" value=\"{}\"/>\n",
-        escape(&generate_expression(rng, 1, &[]))
+        escape(&generate_expression(
+            rng,
+            1,
+            &[],
+            context_is_attribute(context)
+        ))
     ));
     out.push_str("  </pattern>\n");
 }
@@ -1240,7 +1281,7 @@ fn generate_schema(rng: &mut Rng) -> (String, Option<String>) {
     // A schema-level variable, visible to every rule below.
     let mut global: Vec<String> = Vec::new();
     if rng.chance(1, 3) {
-        let value = generate_number(rng, 1);
+        let value = generate_number(rng, 1, false);
         out.push_str(&format!(
             "  <let name=\"s0\" value=\"{}\"/>\n",
             escape(&value)
@@ -1309,6 +1350,7 @@ fn generate_schema(rng: &mut Rng) -> (String, Option<String>) {
                 rng,
                 &format!("{id}ar"),
                 &global,
+                true,
                 &mut out,
                 &mut diagnostics,
                 true,
@@ -1332,6 +1374,7 @@ fn generate_schema(rng: &mut Rng) -> (String, Option<String>) {
                 rng,
                 &format!("{id}r{rule}"),
                 &global,
+                context_is_attribute(context),
                 &mut out,
                 &mut diagnostics,
                 true,
@@ -1490,5 +1533,194 @@ fn generated_cases_agree_with_the_reference_implementation() {
         "generated cases agreed: {agreed}, findings compared: {produced}, \
          rule firings compared: {firings}, \
          locations the reference could not resolve: {unresolvable}"
+    );
+}
+
+/// Whether an expression takes the `following::` axis from an attribute node,
+/// either after an attribute step or directly from an attribute rule context.
+fn expr_takes_following_from_attribute(
+    expr: &schematron_core::xpath::Expr,
+    context_is_attr: bool,
+) -> bool {
+    use schematron_core::xpath::{Axis, Expr, NodeTest, PathStart};
+
+    match expr {
+        Expr::Path(path) => {
+            if let PathStart::Expr(inner, predicates) = &path.start {
+                if expr_takes_following_from_attribute(inner, context_is_attr)
+                    || predicates
+                        .iter()
+                        .any(|p| expr_takes_following_from_attribute(p, context_is_attr))
+                {
+                    return true;
+                }
+            }
+            let mut may_be_attr = matches!(path.start, PathStart::Context) && context_is_attr;
+            for step in &path.steps {
+                if step.axis == Axis::Following && may_be_attr {
+                    return true;
+                }
+                may_be_attr = step.axis == Axis::Attribute
+                    || (may_be_attr
+                        && matches!(step.node_test, NodeTest::AnyNode | NodeTest::ContextItem)
+                        && matches!(
+                            step.axis,
+                            Axis::SelfAxis | Axis::DescendantOrSelf | Axis::AncestorOrSelf
+                        ));
+                if step
+                    .predicates
+                    .iter()
+                    .any(|p| expr_takes_following_from_attribute(p, may_be_attr))
+                {
+                    return true;
+                }
+            }
+            false
+        }
+        Expr::Binary(_, left, right) => {
+            expr_takes_following_from_attribute(left, context_is_attr)
+                || expr_takes_following_from_attribute(right, context_is_attr)
+        }
+        Expr::Chain(first, rest) => {
+            expr_takes_following_from_attribute(first, context_is_attr)
+                || rest.iter().any(|(_, operand)| {
+                    expr_takes_following_from_attribute(operand, context_is_attr)
+                })
+        }
+        Expr::Negate(inner) => expr_takes_following_from_attribute(inner, context_is_attr),
+        Expr::Function { args, .. } => args
+            .iter()
+            .any(|arg| expr_takes_following_from_attribute(arg, context_is_attr)),
+        _ => false,
+    }
+}
+
+/// Whether an expression uses the `following::` axis anywhere.
+fn expr_uses_following_axis(expr: &schematron_core::xpath::Expr) -> bool {
+    use schematron_core::xpath::{Axis, Expr, PathStart};
+
+    match expr {
+        Expr::Path(path) => {
+            let start = match &path.start {
+                PathStart::Root | PathStart::Context => false,
+                PathStart::Expr(inner, predicates) => {
+                    expr_uses_following_axis(inner)
+                        || predicates.iter().any(expr_uses_following_axis)
+                }
+            };
+            start
+                || path.steps.iter().any(|step| {
+                    step.axis == Axis::Following
+                        || step.predicates.iter().any(expr_uses_following_axis)
+                })
+        }
+        Expr::Binary(_, left, right) => {
+            expr_uses_following_axis(left) || expr_uses_following_axis(right)
+        }
+        Expr::Chain(first, rest) => {
+            expr_uses_following_axis(first)
+                || rest
+                    .iter()
+                    .any(|(_, operand)| expr_uses_following_axis(operand))
+        }
+        Expr::Negate(inner) => expr_uses_following_axis(inner),
+        Expr::Function { args, .. } => args.iter().any(expr_uses_following_axis),
+        _ => false,
+    }
+}
+
+fn collect_content_paths<'a>(
+    content: &'a [schematron_core::schema::Content],
+    out: &mut Vec<&'a str>,
+) {
+    use schematron_core::schema::Content;
+
+    for item in content {
+        match item {
+            Content::Name { path: Some(path) } => out.push(path.as_str()),
+            Content::ValueOf { select } => out.push(select.as_str()),
+            Content::Emph(inner)
+            | Content::Span { content: inner, .. }
+            | Content::Dir { content: inner, .. } => collect_content_paths(inner, out),
+            Content::Text(_) | Content::Name { path: None } => {}
+        }
+    }
+}
+
+#[test]
+fn generated_attribute_contexts_avoid_following_axis_divergence() {
+    use std::sync::Arc;
+
+    use schematron_core::schema::{LetValue, MemoryResolver, SchemaOptions};
+    use schematron_core::{xpath, Schema};
+
+    // Negative controls: the detector must catch bare, self-preserved, and
+    // attribute-step `following::` while accepting element-context or rooted paths.
+    assert!(expr_takes_following_from_attribute(
+        &xpath::parse("following::a").unwrap(),
+        true
+    ));
+    assert!(expr_takes_following_from_attribute(
+        &xpath::parse("self::node()/following::a").unwrap(),
+        true
+    ));
+    assert!(expr_takes_following_from_attribute(
+        &xpath::parse("@x//following::a").unwrap(),
+        false
+    ));
+    assert!(!expr_takes_following_from_attribute(
+        &xpath::parse("following::a").unwrap(),
+        false
+    ));
+    assert!(!expr_takes_following_from_attribute(
+        &xpath::parse("/following::a").unwrap(),
+        true
+    ));
+
+    let mut saw_element_following = false;
+    for seed in std::iter::once(70_753).chain(1..=500) {
+        let mut rng = Rng::new(seed);
+        let (schema_text, _) = generate_schema(&mut rng);
+        let _document_text = generate_document(&mut rng);
+        let library_text = generate_library(&mut rng);
+
+        let resolver = Arc::new(MemoryResolver::new().with("lib.sch", library_text));
+        let options = SchemaOptions::new().with_resolver(resolver);
+        let schema = Schema::from_str_with(&schema_text, &options)
+            .unwrap_or_else(|err| panic!("seed {seed} failed to compile: {err}\n{schema_text}"));
+
+        for pattern in schema.patterns() {
+            for rule in &pattern.rules {
+                let Some(context) = rule.context.as_deref() else {
+                    continue;
+                };
+                let is_attr = context_is_attribute(context);
+                let mut exprs = Vec::new();
+                for binding in &rule.lets {
+                    if let LetValue::Expression(value) = &binding.value {
+                        exprs.push(value.as_str());
+                    }
+                }
+                for assertion in rule.assertions() {
+                    exprs.push(assertion.test.as_str());
+                    collect_content_paths(&assertion.content, &mut exprs);
+                }
+                for source in exprs {
+                    let expr = xpath::parse(source)
+                        .unwrap_or_else(|err| panic!("seed {seed} parse {source}: {err}"));
+                    assert!(
+                        !expr_takes_following_from_attribute(&expr, is_attr),
+                        "seed {seed} rule context={context:?} takes following:: from attribute in {source:?}"
+                    );
+                    if !is_attr && expr_uses_following_axis(&expr) {
+                        saw_element_following = true;
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        saw_element_following,
+        "element-context rules should still exercise the following:: axis"
     );
 }
