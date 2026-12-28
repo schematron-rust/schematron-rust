@@ -8,10 +8,42 @@
 use crate::validate::{Report, ResultKind};
 
 /// How to render a report as text.
+///
+/// Built with [`TextOptions::new`] or [`TextOptions::verbose`] and adjusted
+/// via its `with_*` methods; marked `#[non_exhaustive]` so future options can
+/// be added without breaking callers.
+///
+/// # Examples
+///
+/// ```
+/// use schematron_core::TextOptions;
+///
+/// let options = TextOptions::new()
+///     .with_label("invoice.xml")
+///     .with_tests(true);
+/// assert_eq!(options.label.as_deref(), Some("invoice.xml"));
+/// assert!(options.include_tests);
+/// ```
+///
+/// Struct literals are rejected outside `schematron-core`:
+///
+/// ```compile_fail
+/// use schematron_core::TextOptions;
+///
+/// let _ = TextOptions {
+///     include_reports: true,
+///     include_fired_rules: false,
+///     include_tests: false,
+///     include_diagnostics: true,
+///     label: None,
+/// };
+/// ```
 // Independent on/off switches are what an options struct is; grouping them
 // into an enum would force callers to spell out combinations they do not care
 // about.
 #[allow(clippy::struct_excessive_bools)]
+// Every field has a with_* builder, so future options can be added without breaking callers.
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct TextOptions {
     /// Include successful reports, not only failures.

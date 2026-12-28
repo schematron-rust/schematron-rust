@@ -39,6 +39,36 @@ use crate::xml::{escape_attribute, escape_text};
 pub const SVRL_NAMESPACE: &str = "http://purl.oclc.org/dsdl/svrl";
 
 /// How much of the run to write out.
+///
+/// Built with [`SvrlOptions::new`] or [`SvrlOptions::findings_only`] and
+/// adjusted via its `with_*` methods; marked `#[non_exhaustive]` so future
+/// options can be added without breaking callers.
+///
+/// # Examples
+///
+/// ```
+/// use schematron_core::SvrlOptions;
+///
+/// let options = SvrlOptions::new()
+///     .with_fired_rules(false)
+///     .with_indent(false);
+/// assert!(!options.include_fired_rules);
+/// assert!(!options.indent);
+/// ```
+///
+/// Struct literals are rejected outside `schematron-core`:
+///
+/// ```compile_fail
+/// use schematron_core::SvrlOptions;
+///
+/// let _ = SvrlOptions {
+///     include_fired_rules: true,
+///     include_successful_reports: true,
+///     indent: true,
+/// };
+/// ```
+// Every field has a with_* builder, so future options can be added without breaking callers.
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct SvrlOptions {
     /// Emit a `fired-rule` for every node a rule matched.

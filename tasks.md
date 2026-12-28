@@ -94,10 +94,9 @@ The audit above covers the whole repository. A14 is tracked there once.
 
 ## Next, in priority order (2026-12-27)
 
-1. [ ] **G08** Decide whether to make `SvrlOptions` and `TextOptions`
-   `#[non_exhaustive]` before 1.0. The builders are ready. This breaks
-   struct literals and exhaustive destructuring, so schedule it with a
-   breaking release if adopted.
+1. [x] **G08** Made `SvrlOptions` and `TextOptions` `#[non_exhaustive]`
+   (recorded as a breaking change under `## Unreleased` in
+   `schematron/CHANGELOG.md`; builders and `compile_fail` doctests cover it).
 2. [ ] **Publish from CI with OIDC** remains subject to the
    [all-forges requirement](spec/trusted-publishing/index.md).
 3. [ ] **Container registry destination and signing key custody.** Choose the
@@ -620,9 +619,10 @@ the audit's remediation notes had counted as handled (G01–G03).
 
 - [x] **G07 Site metadata** (M13). Done: `description` in each `+page.ts`, layout writes `meta description` + `og:description`; `kit.csp` hash mode in `vite.config.ts` (theme bootstrap moved to `static/assets/theme-init.js`); `spec-sync.spec.ts` checks all four `llms.*`. No `og:description` and no Content Security
   Policy, and `spec-sync.spec.ts` does not check `llms.json` or `llms.txt`.
-- [ ] **G08 `SvrlOptions` and `TextOptions` are not `#[non_exhaustive]`** (L4).
-  Adding a field to either breaks callers who build the struct literally.
-  Non-breaking part done: every field of both now has a builder; `#[non_exhaustive]` waits for the pre-1.0 decision.
+- [x] **G08 `SvrlOptions` and `TextOptions` are `#[non_exhaustive]`** (L4).
+  Adopted under `## Unreleased` in `schematron/CHANGELOG.md`: every field of
+  both has a builder, and `compile_fail` doctests reject external struct
+  literals.
 
 ### Advised against, or tracked elsewhere
 

@@ -11,6 +11,10 @@ git history; this file starts where the first output-affecting change did.
   `features = ["serde"]` for serialization and `Report::to_json`, or `"cli"`
   for `schematron::cli`. The new `full` feature turns on `serde`, `cli` and
   `fake`.
+- **Breaking:** `SvrlOptions` and `TextOptions` are now `#[non_exhaustive]`.
+  Build them with `SvrlOptions::new()`, `SvrlOptions::findings_only()`,
+  `TextOptions::new()`, or `TextOptions::verbose()` and the `with_*` methods
+  rather than struct literals.
 
 ## 0.27.0 - 2026-12-27
 

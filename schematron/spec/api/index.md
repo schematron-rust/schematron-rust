@@ -181,6 +181,14 @@ missing `ns` prefix binding rather than a document that happens to be clean.
 observation, not a failure — that is what the standard means by "report", and
 conflating the two is the most common way to misuse Schematron.
 
+### `SvrlOptions` and `TextOptions`
+
+`SvrlOptions` and `TextOptions` configure `Report::to_svrl_with` and
+`Report::to_text_with`. Both structs are `#[non_exhaustive]`, so construct them
+with `SvrlOptions::new()`, `SvrlOptions::findings_only()`,
+`TextOptions::new()`, or `TextOptions::verbose()` and adjust them with their
+`with_*` builders rather than struct literals or exhaustive destructuring.
+
 ## Crates and features
 
 `schematron` is a thin wrapper: it re-exports
