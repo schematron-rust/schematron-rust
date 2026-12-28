@@ -41,12 +41,13 @@
 # Only the literal 1 forces. `publish` stops on any other nonempty value,
 # because Make would otherwise read FORCE=0 as true.
 FORCE_FLAG   := $(if $(filter 1,$(FORCE)),--force,)
+GPG_KEY_ID   ?= 82BF111F447042D14B08AF68D2724C1A0E3153FD
 NAME         := schematron-rust
 PREFIX       := $(NAME).github.io
 REMOTE       := pages
 URL          := git@github.com:schematron-rust/schematron-rust.github.io.git
 
-.PHONY: help publish github-pages test-benchmarks test-coverage ci-minimum-supported-rust-version smoke test-changed ci-fast test-ci-local install-hooks container-build container-test container-test-registry container-scan container-bundle container-test-independence
+.PHONY: help publish github-pages test-benchmarks test-coverage ci-minimum-supported-rust-version smoke test-changed ci-fast test-ci-local install-hooks dist-plan dist-build dist-apt container-build container-test container-test-registry container-scan container-bundle container-test-independence
 
 help:
 	@echo "make smoke         run the fast local CI gate (bin/ci-local --smoke)"
@@ -59,6 +60,9 @@ help:
 	@echo "make test-benchmarks  build and smoke-test the Criterion benchmarks"
 	@echo "make test-coverage  run all Rust tests and require enough coverage of each crate"
 	@echo "make ci-minimum-supported-rust-version  check and test on Rust N-2 (MSRV) and N-1"
+	@echo "make dist-plan     inspect the cargo-dist release plan (dist-workspace.toml)"
+	@echo "make dist-build    build cargo-dist archives, installers, and checksums"
+	@echo "make dist-apt      build, sign, and publish the multi-version APT repo (bin/cargo-dist-apt)"
 	@echo "make container-build  build the static FROM scratch OCI image with rootless Podman"
 	@echo "make container-test   run locked-down smoke checks against the container image"
 	@echo "make container-test-registry  verify push and pull-by-digest against loopback zot"
@@ -139,6 +143,15 @@ test-ci-local:
 
 install-hooks:
 	bin/install-hooks
+
+dist-plan:
+	dist plan
+
+dist-build:
+	dist build
+
+dist-apt:
+	bin/cargo-dist-apt --gpg-key-id '$(GPG_KEY_ID)'
 
 container-build:
 	bin/container build

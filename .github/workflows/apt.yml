@@ -1,0 +1,88 @@
+name: APT package
+
+# Builds the Debian/Ubuntu .deb packages for a release (bin/build-deb), signs a
+# temporary flat APT repository (bin/apt-repo) with an ephemeral test key, and
+# installs the package with apt-get the way a Debian or Ubuntu user would. Runs
+# after each release, by hand for a tag, and against the latest release when the
+# scripts or this file change.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag, such as v1.2.3
+        required: true
+  push:
+    branches: ['**']
+    paths: [bin/build-deb, bin/apt-repo, .github/workflows/apt.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test the APT package
+    runs-on: ubuntu-latest
+    env:
+      # Never interpolated into a script; read from the environment instead.
+      INPUT_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build .deb packages and sign temporary APT repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          tag=${INPUT_TAG:-$(gh release view --repo "$REPO" --json tagName -q .tagName)}
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          bin/build-deb "$tag" repo
+          gnupg_dir="$RUNNER_TEMP/gnupg"
+          mkdir -p "$gnupg_dir"
+          chmod 700 "$gnupg_dir"
+          export GNUPGHOME="$gnupg_dir"
+          gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-generate-key "CI Test <test@example.invalid>" ed25519 sign 1d
+          fpr=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/ {print $10; exit}')
+          bin/apt-repo repo "$fpr"
+          ls -la repo
+      - name: Install from signed local APT repository and smoke test
+        run: |
+          port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+          python3 -m http.server "$port" --bind 127.0.0.1 --directory repo &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            curl -fsS "http://127.0.0.1:$port/InRelease" >/dev/null 2>&1 && break
+            sleep 0.5
+          done
+          sudo install -d -m 0755 /etc/apt/keyrings
+          sudo install -m 0644 repo/schematron.asc /etc/apt/keyrings/schematron.asc
+          cat <<SOURCES | sudo tee /etc/apt/sources.list.d/schematron.sources >/dev/null
+Types: deb
+URIs: http://127.0.0.1:$port
+Suites: ./
+Signed-By: /etc/apt/keyrings/schematron.asc
+SOURCES
+          sudo apt-get update \
+            -o Dir::Etc::sourcelist="sources.list.d/schematron.sources" \
+            -o Dir::Etc::sourceparts="-" \
+            -o APT::Get::List-Cleanup="0"
+          sudo apt-get install --yes schematron
+          version=$(schematron --version)
+          expected="schematron ${TAG#v}"
+          if [ "$version" != "$expected" ]; then
+            echo "error: expected '$expected', got '$version'" >&2
+            exit 1
+          fi
+          work=$(mktemp -d)
+          printf '%s' '<schema xmlns="http://purl.oclc.org/dsdl/schematron"><pattern><rule context="order"><assert test="total">total</assert></rule></pattern></schema>' > "$work/rules.sch"
+          (cd "$work" && schematron fake -s rules.sch -o order.xml && schematron -s rules.sch order.xml)
+          rm -rf "$work"
+          sudo apt-get remove --yes schematron

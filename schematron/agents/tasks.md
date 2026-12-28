@@ -320,4 +320,11 @@ checks it): `schematron-core`, `schematron-fake`, `schematron-cli`,
    then a pull request to `microsoft/winget-pkgs` that adds only those three
    files, under `manifests/s/schematron-rust/schematron/<version>/`. Microsoft
    reviews it.
-10. Website: `make publish`.
+10. Debian/Ubuntu APT, once that run has succeeded:
+    `bin/cargo-dist-apt --gpg-key-id 82BF111F447042D14B08AF68D2724C1A0E3153FD`
+    (or `make dist-apt`) to build `amd64` and `arm64` via `cargo dist` +
+    `cargo deb`, preserve older `.deb` versions from `schematron-rust/apt`,
+    write DEB822 `.sources` docs, sign `Release.gpg` and `InRelease`, and push
+    a signed commit to `main`. (`bin/build-deb` and `bin/apt-repo` remain
+    available for packaging released static musl archives.)
+11. Website: `make publish`.

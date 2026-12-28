@@ -19,6 +19,7 @@ repository, mostly run by other organisations.
 | Push and fetch over SSH | the three `origin` hosts and the Pages remote | key exchange: see below; host keys `ssh-ed25519` | Host keys: later | GitHub, GitLab, Codefloe |
 | Registry, documentation and site over HTTPS | crates.io, docs.rs, npm, GitHub, Pages | TLS: see below | Key exchange, now, where classical | Each service |
 | Commit signing | maintainer's git configuration | SSH signature, Ed25519 | Later | Maintainer |
+| APT repository signing | `bin/cargo-dist-apt`, `bin/apt-repo`, `schematron-rust/apt` (`InRelease`, `Release.gpg`, `schematron.asc`, key `82BF111F447042D14B08AF68D2724C1A0E3153FD`) | OpenPGP Ed25519, SHA-512 | Later | Maintainer |
 | Release tags | `v0.19.0` is annotated and unsigned | none | No signature to forge or replace | Maintainer |
 | Published crate and npm package integrity | `Cargo.lock`, `pnpm-lock.yaml` checksums | SHA-256, SHA-512 | No | crates.io, npm |
 | CI, Pages deployment, package registries | `.github/workflows/` | theirs | Theirs | GitHub and the registries |
@@ -87,6 +88,9 @@ A new direct dependency fails the test until it is listed.
 ## Open items
 
 - Signatures (commit signing) stay on Ed25519 until git hosts verify a
-  post-quantum SSH signature. Re-check at the review.
+  post-quantum SSH signature. APT repository signing (`OpenPGP Ed25519`, key
+  `82BF111F447042D14B08AF68D2724C1A0E3153FD`, expires `2028-12-26`) stays on
+  Ed25519 until `apt` in supported Debian and Ubuntu releases verifies
+  post-quantum OpenPGP signatures. Re-check at the review.
 - The guidance's rules on hybrid encryption, tokens, key re-wrapping and
   column sizes have nothing to apply to here.

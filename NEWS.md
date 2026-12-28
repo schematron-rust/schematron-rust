@@ -8,6 +8,11 @@ was created.
 
 ## 2026-12-27
 
+- **Debian and Ubuntu APT repository.** Install static `amd64` and `arm64`
+  packages from `https://schematron-rust.github.io/apt` (repository
+  `schematron-rust/apt`), signed with OpenPGP Ed25519 key
+  `82BF111F447042D14B08AF68D2724C1A0E3153FD`. See the
+  [command line install guide](https://schematron-rust.github.io/cli/#install).
 - **`schematron` 0.27.0** fixes comparisons near midnight, checks XPath
   in titles and paragraphs, and corrects external rule coverage in generated
   data. The [changelog](schematron/CHANGELOG.md) describes the new

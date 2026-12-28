@@ -1,65 +1,113 @@
 #!/bin/sh
-# Build the Debian package of the schematron command, for this machine's
-# architecture. Run on Debian or Ubuntu with cargo and dpkg-dev installed.
+# Build Debian packages of the schematron command.
 #
-#   bin/build-deb [OUTDIR]     # default: target/deb
+#   bin/build-deb TAG OUTDIR [DIR]   # package released musl binaries (amd64, arm64)
+#   bin/build-deb [OUTDIR]           # build from source on Debian/Ubuntu (default: target/deb)
 #
-# Build on the oldest release you support: the package requires at least the C
-# library it was built against.
+# In release-tag mode, archives are downloaded from the GitHub release for TAG
+# unless DIR already holds them. In source mode, build on the oldest release you
+# support: the package requires at least the C library it was built against.
 set -eu
 
-repo_root=$(cd "$(dirname "$0")/.." && pwd)
+usage() {
+  cat <<'EOF'
+usage: bin/build-deb TAG OUTDIR [DIR]
+       bin/build-deb [OUTDIR]
+EOF
+}
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  usage
+  exit 0
+fi
+
+repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 crate=$repo_root/schematron-cli
-out=${1:-$repo_root/target/deb}
-mkdir -p "$out"
-out=$(cd "$out" && pwd)
 
 field() {
   sed -n "s/^$1 = \[*\"\([^\"]*\)\".*/\1/p" "$crate/Cargo.toml" | head -n 1
 }
-version=$(field version)
+
 maintainer=$(field authors)
-arch=$(dpkg --print-architecture)
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-pkg=$work/pkg
-doc=$pkg/usr/share/doc/schematron
+installed_size_kb() {
+  python3 - "$1" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+total = sum(p.stat().st_size for p in root.rglob("*") if p.is_file() and not p.is_symlink())
+print((total + 1023) // 1024)
+PY
+}
 
-target=${CARGO_TARGET_DIR:-$crate/target}
-CARGO_TARGET_DIR=$target cargo build --release --locked \
-  --manifest-path "$crate/Cargo.toml"
+validate_static_elf() {
+  python3 - "$1" "$2" <<'PY'
+import struct, sys
 
-install -D -m 755 "$target/release/schematron" "$pkg/usr/bin/schematron"
-strip "$pkg/usr/bin/schematron"
-install -D -m 644 "$repo_root/LICENSE.md" "$doc/copyright"
-cat >> "$doc/copyright" <<EOF
+path, arch = sys.argv[1], sys.argv[2]
+expected = {"amd64": 62, "arm64": 183}[arch]
+with open(path, "rb") as f:
+    data = f.read()
+
+if len(data) < 64 or data[:4] != b"\x7fELF":
+    sys.exit(f"error: {path} is not an ELF binary")
+if data[4] != 2 or data[5] != 1:
+    sys.exit(f"error: {path} is not a 64-bit little-endian ELF binary")
+
+e_machine = struct.unpack_from("<H", data, 18)[0]
+if e_machine != expected:
+    sys.exit(f"error: {path} has ELF e_machine={e_machine}, expected {expected} for {arch}")
+
+e_phoff = struct.unpack_from("<Q", data, 32)[0]
+e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
+for i in range(e_phnum):
+    off = e_phoff + i * e_phentsize
+    if off + 4 > len(data):
+        sys.exit(f"error: {path} has truncated program header table")
+    p_type = struct.unpack_from("<I", data, off)[0]
+    if p_type == 3:
+        sys.exit(f"error: {path} has PT_INTERP dynamic loader segment; expected static binary")
+PY
+}
+
+write_docs() {
+  doc=$1
+  version=$2
+  changelog_date=$3
+  mkdir -p "$doc"
+  install -m 644 "$repo_root/LICENSE.md" "$doc/copyright"
+  cat >> "$doc/copyright" <<EOF
 
 Copyright: $maintainer
 On Debian systems, the GPL-2, GPL-3 and Apache-2.0 texts are also in
 /usr/share/common-licenses/GPL-2, /usr/share/common-licenses/GPL-3 and
 /usr/share/common-licenses/Apache-2.0.
 EOF
-cp -R "$crate/LICENSES" "$doc/LICENSES"
-printf 'schematron (%s) unstable; urgency=medium\n\n  * See https://github.com/schematron-rust/schematron-rust/blob/main/schematron/CHANGELOG.md\n\n -- %s  %s\n' \
-  "$version" "$maintainer" "$(date -R)" | gzip -9n > "$doc/changelog.gz"
-find "$pkg" -type d -exec chmod 755 {} +
-find "$doc" -type f -exec chmod 644 {} +
+  cp -R "$crate/LICENSES" "$doc/LICENSES"
+  find "$doc/LICENSES" -type d -exec chmod 755 {} +
+  find "$doc/LICENSES" -type f -exec chmod 644 {} +
+  printf 'schematron (%s) unstable; urgency=medium\n\n  * See https://github.com/schematron-rust/schematron-rust/blob/main/schematron/CHANGELOG.md\n\n -- %s  %s\n' \
+    "$version" "$maintainer" "$changelog_date" | gzip -9nc > "$doc/changelog.gz"
+  chmod 644 "$doc/changelog.gz"
+}
 
-# dpkg-shlibdeps reads the dependencies off the binary; it insists on a
-# debian/control beside it.
-mkdir "$work/debian"
-printf 'Source: schematron\n\nPackage: schematron\nArchitecture: any\n' > "$work/debian/control"
-depends=$(cd "$work" && dpkg-shlibdeps -O pkg/usr/bin/schematron | sed -n 's/^shlibs:Depends=//p')
-
-mkdir "$pkg/DEBIAN"
-cat > "$pkg/DEBIAN/control" <<EOF
-Package: schematron
-Version: $version
-Architecture: $arch
-Maintainer: $maintainer
-Installed-Size: $(du -ks "$pkg/usr" | cut -f 1)
-Depends: $depends
+write_control_and_build() {
+  pkg=$1
+  version=$2
+  arch=$3
+  depends=$4
+  out_file=$5
+  installed_kb=$(installed_size_kb "$pkg/usr")
+  mkdir -p "$pkg/DEBIAN"
+  {
+    printf 'Package: schematron\n'
+    printf 'Version: %s\n' "$version"
+    printf 'Architecture: %s\n' "$arch"
+    printf 'Maintainer: %s\n' "$maintainer"
+    printf 'Installed-Size: %s\n' "$installed_kb"
+    if [ -n "$depends" ]; then
+      printf 'Depends: %s\n' "$depends"
+    fi
+    cat <<EOF
 Section: text
 Priority: optional
 Homepage: https://schematron-rust.github.io
@@ -67,5 +115,101 @@ Description: validate XML against Schematron schemas
  Validate XML documents against a Schematron schema, report the findings as
  text, JSON or SVRL, and generate fake documents that satisfy the schema.
 EOF
+  } > "$pkg/DEBIAN/control"
+  find "$pkg" -type d -exec chmod 755 {} +
+  chmod 644 "$pkg/DEBIAN/control"
+  find "$pkg" -exec env TZ=UTC touch -t 202001010000 {} +
+  SOURCE_DATE_EPOCH=1577836800 COPYFILE_DISABLE=1 \
+    dpkg-deb --root-owner-group -Zxz --build "$pkg" "$out_file" >/dev/null
+}
 
-dpkg-deb --root-owner-group --build "$pkg" "$out/schematron_${version}_$arch.deb"
+if [ "$#" -gt 3 ]; then
+  usage >&2
+  exit 2
+fi
+
+if [ "$#" -eq 1 ]; then
+  case "$1" in
+    v[0-9]*.[0-9]*.[0-9]*)
+      usage >&2
+      exit 2
+      ;;
+  esac
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+if [ "$#" -eq 2 ] || [ "$#" -eq 3 ]; then
+  tag=$1
+  case "$tag" in
+    v[0-9]*.[0-9]*.[0-9]*) ;;
+    *)
+      usage >&2
+      exit 2
+      ;;
+  esac
+  case "$tag" in
+    *[!A-Za-z0-9._+-]*)
+      usage >&2
+      exit 2
+      ;;
+  esac
+  out=$2
+  mkdir -p "$out"
+  out=$(CDPATH= cd -- "$out" && pwd)
+  if [ "$#" -eq 3 ]; then
+    dir=$3
+  else
+    dir=$work/dist
+    mkdir -p "$dir"
+  fi
+  version=${tag#v}
+  base="https://github.com/schematron-rust/schematron-rust/releases/download/$tag"
+
+  for pair in amd64:x86_64-unknown-linux-musl arm64:aarch64-unknown-linux-musl; do
+    arch=${pair%%:*}
+    target=${pair##*:}
+    archive="schematron-$version-$target.tar.gz"
+    if [ ! -f "$dir/$archive" ]; then
+      curl -fsSL -o "$dir/$archive" "$base/$archive"
+    fi
+    unpack=$work/$arch/unpack
+    mkdir -p "$unpack"
+    tar -xzf "$dir/$archive" -C "$unpack"
+    bin=$unpack/schematron
+    validate_static_elf "$bin" "$arch"
+
+    pkg=$work/$arch/pkg
+    mkdir -p "$pkg/usr/bin"
+    install -m 755 "$bin" "$pkg/usr/bin/schematron"
+    write_docs "$pkg/usr/share/doc/schematron" "$version" "Wed, 01 Jan 2020 00:00:00 +0000"
+    write_control_and_build "$pkg" "$version" "$arch" "" "$out/schematron_${version}_${arch}.deb"
+  done
+  exit 0
+fi
+
+# Local source-build mode (Debian/Ubuntu with cargo and dpkg-dev installed).
+out=${1:-$repo_root/target/deb}
+mkdir -p "$out"
+out=$(CDPATH= cd -- "$out" && pwd)
+version=$(field version)
+arch=$(dpkg --print-architecture)
+pkg=$work/pkg
+
+target=${CARGO_TARGET_DIR:-$crate/target}
+CARGO_TARGET_DIR=$target cargo build --release --locked \
+  --manifest-path "$crate/Cargo.toml"
+
+mkdir -p "$pkg/usr/bin"
+install -m 755 "$target/release/schematron" "$pkg/usr/bin/schematron"
+strip "$pkg/usr/bin/schematron"
+write_docs "$pkg/usr/share/doc/schematron" "$version" "Wed, 01 Jan 2020 00:00:00 +0000"
+
+# dpkg-shlibdeps reads the dependencies off the binary; it insists on a
+# debian/control beside it.
+mkdir "$work/debian"
+printf 'Source: schematron\n\nPackage: schematron\nArchitecture: any\n' > "$work/debian/control"
+depends=$(cd "$work" && dpkg-shlibdeps -O pkg/usr/bin/schematron | sed -n 's/^shlibs:Depends=//p')
+
+write_control_and_build "$pkg" "$version" "$arch" "$depends" "$out/schematron_${version}_${arch}.deb"

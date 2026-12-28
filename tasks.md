@@ -5,6 +5,12 @@
 - [x] Published and verified the four crates, six [release archives](https://github.com/schematron-rust/schematron-rust/releases/tag/v0.27.0),
   [website](https://schematron-rust.github.io/) and four [Homebrew bottles](https://github.com/schematron-rust/homebrew-tap/releases/tag/schematron-0.27.0).
   The macOS ARM64 bottle passed installation and the formula test.
+- [x] **Publish APT 0.27.0.** Published signed `amd64` and `arm64` packages
+  to [`schematron-rust/apt`](https://github.com/schematron-rust/apt)
+  (`1cc1371`), served over HTTPS at `https://schematron-rust.github.io/apt` and
+  signed with OpenPGP Ed25519 key `82BF111F447042D14B08AF68D2724C1A0E3153FD`.
+  Verified live `apt-get update`, `apt-get install`, `schematron --version`,
+  `invoice-good.xml` validation, and removal on Debian 13.
 - [ ] **Submit winget 0.27.0.** GitHub denied pull request creation for
   `joelparkerhenderson` in `microsoft/winget-pkgs`. After resolving access,
   [open the prepared pull request](https://github.com/microsoft/winget-pkgs/compare/master...joelparkerhenderson:winget-pkgs:schematron-rust.schematron-0.27.0?expand=1).
@@ -268,8 +274,9 @@ fails without the change, the specification matches the code, and the
 - [ ] Whether to refuse a malformed `DOCTYPE` rather than skip it.
 - [ ] Whether `--max-failures 0` and an unknown `--phase` exit 2 rather than 3.
 - [ ] Whether an agent's release authorization covers the Homebrew tap, the
-  website repository, opening pull requests to `microsoft/winget-pkgs`, and
-  pushing signed container images to an OCI registry.
+  APT repository (`schematron-rust/apt`), the website repository, opening pull
+  requests to `microsoft/winget-pkgs`, and pushing signed container images to an
+  OCI registry.
 
 ## Command line and fake data crates (2026-12-21)
 
@@ -291,12 +298,27 @@ fails without the change, the specification matches the code, and the
   it is waiting from the install directions: the three READMEs, the skill,
   `llms.txt` and `llms.json` (two copies each) and the website's command line
   page.
-- [ ] **Debian package (deferred 2026-12-22 at the maintainer's request).** `bin/build-deb` and `bin/apt-repo` work (tested on
-  Debian 12, arm64; not yet amd64). `apt install schematron` needs a hosted
-  repository and a signing key, both the maintainer's to choose; users add the
-  repository once. Add the signing key to the
-  [cryptography inventory](spec/post-quantum-cryptography/inventory.md) when it
-  exists. Getting into Debian itself needs a package sponsor.
+- [x] **Debian package.** `bin/build-deb` packages the released static musl
+  `amd64` and `arm64` binaries reproducibly (`-Zxz`, root/root ownership, ELF
+  architecture and static checks, no `Depends:`) and keeps local source builds.
+  `bin/apt-repo` builds `Packages`, `Packages.gz`, and `Release` without
+  `apt-ftparchive`, exports `schematron.asc`, signs `InRelease` and
+  `Release.gpg` with SHA-512 using OpenPGP Ed25519 key
+  `82BF111F447042D14B08AF68D2724C1A0E3153FD` (recorded in the
+  [cryptography inventory](spec/post-quantum-cryptography/inventory.md)), and
+  self-verifies in a clean `GNUPGHOME`. Hosted at `schematron-rust/apt`
+  (`https://schematron-rust.github.io/apt`). `.github/workflows/apt.yml`
+  tests installation on Ubuntu. Getting into Debian itself still needs a package
+  sponsor.
+- [x] **`cargo-dist`.** Added root `dist-workspace.toml` (targeting
+  `cargo:schematron-cli`, `shell` and `powershell` installers, the 8 release
+  target triples including `x86_64-unknown-linux-gnu` and
+  `aarch64-unknown-linux-gnu`, `.tar.gz`/`.zip` archives, SHA-256 checksums,
+  and `msvc-crt-static = true`), `[profile.dist]` and `[package.metadata.deb]`
+  in `schematron-cli/Cargo.toml`, `bin/cargo-dist-apt`, `make dist-plan` /
+  `make dist-build` / `make dist-apt`, DEB822 `.sources` install docs, and
+  `bin/ci-local` validation while keeping `.github/workflows/release.yml` as
+  the authoritative release workflow.
 - [x] **Coverage gate** for the other three crates: 99% of lines, as E20
   [above](#fourth-tests-ci-and-project).
 - [ ] **ISO comparison, seed 70753.** The generated cases avoid `@x/following::a`,

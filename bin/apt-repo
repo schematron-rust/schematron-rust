@@ -1,31 +1,130 @@
 #!/bin/sh
 # Turn a directory of .deb files into a flat, signed apt repository: it writes
-# Packages, Packages.gz, Release, InRelease and Release.gpg beside them.
-# Needs apt-utils (apt-ftparchive) and gnupg.
+# Packages, Packages.gz, Release, InRelease, Release.gpg and schematron.asc
+# beside them. Needs dpkg-deb, python3 and gnupg (no apt-ftparchive needed).
 #
-#   bin/apt-repo DIR KEY_ID
+#   bin/apt-repo DIR [KEY_ID]
 #
-# KEY_ID names a secret key already in the caller's gpg keyring. This script
-# never creates one. Users add the repository with:
+# KEY_ID names a secret key already in the caller's gpg keyring (defaults to
+# 82BF111F447042D14B08AF68D2724C1A0E3153FD). This script never creates one.
+# Users add the repository with:
 #
-#   deb [signed-by=/etc/apt/keyrings/schematron.asc] <URL of DIR> ./
+#   deb [signed-by=/etc/apt/keyrings/schematron.asc] https://schematron-rust.github.io/apt ./
 set -eu
 
-if [ "$#" -ne 2 ]; then
-  echo "usage: bin/apt-repo DIR KEY_ID" >&2
+default_key_id=82BF111F447042D14B08AF68D2724C1A0E3153FD
+
+usage() {
+  echo "usage: bin/apt-repo DIR [KEY_ID]" >&2
+}
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  echo "usage: bin/apt-repo DIR [KEY_ID]"
+  exit 0
+fi
+
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+  usage
   exit 2
 fi
-cd "$1"
 
-apt-ftparchive packages . > Packages
-gzip -9nc Packages > Packages.gz
+if [ ! -d "$1" ]; then
+  echo "error: not a directory: $1" >&2
+  usage
+  exit 2
+fi
+
+key_id=${2:-$default_key_id}
+
+cd "$1"
 rm -f Release InRelease Release.gpg
-release=$(mktemp)
-apt-ftparchive \
-  -o APT::FTPArchive::Release::Origin=schematron-rust \
-  -o APT::FTPArchive::Release::Label=schematron \
-  release . > "$release"
-install -m 644 "$release" Release
-rm -f "$release"
-gpg --batch --yes --local-user "$2" --clearsign --digest-algo SHA512 -o InRelease Release
-gpg --batch --yes --local-user "$2" --armor --detach-sign --digest-algo SHA512 -o Release.gpg Release
+
+python3 - <<'PY'
+import datetime
+import gzip
+import hashlib
+import os
+import pathlib
+import subprocess
+import sys
+
+deb_paths = sorted((p for p in pathlib.Path(".").iterdir() if p.is_file() and p.suffix == ".deb"), key=lambda p: p.name.encode("utf-8"))
+if not deb_paths:
+    sys.exit("error: no .deb files found in directory")
+
+def digests_of(data: bytes) -> dict[str, str]:
+    return {
+        "MD5sum": hashlib.md5(data).hexdigest(),
+        "SHA1": hashlib.sha1(data).hexdigest(),
+        "SHA256": hashlib.sha256(data).hexdigest(),
+        "SHA512": hashlib.sha512(data).hexdigest(),
+    }
+
+stanzas = []
+for deb in deb_paths:
+    control = subprocess.check_output(["dpkg-deb", "-f", str(deb)], text=True).rstrip("\n")
+    raw = deb.read_bytes()
+    sums = digests_of(raw)
+    extra = [
+        f"Filename: {deb.name}",
+        f"Size: {len(raw)}",
+        f"MD5sum: {sums['MD5sum']}",
+        f"SHA1: {sums['SHA1']}",
+        f"SHA256: {sums['SHA256']}",
+        f"SHA512: {sums['SHA512']}",
+    ]
+    lines = control.splitlines()
+    insert_at = next((i for i, line in enumerate(lines) if line.startswith("Description:")), len(lines))
+    merged = lines[:insert_at] + extra + lines[insert_at:]
+    stanzas.append("\n".join(merged))
+
+packages_bytes = ("\n\n".join(stanzas) + "\n").encode("utf-8")
+pathlib.Path("Packages").write_bytes(packages_bytes)
+os.chmod("Packages", 0o644)
+
+with open("Packages.gz", "wb") as raw_out:
+    with gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, compresslevel=9, mtime=0) as gz:
+        gz.write(packages_bytes)
+os.chmod("Packages.gz", 0o644)
+
+epoch = os.environ.get("SOURCE_DATE_EPOCH")
+if epoch:
+    now = datetime.datetime.fromtimestamp(int(epoch), tz=datetime.timezone.utc)
+else:
+    now = datetime.datetime.now(datetime.timezone.utc)
+date_str = now.strftime("%a, %d %b %Y %H:%M:%S UTC")
+
+index_files = ["Packages", "Packages.gz"]
+index_data = {name: pathlib.Path(name).read_bytes() for name in index_files}
+index_sums = {name: digests_of(data) for name, data in index_data.items()}
+
+release_lines = [
+    f"Date: {date_str}",
+    "Label: schematron",
+    "Origin: schematron-rust",
+]
+for header, key in [("MD5Sum", "MD5sum"), ("SHA1", "SHA1"), ("SHA256", "SHA256"), ("SHA512", "SHA512")]:
+    release_lines.append(f"{header}:")
+    for name in index_files:
+        release_lines.append(f" {index_sums[name][key]} {len(index_data[name]):16d} {name}")
+
+pathlib.Path("Release").write_text("\n".join(release_lines) + "\n", encoding="utf-8")
+os.chmod("Release", 0o644)
+PY
+
+gpg --batch --yes --openpgp --armor --export "$key_id" > schematron.asc
+if [ ! -s schematron.asc ]; then
+  echo "error: failed to export public key for $key_id" >&2
+  exit 1
+fi
+chmod 644 schematron.asc
+
+gpg --batch --yes --openpgp --local-user "$key_id" --clearsign --digest-algo SHA512 -o InRelease Release
+gpg --batch --yes --openpgp --local-user "$key_id" --armor --detach-sign --digest-algo SHA512 -o Release.gpg Release
+chmod 644 InRelease Release.gpg
+
+keyring=$(mktemp)
+trap 'rm -f "$keyring"' EXIT
+gpg --batch --yes --dearmor -o "$keyring" schematron.asc
+gpgv --keyring "$keyring" InRelease
+gpgv --keyring "$keyring" Release.gpg Release

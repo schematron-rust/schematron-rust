@@ -58,3 +58,31 @@ split-debuginfo = "unpacked"
 
 [profile.dev.package."*"]
 debug = false
+
+# The profile that 'dist' (cargo-dist) builds with.
+[profile.dist]
+inherits = "release"
+strip = true
+
+# The Debian package is named for the command, not the crate.
+[package.metadata.deb]
+name = "schematron"
+section = "text"
+priority = "optional"
+depends = "libc6"
+extended-description = """\
+Validate XML documents against an ISO/IEC 19757-3 Schematron schema, report \
+the findings as text, JSON or SVRL, lint schemas, and generate fake XML \
+documents that satisfy a schema."""
+assets = [
+    ["target/release/schematron", "usr/bin/", "755"],
+    ["README.md", "usr/share/doc/schematron/README.md", "644"],
+    ["../schematron/CHANGELOG.md", "usr/share/doc/schematron/CHANGELOG.md", "644"],
+    ["LICENSES/apache-2.0/index.md", "usr/share/doc/schematron/LICENSES/apache-2.0/index.md", "644"],
+    ["LICENSES/bsd-3-clause/index.md", "usr/share/doc/schematron/LICENSES/bsd-3-clause/index.md", "644"],
+    ["LICENSES/cc-by-sa-4.0/index.md", "usr/share/doc/schematron/LICENSES/cc-by-sa-4.0/index.md", "644"],
+    ["LICENSES/gpl-2.0-only/index.md", "usr/share/doc/schematron/LICENSES/gpl-2.0-only/index.md", "644"],
+    ["LICENSES/gpl-3.0-only/index.md", "usr/share/doc/schematron/LICENSES/gpl-3.0-only/index.md", "644"],
+    ["LICENSES/mit/index.md", "usr/share/doc/schematron/LICENSES/mit/index.md", "644"],
+    ["LICENSES/ogl-uk-3.0/index.md", "usr/share/doc/schematron/LICENSES/ogl-uk-3.0/index.md", "644"],
+]

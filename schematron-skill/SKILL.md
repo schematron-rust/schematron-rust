@@ -116,14 +116,15 @@ actually XPath 3.0 syntax to begin with. See `schematron/spec/xpath3/index.md`.
 ## Install
 
 ```sh
-cargo install schematron     # the `schematron` CLI, including `schematron fake`
+cargo install schematron-cli  # the `schematron` CLI, including `schematron fake`
 brew install schematron-rust/tap/schematron   # the same, with Homebrew (macOS, Linux)
+sudo apt-get install schematron               # the same, with APT (Debian, Ubuntu) from https://schematron-rust.github.io/apt
 winget install schematron    # the same, with winget (Windows), once microsoft/winget-pkgs#515173 is merged
 cargo add schematron         # the library (version 0.27.0; MSRV 1.98)
 ```
 
-Default features are `serde` (JSON reports) and `cli`; `fake` adds `schematron::fake`, and
-library users can drop `clap` with `default-features = false, features = ["serde"]`. The engine itself
+No feature is on by default: `serde` adds JSON reports, `cli` adds `schematron::cli`, `fake` adds
+`schematron::fake`, and `full` turns on all three. The engine itself
 uses `quick-xml`, `thiserror`, `regex` and `rust_decimal`, all pure Rust. Runnable examples live
 in `schematron/examples/`; the crate README (`schematron/README.md`) is the quickstart.
 

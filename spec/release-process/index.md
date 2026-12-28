@@ -113,9 +113,10 @@ From the [2026-12-22 audit](../../tasks.md#audit-2026-12-22). Nothing here widen
 the bounds in §3.
 
 - **Decision for the maintainer.** The release recipe also pushes to the
-  Homebrew tap and the website repository, and opens a pull request to
-  `microsoft/winget-pkgs`, none of which §3 names. Until that is decided, an
-  agent needs an explicit instruction for those three steps.
+  Homebrew tap, the APT repository (`schematron-rust/apt`), and the website
+  repository, and opens a pull request to `microsoft/winget-pkgs`, none of
+  which §3 names. Until that is decided, an agent needs an explicit
+  instruction for those four steps.
 - **E22.** Run the gate in `schematron-core/` as well as `schematron/`: the
   contributor documents still name only the second.
 

@@ -54,9 +54,28 @@
 <section class="section prose">
   <h2 id="install">Install</h2>
   <CodeBlock label="Install with Cargo"><code>{`# Rust, any platform
-cargo install schematron`}</code></CodeBlock>
+cargo install schematron-cli`}</code></CodeBlock>
   <CodeBlock label="Install with Homebrew on macOS or Linux"><code>{`# Homebrew, on macOS and Linux
 brew install schematron-rust/tap/schematron`}</code></CodeBlock>
+  <CodeBlock label="Install with APT on Debian or Ubuntu"><code>{`# Debian and Ubuntu (amd64 and arm64)
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://schematron-rust.github.io/apt/schematron.asc | sudo tee /etc/apt/keyrings/schematron.asc >/dev/null
+sudo chmod 644 /etc/apt/keyrings/schematron.asc
+
+cat <<SOURCES | sudo tee /etc/apt/sources.list.d/schematron.sources >/dev/null
+Types: deb
+URIs: https://schematron-rust.github.io/apt
+Suites: ./
+Signed-By: /etc/apt/keyrings/schematron.asc
+SOURCES
+
+sudo apt update
+sudo apt install schematron`}</code></CodeBlock>
+  <p>
+    The <a href="https://schematron-rust.github.io/apt/">APT repository</a> serves static
+    <code>amd64</code> and <code>arm64</code> packages signed with OpenPGP Ed25519 key
+    <code>82BF111F447042D14B08AF68D2724C1A0E3153FD</code>.
+  </p>
   <CodeBlock label="Install with winget on Windows"><code>{`# winget, on Windows
 winget install schematron`}</code></CodeBlock>
   <p>

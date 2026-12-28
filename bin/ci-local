@@ -156,14 +156,19 @@ run_step() {
 
 check_scripts_syntax() {
   for f in \
+    "$repo_root/bin/apt-repo" \
+    "$repo_root/bin/build-deb" \
+    "$repo_root/bin/cargo-dist-apt" \
     "$repo_root/bin/check-release" \
     "$repo_root/bin/ci-changes" \
     "$repo_root/bin/ci-local" \
     "$repo_root/bin/container" \
+    "$repo_root/bin/homebrew-formula" \
     "$repo_root/bin/test-ci-local" \
     "$repo_root/bin/install-hooks" \
     "$repo_root/bin/make-github-pages" \
     "$repo_root/bin/test-benchmarks" \
+    "$repo_root/bin/winget-manifest" \
     "$repo_root/.githooks/pre-push"
   do
     [ -f "$f" ] || continue
@@ -189,6 +194,9 @@ check_docs_fast() {
   check_scripts_syntax || return 1
   if [ -f "$repo_root/Containerfile" ] && [ -x "$repo_root/bin/container" ]; then
     "$repo_root/bin/container" check-policy || return 1
+  fi
+  if [ -f "$repo_root/dist-workspace.toml" ] && [ -f "$repo_root/schematron-cli/Cargo.toml" ] && command -v dist >/dev/null 2>&1; then
+    (cd "$repo_root" && dist plan >/dev/null) || return 1
   fi
   if ! command -v python3 >/dev/null 2>&1; then
     echo "warning: python3 not found; skipping fast Markdown/llms checks" >&2

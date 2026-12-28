@@ -35,4 +35,6 @@ Run `bin/install-hooks` (or `make install-hooks`) once per clone so `git push` r
 | `bin/test-ci-local` / `make test-ci-local` | Self-tests for `bin/ci-changes`, `bin/ci-local`, and 3-mirror `pre-push` deduplication |
 | `make test-coverage` | Coverage via `bin/test-coverage [CRATE ...]`: exactly 100% of merged source for `schematron-core` and `schematron-cli`, at least 99% of lines for the other two |
 | `make ci-minimum-supported-rust-version` | MSRV (`1.98`) and `N-1` verification |
+| `make dist-plan` / `make dist-build` | Inspect the `cargo-dist` plan and build archives, shell/PowerShell installers, and SHA-256 checksums (`dist-workspace.toml`) |
+| `make dist-apt` | Build with `cargo dist` + `cargo-deb`, preserve multi-version history, sign with GPG, and push `schematron-rust/apt` (`bin/cargo-dist-apt`) |
 | `make container-test-independence` | Rootless Podman build, locked-down checks, Trivy scan, offline `--network=none` rebuild, reproducibility check, signed bundle verification, and loopback `zot` test (`bin/container`) |

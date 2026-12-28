@@ -57,15 +57,36 @@ test is **true**.
 ## Install
 
 ```sh
-cargo add schematron
+cargo add schematron                    # the library
+cargo add schematron --features serde   # plus serialization and JSON reports
 ```
 
 Or the command line tool:
 
 ```sh
-cargo install schematron                            # Rust, any platform
+cargo install schematron-cli                        # Rust, any platform
 brew install schematron-rust/tap/schematron         # Homebrew: macOS and Linux
+sudo apt install schematron                         # APT: Debian and Ubuntu (after setup below)
 winget install schematron                           # winget: Windows
+```
+
+Debian and Ubuntu (`amd64` and `arm64`), signed with OpenPGP Ed25519 key
+`82BF111F447042D14B08AF68D2724C1A0E3153FD`:
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://schematron-rust.github.io/apt/schematron.asc | sudo tee /etc/apt/keyrings/schematron.asc >/dev/null
+sudo chmod 644 /etc/apt/keyrings/schematron.asc
+
+cat <<SOURCES | sudo tee /etc/apt/sources.list.d/schematron.sources >/dev/null
+Types: deb
+URIs: https://schematron-rust.github.io/apt
+Suites: ./
+Signed-By: /etc/apt/keyrings/schematron.asc
+SOURCES
+
+sudo apt update
+sudo apt install schematron
 ```
 
 The winget package is waiting for [Microsoft's review](https://github.com/microsoft/winget-pkgs/pull/515173).
@@ -156,8 +177,10 @@ From Rust, enable the `fake` feature; see
 
 This crate is a thin wrapper over
 [`schematron-core`](../schematron-core/) (the implementation),
-[`schematron-cli`](../schematron-cli/) (feature `cli`, default) and
-[`schematron-fake`](../schematron-fake/) (feature `fake`).
+[`schematron-cli`](../schematron-cli/) (feature `cli`) and
+[`schematron-fake`](../schematron-fake/) (feature `fake`). No feature is on by
+default; `serde` adds serialization and JSON reports, and `full` turns on all
+three.
 
 ```sh
 schematron --schema rules.sch data.xml

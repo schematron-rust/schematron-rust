@@ -16,7 +16,7 @@ A monorepo of four crates and a website, plus repository-level governance:
 | Path | What it is |
 |---|---|
 | `schematron-core/` | The code: pure Rust ISO/IEC 19757-3 Schematron — own XML parser, own XPath engine, own validator — with its `tests/`, `benches/` and `fuzz/`. `#![forbid(unsafe_code)]`. No `libxml2`, no XSLT processor, no C toolchain, no FFI. |
-| `schematron/` | The crate people install: a thin wrapper that selects features, with `spec/`, `agents/`, `examples/`, `CHANGELOG.md` and the documentation audit. |
+| `schematron/` | The library crate people depend on: a thin wrapper that selects features, with `spec/`, `agents/`, `examples/`, `CHANGELOG.md` and the documentation audit. |
 | `schematron-cli/` | The `schematron` command. |
 | `schematron-fake/` | Fake data generation, behind `schematron fake`. |
 | `schematron-rust.github.io/` | The public site, a SvelteKit project deployed to GitHub Pages; see its own `AGENTS.md`. |
@@ -34,8 +34,8 @@ disagree).
 ## Repo-level tooling
 
 There is no root Cargo workspace; `cargo` runs inside a crate directory (currently `0.27.0`, MSRV 1.98, all four alike). The code, `fuzz/` and `benches/` are in `schematron-core/`; `schematron/` is the feature-flag wrapper holding `spec/`, `examples/` and `CHANGELOG.md`; `schematron-cli/` and `schematron-fake/` sit on the core. Root `Makefile` targets: `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, `install-hooks`, `test-coverage`, `ci-minimum-supported-rust-version`,
-`test-benchmarks`, `github-pages` / `publish` (push the site subtree), `container-build`, `container-test`, `container-test-registry`, `container-scan`, `container-bundle`, `container-test-independence`. Scripts in `bin/`: `ci-local`, `ci-changes`, `container`, `install-hooks`, `test-ci-local`, `make-ci-minimum-supported-rust-version`,
-`make-github-pages`, `test-benchmarks`, `test-coverage`, `test-packaged-features`, `test-wasm`, `check-release` (run before `cargo publish`), `homebrew-formula`, `winget-manifest`, plus `.githooks/pre-push` (3-mirror stamp deduplication). Repo-level `spec/` holds governance and policy
+`test-benchmarks`, `github-pages` / `publish` (push the site subtree), `dist-plan`, `dist-build` (`cargo-dist`, `dist-workspace.toml`), `dist-apt` (`bin/cargo-dist-apt`), `container-build`, `container-test`, `container-test-registry`, `container-scan`, `container-bundle`, `container-test-independence`. Scripts in `bin/`: `ci-local`, `ci-changes`, `container`, `install-hooks`, `test-ci-local`, `make-ci-minimum-supported-rust-version`,
+`make-github-pages`, `test-benchmarks`, `test-coverage`, `test-packaged-features`, `test-wasm`, `check-release` (run before `cargo publish`), `homebrew-formula`, `winget-manifest`, `build-deb`, `apt-repo`, `cargo-dist-apt`, plus `.githooks/pre-push` (3-mirror stamp deduplication). Repo-level `spec/` holds governance and policy
 (`release-process`, `trusted-publishing`, `rust-msrv-n-minus-2`, `rust-checked-arithmetic`, `dependabot`, `agent-skills`, `tests`, ...); CI is in
 `.github/workflows/`. Plan and backlog: `plan.md`, `tasks.md`. Governance/contribution: `MAINTAINERS.md`, `CONTRIBUTING.md`, `SECURITY.md`,
 `AI_STATEMENT.md`.

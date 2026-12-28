@@ -1,0 +1,630 @@
+#!/bin/sh
+# ==============================================================================
+# cargo-dist-apt - Build a Rust project with `cargo dist`, then sign and publish
+# a multi-version Debian APT repository to a static Git host.
+#
+# USAGE:
+#   cargo dist-apt [OPTIONS]        (when cargo-dist-apt is on your PATH)
+#   bin/cargo-dist-apt [OPTIONS]    (when run from the repository root)
+#
+#   Run from the root of a Rust project that is set up with `cargo dist init`.
+#
+# OPTIONS:
+#   -h, --help          Show this help message, then exit.
+#   --gpg-key-id ID     (Required) GPG key ID, fingerprint, or email used to
+#                       sign the APT Release metadata and export <pkg>.asc
+#                       (default: $GPG_KEY_ID).
+#   --git-org ORG       Git organization or username (default: $GIT_ORG, then
+#                       $GITHUB_ORG, then parsed from Cargo.toml's
+#                       `repository` field).
+#   --pkg-name NAME     Package to publish (default: $PKG_NAME, then the only
+#                       app that `cargo dist plan` reports). Required when the
+#                       plan reports several apps.
+#   --tag TAG           Release tag passed to `cargo dist`, such as v1.2.0 or
+#                       my-app-v1.2.0 (default: $DIST_TAG, then inferred by
+#                       dist from the package versions).
+#   --                  End of options.
+#
+#   Each option that takes a value accepts `--name value` or `--name=value`.
+#
+# ENVIRONMENT VARIABLES:
+#   GPG_KEY_ID          Fallback signing key ID if --gpg-key-id is omitted.
+#   GIT_ORG             Fallback Git organization/owner if --git-org is omitted.
+#   PKG_NAME            Fallback package name if --pkg-name is omitted.
+#   DIST_TAG            Fallback release tag if --tag is omitted.
+#   APT_DIR             Directory where `.deb` files are built and staged
+#                       (default: `target/apt`). It becomes a Git repository of
+#                       its own, so never point it at your project.
+#   GIT_HOST            Git hosting domain (default: parsed from Cargo.toml's
+#                       `repository` field, falling back to `github.com`).
+#   REPO_URL            Full Git remote URL to push the APT repository to
+#                       (default: `git@$GIT_HOST:$GIT_ORG/apt.git`).
+#   PAGES_URL           Public base URL where the APT repository is served
+#                       (default: `https://$GIT_ORG.github.io/apt`). Set this
+#                       when you don't use GitHub Pages.
+#
+# PREREQUISITES:
+#   - Linux, or macOS with GNU dpkg
+#   - cargo, rustc, cargo-dist, cargo-deb, jq
+#   - cargo-zigbuild and zig, to cross-compile
+#   - dpkg-deb (dpkg), dpkg-scanpackages (dpkg-dev)
+#   - sha256sum or shasum
+#   - gpg (with the private key for $GPG_KEY_ID)
+#   - git 2.28 or later, with commit signing configured
+#   - a Git repository at $REPO_URL that you can push to (it may be empty)
+#   - gzip, plus the usual awk, grep, and sed
+#
+# WHAT IT DOES:
+#   1. Checks that every prerequisite is installed, and that the GPG secret key
+#      exists, then lists everything missing before doing any work.
+#   2. Reads the package name and version from `cargo dist plan`.
+#   3. Runs `cargo dist build` for amd64 and arm64 Linux, then packages those
+#      same binaries into `.deb` files in `$APT_DIR` with `cargo deb --no-build`.
+#      Library dependencies are detected only where dpkg-shlibdeps can find
+#      the target's libraries, so check `Depends` for cross-compiled packages,
+#      and for every package built on macOS.
+#   4. Fetches the existing `origin/main` history (if present) and restores older
+#      `.deb` files so previous releases remain installable.
+#   5. Exports `<pkg>.asc` and generates `README.md` and `index.html` with
+#      DEB822 `.sources` install instructions and a list of all `.deb` files.
+#   6. Generates multi-version `Packages`, `Packages.gz`, and `Release` files,
+#      then signs `Release` into `Release.gpg` and `InRelease`.
+#   7. Creates a signed Git commit (`git commit -S`) and pushes it to `main`.
+#      The commit is signed with the key that Git is configured to use, which
+#      can differ from $GPG_KEY_ID.
+#
+# EXIT STATUS:
+#   0 on success, 69 when a prerequisite is missing, and nonzero on any other
+#   error.
+#
+# EXAMPLES:
+#   # Auto-detects org, package name, and version:
+#   cargo dist-apt --gpg-key-id 0E3153FD
+#
+#   # One app in a workspace:
+#   cargo dist-apt --gpg-key-id 0E3153FD --tag my-tool-v1.2.0
+#
+#   # Custom staging directory and non-GitHub host:
+#   APT_DIR=dist/apt REPO_URL=git@git.example.com:my-org/apt.git \
+#     PAGES_URL=https://apt.example.com \
+#     cargo dist-apt --gpg-key-id=0E3153FD --git-org=my-org
+# ==============================================================================
+
+# -e: exit immediately if any command returns a non-zero status
+# -u: treat unset variables as an error instead of expanding to empty
+set -eu
+
+# Helpers adapted from https://github.com/sixarm/unix-shell-script-kit
+
+# Exit status for "a required service is unavailable" (see sysexits.h)
+EXIT_UNAVAILABLE=69
+
+# A literal newline, for building multi-line strings
+NL='
+'
+
+# Print a message to stderr
+err() {
+    >&2 printf '%s\n' "$*"
+}
+
+# Print a message to stderr, then exit with status 1
+die() {
+    err "$*"
+    exit 1
+}
+
+# Succeed if the command is on PATH
+command_exists() {
+    command -v "$1" >/dev/null 2>&1
+}
+
+# Succeed if `cargo <name>` is available
+cargo_subcommand_exists() {
+    cargo --list | grep -qE "^ +$1( |\$)"
+}
+
+# Every missing prerequisite, one per line, filled in by preflight()
+MISSING=""
+
+# Record a missing prerequisite; arguments are its name and how to get it
+missing() {
+    MISSING="${MISSING}  - $1: $2${NL}"
+}
+
+# Record the command as missing unless it is on PATH
+require_command() {
+    command_exists "$1" || missing "$1" "$2"
+}
+
+###
+
+# Print the header comment block above (used by -h and --help), from line 3 up
+# to the closing row of equals signs
+help() {
+    awk 'NR > 2 { if (/^# ===/) exit; sub(/^# ?/, ""); print }' "$0"
+}
+
+# Prefer rustup's pinned toolchain when another cargo (such as Homebrew's)
+# appears earlier on PATH.
+prefer_rustup_toolchain() {
+    if command_exists rustup; then
+        rustup_cargo=$(rustup which cargo 2>/dev/null || true)
+        if [ -n "$rustup_cargo" ]; then
+            PATH="$(dirname "$rustup_cargo"):$PATH"
+            export PATH
+        fi
+    fi
+}
+
+# Locate Cargo.toml and Cargo.lock for both single-crate roots and
+# dist-workspace.toml monorepos without a root Cargo.toml.
+resolve_manifest_paths() {
+    if [ -f Cargo.toml ]; then
+        MANIFEST_PATH="Cargo.toml"
+        LOCK_PATH="Cargo.lock"
+    elif [ -f dist-workspace.toml ]; then
+        member_dir=$(sed -n 's/.*"cargo:\([^"]*\)".*/\1/p' dist-workspace.toml | head -n 1)
+        member_dir="${member_dir:-schematron-cli}"
+        MANIFEST_PATH="${member_dir}/Cargo.toml"
+        LOCK_PATH="${member_dir}/Cargo.lock"
+    else
+        MANIFEST_PATH="Cargo.toml"
+        LOCK_PATH="Cargo.lock"
+    fi
+}
+
+# Parse command line options; each one overrides its environment variable
+parse_options() {
+    GPG_KEY_ID="${GPG_KEY_ID:-}"
+    GIT_ORG="${GIT_ORG:-}"
+    PKG_NAME="${PKG_NAME:-}"
+    DIST_TAG="${DIST_TAG:-}"
+
+    # `cargo dist-apt` passes the subcommand name as the first argument
+    if [ "${1:-}" = "dist-apt" ]; then
+        shift
+    fi
+
+    while :; do
+        case ${1:-} in
+            --)
+                shift
+                break
+                ;;
+            -h|--help)
+                help
+                exit
+                ;;
+            --gpg-key-id)
+                [ -n "${2:-}" ] || die "The command option --gpg-key-id requires a value"
+                GPG_KEY_ID=$2
+                shift
+                ;;
+            --gpg-key-id=?*)
+                GPG_KEY_ID=${1#*=}
+                ;;
+            --gpg-key-id=)
+                die "The command option --gpg-key-id requires a value"
+                ;;
+            --git-org)
+                [ -n "${2:-}" ] || die "The command option --git-org requires a value"
+                GIT_ORG=$2
+                shift
+                ;;
+            --git-org=?*)
+                GIT_ORG=${1#*=}
+                ;;
+            --git-org=)
+                die "The command option --git-org requires a value"
+                ;;
+            --pkg-name)
+                [ -n "${2:-}" ] || die "The command option --pkg-name requires a value"
+                PKG_NAME=$2
+                shift
+                ;;
+            --pkg-name=?*)
+                PKG_NAME=${1#*=}
+                ;;
+            --pkg-name=)
+                die "The command option --pkg-name requires a value"
+                ;;
+            --tag)
+                [ -n "${2:-}" ] || die "The command option --tag requires a value"
+                DIST_TAG=$2
+                shift
+                ;;
+            --tag=?*)
+                DIST_TAG=${1#*=}
+                ;;
+            --tag=)
+                die "The command option --tag requires a value"
+                ;;
+            -?*)
+                die "The command line option is unknown: $1"
+                ;;
+            *)
+                break
+                ;;
+        esac
+        shift
+    done
+
+    # Every setting is an option, so reject leftover arguments
+    [ $# -eq 0 ] || die "Unexpected argument: $1"
+}
+
+# Check every dependency before building, and report all that are missing
+preflight() {
+    # Project files
+    [ -f "$MANIFEST_PATH" ] || missing "$MANIFEST_PATH" "run from the root of a Rust project"
+    [ -f "$LOCK_PATH" ] || missing "$LOCK_PATH" "run cargo generate-lockfile"
+
+    # Programs
+    require_command cargo "see https://rustup.rs"
+    require_command rustc "see https://rustup.rs"
+    require_command git "apt install git"
+    require_command jq "apt install jq"
+    require_command gzip "apt install gzip"
+    require_command gpg "apt install gnupg"
+    require_command dpkg-deb "apt install dpkg"
+    require_command dpkg-scanpackages "apt install dpkg-dev"
+    command_exists sha256sum || require_command shasum "apt install coreutils"
+
+    # Cargo subcommands
+    if command_exists cargo; then
+        cargo_subcommand_exists dist ||
+            missing cargo-dist "cargo install cargo-dist --locked"
+        cargo_subcommand_exists deb ||
+            missing cargo-deb "cargo install cargo-deb --locked"
+        cargo_subcommand_exists zigbuild ||
+            missing cargo-zigbuild "cargo install cargo-zigbuild --locked"
+    fi
+
+    # cargo-zigbuild needs Zig, either as a program or as a Python package
+    command_exists "${CARGO_ZIGBUILD_ZIG_PATH:-zig}" ||
+        python3 -m ziglang version >/dev/null 2>&1 ||
+        missing zig "see https://ziglang.org/download/"
+
+    # `cargo dist` adds missing targets to rustup toolchains, but not to others
+    if command_exists rustc; then
+        case "$(rustc --print sysroot)" in
+            */toolchains/*) ;;
+            *)
+                for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+                    [ -d "$(rustc --print target-libdir --target "$target")" ] ||
+                        missing "Rust std for $target" \
+                            "$(command -v rustc) lacks it; put rustup's ~/.cargo/bin first on PATH"
+                done
+                ;;
+        esac
+    fi
+
+    # An empty key ID is reported later, by resolve_config()
+    if [ -n "$GPG_KEY_ID" ] && command_exists gpg; then
+        gpg --list-secret-keys "$GPG_KEY_ID" >/dev/null 2>&1 ||
+            missing "GPG secret key $GPG_KEY_ID" "see gpg --list-secret-keys"
+    fi
+
+    if [ -n "$MISSING" ]; then
+        err "Missing dependencies:${NL}${MISSING%"$NL"}"
+        exit "$EXIT_UNAVAILABLE"
+    fi
+}
+
+# Run `cargo dist`, passing along the release tag when one is set
+cargo_dist() {
+    if [ -n "$DIST_TAG" ]; then
+        cargo dist "$@" --tag="$DIST_TAG"
+    else
+        cargo dist "$@"
+    fi
+}
+
+# Ask dist which app to publish, then read its repository from Cargo metadata.
+# Sets PKG_NAME, PKG_VERSION, DEFAULT_HOST, and DEFAULT_ORG.
+detect_dist_metadata() {
+    PLAN="$(cargo_dist plan --output-format=json)"
+
+    # With no --pkg-name, there must be exactly one app; several apps arrive as
+    # several lines
+    if [ -z "$PKG_NAME" ]; then
+        PKG_NAME="$(printf '%s\n' "$PLAN" | jq -r '.releases[].app_name')"
+        [ -n "$PKG_NAME" ] || die "cargo dist plan reports no apps to release"
+        case $PKG_NAME in
+            *"$NL"*) die "Several apps found; pick one with --pkg-name:${NL}$PKG_NAME" ;;
+        esac
+    fi
+
+    PKG_VERSION="$(printf '%s\n' "$PLAN" | jq -r --arg name "$PKG_NAME" '.releases[] | select(.app_name == $name) | .app_version')"
+    [ -n "$PKG_VERSION" ] || die "cargo dist plan has no release for: $PKG_NAME"
+
+    # Split a repository URL such as https://github.com/org/repo or
+    # git@github.com:org/repo.git into its host and organization
+    METADATA="$(cargo metadata --manifest-path "$MANIFEST_PATH" --no-deps --format-version 1)"
+    CARGO_REPO="$(printf '%s\n' "$METADATA" | jq -r --arg name "$PKG_NAME" '.packages[] | select(.name == $name) | .repository // empty')"
+    DEFAULT_HOST="$(printf '%s\n' "$CARGO_REPO" | sed -nE 's#^(https?://|ssh://git@|git@)([^/:]+)[:/].*#\2#p')"
+    DEFAULT_ORG="$(printf '%s\n' "$CARGO_REPO" | sed -nE 's#^(https?://|ssh://git@|git@)[^/:]+[:/]([^/]+)/.*#\2#p')"
+}
+
+# Validate and resolve all CLI, environment, and default parameters
+resolve_config() {
+    [ -n "$GPG_KEY_ID" ] || die "Missing GPG key ID; pass --gpg-key-id or set GPG_KEY_ID"
+
+    detect_dist_metadata
+
+    GIT_HOST="${GIT_HOST:-${DEFAULT_HOST:-github.com}}"
+
+    GIT_ORG="${GIT_ORG:-${GITHUB_ORG:-$DEFAULT_ORG}}"
+    [ -n "$GIT_ORG" ] || die "Could not detect GIT_ORG; pass --git-org or set GIT_ORG"
+
+    REPO_URL="${REPO_URL:-git@${GIT_HOST}:${GIT_ORG}/apt.git}"
+
+    if [ -z "${PAGES_URL:-}" ] && [ "$GIT_HOST" != "github.com" ]; then
+        err "Warning: PAGES_URL is unset, so assuming GitHub Pages, not $GIT_HOST"
+    fi
+    PAGES_URL="${PAGES_URL:-https://${GIT_ORG}.github.io/apt}"
+    PAGES_URL="${PAGES_URL%/}"
+
+    # APT_DIR gets its own Git remote and commits, so it must not be a project
+    APT_DIR="${APT_DIR:-target/apt}"
+    [ ! -e "$APT_DIR/Cargo.toml" ] ||
+        die "APT_DIR must not be a Rust project directory: $APT_DIR"
+}
+
+# Build Linux binaries with `cargo dist`, then package those exact binaries.
+# Sets DEB_NAME, the name that `apt install` expects.
+build_packages() {
+    cargo_dist build \
+        --artifacts=local \
+        --target=x86_64-unknown-linux-gnu \
+        --target=aarch64-unknown-linux-gnu
+
+    # Each pair is <Rust target triple>:<Debian architecture>
+    for pair in x86_64-unknown-linux-gnu:amd64 aarch64-unknown-linux-gnu:arm64; do
+        deb="$APT_DIR/${PKG_NAME}_${PKG_VERSION}_${pair#*:}.deb"
+
+        # --no-strip keeps each binary identical to the one dist built
+        cargo deb \
+            --manifest-path "$MANIFEST_PATH" \
+            --no-build \
+            --no-strip \
+            --profile dist \
+            --package "$PKG_NAME" \
+            --target "${pair%:*}" \
+            --output "$deb"
+    done
+
+    # This can differ from the Cargo name: Debian doesn't allow underscores, and
+    # [package.metadata.deb] can set a different name
+    DEB_NAME="$(dpkg-deb --field "$deb" Package)"
+
+    # Publish under the Debian name, not the crate name, so that the key and
+    # package URLs stay the same when a crate is renamed
+    if [ "$DEB_NAME" != "$PKG_NAME" ]; then
+        for arch in amd64 arm64; do
+            mv "$APT_DIR/${PKG_NAME}_${PKG_VERSION}_${arch}.deb" \
+                "$APT_DIR/${DEB_NAME}_${PKG_VERSION}_${arch}.deb"
+        done
+        PKG_NAME=$DEB_NAME
+    fi
+}
+
+# Ensure at least one .deb package exists in the current directory ($APT_DIR)
+verify_deb_files() {
+    for deb in ./*.deb; do
+        # An unmatched glob stays literal, so test that the file really exists
+        [ ! -e "$deb" ] || return 0
+    done
+
+    die "Error: no .deb files found in $APT_DIR"
+}
+
+# Initialize Git on 'main', preserve commit history, and restore older .deb files
+restore_git_history() {
+    git init -b main
+
+    # An earlier run leaves the remote configured, so update it in that case
+    if git remote get-url origin >/dev/null 2>&1; then
+        git remote set-url origin "$REPO_URL"
+    else
+        git remote add origin "$REPO_URL"
+    fi
+
+    # Status 2 means the remote has no 'main' yet. Any other failure must stop
+    # the run; otherwise older releases could be left out of the index.
+    status=0
+    git ls-remote --exit-code --heads origin main >/dev/null || status=$?
+    case $status in
+        0) ;;
+        2) return 0 ;;
+        *) die "Cannot read $REPO_URL; check that it exists and you have access" ;;
+    esac
+
+    # Move HEAD to the published history without touching the new files
+    git fetch origin main
+    git reset --soft origin/main
+
+    # Restore every published .deb that isn't already here. Filter by name,
+    # because `git ls-tree` doesn't expand wildcards.
+    git ls-tree -r --name-only origin/main | while IFS= read -r deb; do
+        case $deb in
+            *.deb) [ -e "$deb" ] || git checkout origin/main -- "$deb" ;;
+        esac
+    done
+
+    # Unstage everything, so the index matches the published commit
+    git reset
+}
+
+# Export the GPG public key and generate README.md and index.html
+generate_docs() {
+    # Tell GitHub Pages to serve files as they are, without running Jekyll
+    touch .nojekyll
+    gpg --armor --export "$GPG_KEY_ID" > "${PKG_NAME}.asc"
+
+    DEB_LIST_MD=""
+    DEB_LIST_HTML=""
+    for deb in ./*.deb; do
+        [ -e "$deb" ] || continue
+        fname="${deb#./}"
+        DEB_LIST_MD="${DEB_LIST_MD}- [${fname}](${PAGES_URL}/${fname})${NL}"
+        DEB_LIST_HTML="${DEB_LIST_HTML}<li><a href=\"${fname}\">${fname}</a></li>${NL}"
+    done
+
+    # Here-document text is written out verbatim, so it isn't indented, and
+    # each closing EOF must start in the first column
+    cat > README.md <<EOF
+# ${PKG_NAME} APT Repository
+
+Official Debian/Ubuntu APT repository for **${PKG_NAME}** (latest: \`${PKG_VERSION}\`).
+
+## Installation
+
+\`\`\`sh
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL ${PAGES_URL}/${PKG_NAME}.asc | sudo tee /etc/apt/keyrings/${PKG_NAME}.asc >/dev/null
+sudo chmod 644 /etc/apt/keyrings/${PKG_NAME}.asc
+
+cat <<SOURCES | sudo tee /etc/apt/sources.list.d/${PKG_NAME}.sources >/dev/null
+Types: deb
+URIs: ${PAGES_URL}
+Suites: ./
+Signed-By: /etc/apt/keyrings/${PKG_NAME}.asc
+SOURCES
+
+sudo apt update
+sudo apt install ${DEB_NAME}
+\`\`\`
+
+## Available Packages
+
+${DEB_LIST_MD}
+EOF
+
+    cat > index.html <<EOF
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${PKG_NAME} APT Repository</title>
+<style>
+body { font-family: system-ui, -apple-system, sans-serif; max-width: 760px; margin: 2.5rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2328; }
+pre { background: #f6f8fa; padding: 1rem; border-radius: 6px; overflow-x: auto; font-size: 0.9rem; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+h1, h2 { border-bottom: 1px solid #d0d7de; padding-bottom: 0.3rem; }
+</style>
+</head>
+<body>
+<h1>${PKG_NAME} APT Repository</h1>
+<p>Latest release: <strong>${PKG_VERSION}</strong> &middot; <a href="${PKG_NAME}.asc">Download GPG Public Key</a></p>
+
+<h2>Quick Install (Debian / Ubuntu)</h2>
+<pre><code>sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL ${PAGES_URL}/${PKG_NAME}.asc | sudo tee /etc/apt/keyrings/${PKG_NAME}.asc &gt;/dev/null
+sudo chmod 644 /etc/apt/keyrings/${PKG_NAME}.asc
+
+cat &lt;&lt;SOURCES | sudo tee /etc/apt/sources.list.d/${PKG_NAME}.sources &gt;/dev/null
+Types: deb
+URIs: ${PAGES_URL}
+Suites: ./
+Signed-By: /etc/apt/keyrings/${PKG_NAME}.asc
+SOURCES
+
+sudo apt update
+sudo apt install ${DEB_NAME}</code></pre>
+
+<h2>Available Packages</h2>
+<ul>
+${DEB_LIST_HTML}</ul>
+</body>
+</html>
+EOF
+}
+
+# Print the Release file for the package indexes in the current directory. Origin
+# and Label use the organization, not the package: several packages can share one
+# repository, and apt stops to ask the user when these values change.
+print_release() {
+    # apt expects English day and month names, whatever the user's locale
+    release_date=$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')
+
+    cat <<EOF
+Origin: ${GIT_ORG}
+Label: ${GIT_ORG}
+Suite: stable
+Codename: stable
+Date: ${release_date}
+Architectures: amd64 arm64
+Components: main
+SHA256:
+EOF
+
+    # Each line is a checksum, a size in bytes, and a filename. Assign first, so
+    # that a failing command stops the script.
+    for index in Packages Packages.gz; do
+        if command_exists sha256sum; then
+            sum=$(sha256sum <"$index")
+        else
+            sum=$(shasum -a 256 <"$index")
+        fi
+        size=$(wc -c <"$index")
+        printf ' %s %d %s\n' "${sum%% *}" "$size" "$index"
+    done
+}
+
+# Build multi-version Packages, Packages.gz, Release, Release.gpg, and InRelease
+generate_apt_metadata() {
+    # --multiversion keeps every version, not just the newest of each package
+    dpkg-scanpackages --multiversion . /dev/null > Packages
+    gzip -9c Packages > Packages.gz
+
+    # Remove the old files first, so that a failed run leaves no stale signature
+    rm -f Release Release.gpg InRelease
+    print_release >Release.tmp
+    mv Release.tmp Release
+
+    # Release.gpg is a detached signature; InRelease has the signature inline
+    gpg --batch --yes --default-key "$GPG_KEY_ID" -abs -o Release.gpg Release
+    gpg --batch --yes --default-key "$GPG_KEY_ID" --clearsign -o InRelease Release
+}
+
+# Stage all repository artifacts, create a signed commit, and push to main
+publish_git_repo() {
+    git add \
+        .nojekyll \
+        README.md \
+        index.html \
+        "${PKG_NAME}.asc" \
+        Packages \
+        Packages.gz \
+        Release \
+        InRelease \
+        Release.gpg \
+        ./*.deb
+
+    git commit -S -m "Publish ${PKG_NAME} ${PKG_VERSION} APT repository (amd64, arm64)"
+    git push -u origin main
+}
+
+# Main execution pipeline
+main() {
+    parse_options "$@"
+    prefer_rustup_toolchain
+    resolve_manifest_paths
+    preflight
+    resolve_config
+    mkdir -p "$APT_DIR"
+    build_packages
+
+    # Everything from here on works inside the APT repository
+    cd "$APT_DIR"
+    verify_deb_files
+    restore_git_history
+    generate_docs
+    generate_apt_metadata
+    publish_git_repo
+}
+
+main "$@"
