@@ -107,6 +107,21 @@ hand, in the same order — see
 [`schematron/agents/tasks.md`](../../schematron/agents/tasks.md#release)
 for the exact sequence.
 
+## APT upgrade compatibility
+
+The APT publisher must preserve the repository identity already served
+to users. Keep the previous `Origin`, `Label`, `Suite`, `Codename` and
+`Version` fields, including absent fields. The flat repository for
+0.27.0 has origin `schematron-rust`, label `schematron` and no suite or
+codename. An existing client must be able to refresh its signed indexes
+without accepting a change of release information.
+
+Both architectures must have the same Debian package name and the exact
+release version, matching the filenames. Start from the published
+`main` tree so that older packages retain their bytes. Reject a staging
+directory containing unpublished changes or belonging to another
+repository before building. These checks do not extend §3.
+
 ## Open work
 
 From the [2026-12-22 audit](../../tasks.md#audit-2026-12-22). Nothing here widens

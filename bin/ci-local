@@ -164,6 +164,8 @@ check_scripts_syntax() {
     "$repo_root/bin/ci-local" \
     "$repo_root/bin/container" \
     "$repo_root/bin/homebrew-formula" \
+    "$repo_root/bin/test-apt-upgrade" \
+    "$repo_root/bin/test-cargo-dist-apt" \
     "$repo_root/bin/test-ci-local" \
     "$repo_root/bin/install-hooks" \
     "$repo_root/bin/make-github-pages" \

@@ -65,6 +65,14 @@ neither `--changed` nor `--smoke` runs it. `--fast` and CI do.
 - `--list` prints the execution plan without running checks; `--keep-going` reports all step failures before exiting non-zero.
 - Clean-room sanitization unsets `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, and any `CARGO_TARGET_*_RUNNER` referencing `kache` unless `CI_KEEP_CACHE=1`.
 
+The APT fixture in `bin/test-cargo-dist-apt` runs in `bin/test-ci-local`
+and the APT workflow. It uses a temporary key and a local Git remote.
+It upgrades a repository made by `bin/apt-repo` with
+`bin/cargo-dist-apt`. When APT is installed, it refreshes both repositories
+at the same file URL with an isolated client cache and verifies both
+versions. To run that client on macOS, set `CI_APT_TEST_IMAGE` to a
+local Debian or Ubuntu Podman image. The container runs offline.
+
 ### 4. `.githooks/pre-push` and `bin/install-hooks`
 
 `bin/install-hooks` sets `git config core.hooksPath .githooks` and marks hook files executable. `origin` pushes to three mirrors (`github.com`, `gitlab.com`, `codefloe.com`), so `git push` invokes `.githooks/pre-push` three times.

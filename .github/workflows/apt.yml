@@ -19,7 +19,13 @@ on:
         required: true
   push:
     branches: ['**']
-    paths: [bin/build-deb, bin/apt-repo, .github/workflows/apt.yml]
+    paths:
+      - bin/build-deb
+      - bin/apt-repo
+      - bin/cargo-dist-apt
+      - bin/test-cargo-dist-apt
+      - bin/test-apt-upgrade
+      - .github/workflows/apt.yml
 
 permissions:
   contents: read
@@ -35,6 +41,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Test an existing APT client across the publisher migration
+        run: sh bin/test-cargo-dist-apt
       - name: Build .deb packages and sign temporary APT repository
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,11 +73,11 @@ jobs:
           sudo install -d -m 0755 /etc/apt/keyrings
           sudo install -m 0644 repo/schematron.asc /etc/apt/keyrings/schematron.asc
           cat <<SOURCES | sudo tee /etc/apt/sources.list.d/schematron.sources >/dev/null
-Types: deb
-URIs: http://127.0.0.1:$port
-Suites: ./
-Signed-By: /etc/apt/keyrings/schematron.asc
-SOURCES
+          Types: deb
+          URIs: http://127.0.0.1:$port
+          Suites: ./
+          Signed-By: /etc/apt/keyrings/schematron.asc
+          SOURCES
           sudo apt-get update \
             -o Dir::Etc::sourcelist="sources.list.d/schematron.sources" \
             -o Dir::Etc::sourceparts="-" \

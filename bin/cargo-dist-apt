@@ -34,8 +34,8 @@
 #   PKG_NAME            Fallback package name if --pkg-name is omitted.
 #   DIST_TAG            Fallback release tag if --tag is omitted.
 #   APT_DIR             Directory where `.deb` files are built and staged
-#                       (default: `target/apt`). It becomes a Git repository of
-#                       its own, so never point it at your project.
+#                       (default: `target/apt`). Use an empty directory or a
+#                       clean checkout of the same APT repository on main.
 #   GIT_HOST            Git hosting domain (default: parsed from Cargo.toml's
 #                       `repository` field, falling back to `github.com`).
 #   REPO_URL            Full Git remote URL to push the APT repository to
@@ -59,13 +59,12 @@
 #   1. Checks that every prerequisite is installed, and that the GPG secret key
 #      exists, then lists everything missing before doing any work.
 #   2. Reads the package name and version from `cargo dist plan`.
-#   3. Runs `cargo dist build` for amd64 and arm64 Linux, then packages those
+#   3. Restores the published tree from origin/main, including older releases.
+#   4. Runs `cargo dist build` for amd64 and arm64 Linux, then packages those
 #      same binaries into `.deb` files in `$APT_DIR` with `cargo deb --no-build`.
 #      Library dependencies are detected only where dpkg-shlibdeps can find
 #      the target's libraries, so check `Depends` for cross-compiled packages,
 #      and for every package built on macOS.
-#   4. Fetches the existing `origin/main` history (if present) and restores older
-#      `.deb` files so previous releases remain installable.
 #   5. Exports `<deb>.asc` and generates `README.md` and `index.html` with
 #      DEB822 `.sources` install instructions and a list of all `.deb` files.
 #      <deb> is the Debian package name, which also names the `.deb` files: it
@@ -381,23 +380,30 @@ build_packages() {
         --target=aarch64-unknown-linux-gnu
 
     # Each pair is <Rust target triple>:<Debian architecture>
+    DEB_NAME=
     for pair in x86_64-unknown-linux-gnu:amd64 aarch64-unknown-linux-gnu:arm64; do
         deb="$APT_DIR/${PKG_NAME}_${PKG_VERSION}_${pair#*:}.deb"
 
-        # --no-strip keeps each binary identical to the one dist built
+        # cargo-deb otherwise appends a Debian revision to the version.
         cargo deb \
             --no-build \
             --no-strip \
             --profile dist \
             --manifest-path "$MANIFEST_PATH" \
             --package "$PKG_NAME" \
+            --deb-version "$PKG_VERSION" \
             --target "${pair%:*}" \
             --output "$deb"
-    done
 
-    # This can differ from the Cargo name: Debian doesn't allow underscores, and
-    # [package.metadata.deb] can set a different name
-    DEB_NAME="$(dpkg-deb --field "$deb" Package)"
+        name=$(dpkg-deb --field "$deb" Package)
+        [ -n "$name" ] || die "Missing Debian package name in $deb"
+        DEB_NAME=${DEB_NAME:-$name}
+        [ "$name" = "$DEB_NAME" ] || die "Debian package names differ across architectures"
+        [ "$(dpkg-deb --field "$deb" Version)" = "$PKG_VERSION" ] ||
+            die "Unexpected Debian package version in $deb"
+        [ "$(dpkg-deb --field "$deb" Architecture)" = "${pair#*:}" ] ||
+            die "Unexpected Debian package architecture in $deb"
+    done
 
     # Name the published files for the Debian package, not the crate, so that
     # the key and package URLs match what `apt install` expects
@@ -421,26 +427,22 @@ drop_crate_named_debs() {
     done
 }
 
-# Ensure at least one .deb package exists in the current directory ($APT_DIR)
-verify_deb_files() {
-    for deb in ./*.deb; do
-        # An unmatched glob stays literal, so test that the file really exists
-        [ ! -e "$deb" ] || return 0
-    done
-
-    die "Error: no .deb files found in $APT_DIR"
-}
-
-# Initialize Git on 'main', preserve commit history, and restore older .deb files
+# dpkg-scanpackages indexes everything it finds, even ignored files.
+# Start from the published tree before writing either new package.
 restore_git_history() {
-    git init -b main
-
-    # An earlier run leaves the remote configured, so update it in that case
-    if git remote get-url origin >/dev/null 2>&1; then
-        git remote set-url origin "$REPO_URL"
-    else
+    if [ ! -d .git ]; then
+        contents=$(ls -A)
+        [ -z "$contents" ] || die "APT_DIR must be empty or a clean APT checkout: $APT_DIR"
+        git init -b main
         git remote add origin "$REPO_URL"
     fi
+    [ "$(git symbolic-ref --quiet HEAD)" = refs/heads/main ] ||
+        die "APT_DIR must be on main: $APT_DIR"
+    [ "$(git remote get-url origin)" = "$REPO_URL" ] &&
+        [ "$(git remote get-url --push --all origin)" = "$REPO_URL" ] ||
+        die "APT_DIR has a different remote: $APT_DIR"
+    changes=$(git status --porcelain --ignored --untracked-files=all)
+    [ -z "$changes" ] || die "APT_DIR has unpublished changes: $APT_DIR"
 
     # Status 2 means the remote has no 'main' yet. Any other failure must stop
     # the run; otherwise older releases could be left out of the index.
@@ -448,24 +450,20 @@ restore_git_history() {
     git ls-remote --exit-code --heads origin main >/dev/null || status=$?
     case $status in
         0) ;;
-        2) return 0 ;;
+        2)
+            if git rev-parse --verify --quiet HEAD >/dev/null; then
+                die "APT_DIR has history but the remote has no main"
+            fi
+            return 0 ;;
         *) die "Cannot read $REPO_URL; check that it exists and you have access" ;;
     esac
 
-    # Move HEAD to the published history without touching the new files
     git fetch origin main
-    git reset --soft origin/main
-
-    # Restore every published .deb that isn't already here. Filter by name,
-    # because `git ls-tree` doesn't expand wildcards.
-    git ls-tree -r --name-only origin/main | while IFS= read -r deb; do
-        case $deb in
-            *.deb) [ -e "$deb" ] || git checkout origin/main -- "$deb" ;;
-        esac
-    done
-
-    # Unstage everything, so the index matches the published commit
-    git reset
+    if git rev-parse --verify --quiet HEAD >/dev/null; then
+        git merge-base --is-ancestor HEAD FETCH_HEAD ||
+            die "APT_DIR contains unpublished commits: $APT_DIR"
+    fi
+    git merge --ff-only FETCH_HEAD
 }
 
 # Export the GPG public key and generate README.md and index.html
@@ -562,18 +560,23 @@ ${DEB_LIST_HTML}</ul>
 EOF
 }
 
-# Print the Release file for the package indexes in the current directory. Origin
-# and Label use the organization, not the package: several packages can share one
-# repository, and apt stops to ask the user when these values change.
+# Existing clients reject changes to release identity, including the
+# addition of a codename to a previously flat repository.
 print_release() {
     # apt expects English day and month names, whatever the user's locale
     release_date=$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')
 
-    cat <<EOF
+    if [ -n "$previous_release" ]; then
+        printf '%s\n' "$previous_release" | awk '/^(Origin|Label|Suite|Codename|Version):/'
+    else
+        cat <<EOF
 Origin: ${GIT_ORG}
 Label: ${GIT_ORG}
 Suite: stable
 Codename: stable
+EOF
+    fi
+    cat <<EOF
 Date: ${release_date}
 Architectures: amd64 arm64
 Components: main
@@ -635,12 +638,17 @@ main() {
     preflight
     resolve_config
     mkdir -p "$APT_DIR"
+    # A caller running from a Git hook may have exported GIT_DIR and friends.
+    for variable in $(git rev-parse --local-env-vars); do unset "$variable"; done
+    (cd "$APT_DIR" && restore_git_history)
     build_packages
 
     # Everything from here on works inside the APT repository
     cd "$APT_DIR"
-    verify_deb_files
-    restore_git_history
+    previous_release=
+    if [ -f Release ]; then
+        previous_release=$(cat Release)
+    fi
     drop_crate_named_debs
     generate_docs
     generate_apt_metadata
