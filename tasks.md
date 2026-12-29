@@ -169,6 +169,12 @@ The audit above covers the whole repository. A14 is tracked there once.
 
 ## Release workflow review (2026-12-29)
 
+- [x] Verify the [release archive downloads](spec/release-process/index.md#downloading-release-archives).
+  Interrupted transfers left partial files in the caches for Homebrew,
+  Debian and winget. All three now retry with a clean destination.
+  The winget generator rejected swapped Windows binaries and corrupt ZIPs.
+  With the published 0.27.0 ZIPs, all three manifests matched the prepared
+  fork commit `151900e` byte for byte. Submission remains pending.
 - [x] Verify the [benchmark commands](schematron/spec/testing/index.md#benchmarks).
   The library test harness rejected Criterion's baseline flags. Selecting
   the four benchmark targets let all 79 cases save a baseline on `37bc89d`

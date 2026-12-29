@@ -119,6 +119,12 @@ file in the same directory and rename it into place only after the
 transfer succeeds. A failed transfer must stop packaging and allow a
 retry with the same directory.
 
+Before writing any winget manifest, check both Windows ZIPs, including
+cached copies. Each must pass the ZIP integrity check and contain one
+`schematron.exe` at its root. Its Windows executable header must identify
+the machine listed in the installer entry, x64 or ARM64. The installer
+checksum covers the entire ZIP. The Windows workflow also tests installation.
+
 ## APT upgrade compatibility
 
 The APT publisher must preserve the repository identity already served

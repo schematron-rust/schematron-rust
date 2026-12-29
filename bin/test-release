@@ -70,6 +70,57 @@ EOF
   [ "$(cat "$archive")" = complete ] || fail "retry did not retain the completed archive"
 )
 
+# Keep both installers under test even when the Windows runner can install
+# only one. Minimal PE headers suffice, and no Windows program is executed.
+PATH="$release_fake_bin:$PATH" TRANSFER=offline python3 - "$repo_root/bin/winget-manifest" "$tmpdir" <<'PY'
+import hashlib
+from pathlib import Path
+import subprocess
+import sys
+import zipfile
+
+script, root = sys.argv[1], Path(sys.argv[2])
+cache = root / "windows archives"
+cache.mkdir()
+x64 = cache / "schematron-1.2.3-x86_64-pc-windows-msvc.zip"
+arm64 = cache / "schematron-1.2.3-aarch64-pc-windows-msvc.zip"
+header = b"MZ" + bytes(58) + b"\x40\0\0\0PE\0\0"
+
+def write(path, binary, name="schematron.exe"):
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(name, binary)
+
+def reject(reason):
+    output = root / "rejected"
+    result = subprocess.run([script, "v1.2.3", output, cache], capture_output=True, text=True)
+    if result.returncode == 0 or reason not in result.stderr or output.exists():
+        sys.exit(f"expected winget rejection for {reason}, got {result}")
+
+intel = header + b"\x64\x86"
+arm = header + b"\x64\xaa"
+write(x64, intel)
+arm64.write_bytes(b"partial download")
+reject("cannot read ZIP")
+write(arm64, arm, "bin/schematron.exe")
+reject("ZIP root")
+write(arm64, b"not a Windows executable")
+reject("PE signature")
+write(arm64, intel)
+reject("expected schematron.exe for arm64")
+write(arm64, arm)
+arm64.write_bytes(arm64.read_bytes().replace(arm, intel, 1))
+reject("corrupt ZIP member")
+write(arm64, arm)
+output = root / "manifest"
+subprocess.run([script, "v1.2.3", output, cache], check=True)
+installer = (output / "schematron-rust.schematron.installer.yaml").read_text()
+for arch, path in [("x64", x64), ("arm64", arm64)]:
+    url = f"https://github.com/schematron-rust/schematron-rust/releases/download/v1.2.3/{path.name}"
+    digest = hashlib.sha256(path.read_bytes()).hexdigest().upper()
+    if f"- Architecture: {arch}\n  InstallerUrl: {url}\n  InstallerSha256: {digest}\n" not in installer:
+        sys.exit(f"incorrect winget entry for {arch}")
+PY
+
 (
   cd "$release_repo"
   git init -q
