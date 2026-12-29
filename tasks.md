@@ -1,5 +1,31 @@
 # Production readiness tasks
 
+## Release 0.28.0 handoff (2026-12-29)
+
+- [x] Published all four crates (`schematron-core`, `schematron-fake`,
+  `schematron-cli`, `schematron`) `0.28.0` to crates.io, pushed `main`
+  (`a01b80f`) and tag `v0.28.0` to all three `origin` mirrors (GitHub, GitLab,
+  Codefloe), and verified hosted GitHub Actions CI
+  ([run `52598487496`](https://github.com/schematron-rust/schematron-rust/actions/runs/52598487496)).
+- [x] **Deploy website 0.28.0.** Deployed `schematron-rust.github.io`
+  (`22062c6`) via `make publish`.
+- [x] **Publish APT 0.28.0.** Published signed `amd64` and `arm64` packages
+  (preserving `0.27.0` — 4 entries total) to
+  [`schematron-rust/apt`](https://github.com/schematron-rust/apt) (`f0f0065`)
+  via `make dist-apt`, signed with OpenPGP Ed25519 key
+  `82BF111F447042D14B08AF68D2724C1A0E3153FD`.
+- [ ] **Finish GitHub release `v0.28.0`, Homebrew 0.28.0, and winget 0.28.0.**
+  In [`release.yml` run `52601302346`](https://github.com/schematron-rust/schematron-rust/actions/runs/52601302346),
+  5 of 6 build jobs succeeded and uploaded to the draft release (`x86_64` and
+  `aarch64` Linux musl, `x86_64` and `aarch64` Windows MSVC, and `x86_64`
+  macOS); `Build (aarch64-apple-darwin)` timed out waiting for a GitHub
+  `macos-latest` runner. Once `macos-latest` runners recover, run
+  `gh run rerun -R schematron-rust/schematron-rust 52601302346 --failed`,
+  wait for `Publish the release` and `winget` to pass, then publish Homebrew
+  (`bin/homebrew-formula v0.28.0 BOTTLES > Formula/schematron.rb` +
+  `schematron-0.28.0` tap release) and generate the winget manifests
+  (`bin/winget-manifest v0.28.0 OUT`).
+
 ## Branch handoff (2026-12-29)
 
 1. [x] **Resolve the streaming timing result first.** Ran the Criterion
