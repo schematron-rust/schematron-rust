@@ -1303,7 +1303,11 @@ fn collect_pattern(pattern: &Pattern, index: usize, work: &mut Vec<(String, Stri
     }
 }
 
-fn collect_rule(rule: &Rule, pattern_location: &str, work: &mut Vec<(String, String, bool)>) {
+pub(crate) fn collect_rule(
+    rule: &Rule,
+    pattern_location: &str,
+    work: &mut Vec<(String, String, bool)>,
+) {
     let location = match (&rule.context, &rule.id) {
         (Some(context), _) => format!("{pattern_location}/rule[@context='{context}']"),
         (None, Some(id)) => format!("{pattern_location}/rule[@id='{id}']"),

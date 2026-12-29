@@ -5,9 +5,6 @@ git history; this file starts where the first output-affecting change did.
 
 ## Unreleased
 
-- The repository is now one Cargo workspace with a single lockfile.
-  `schematron-cli` repeats the release profile, so `cargo install` of it keeps
-  overflow checks.
 - **Breaking:** `cargo install schematron` no longer installs the command. Use
   `cargo install schematron-cli`; the command is still named `schematron`.
 - **Breaking:** no feature of `schematron` is on by default. Add
@@ -18,6 +15,11 @@ git history; this file starts where the first output-affecting change did.
   Build them with `SvrlOptions::new()`, `SvrlOptions::findings_only()`,
   `TextOptions::new()`, or `TextOptions::verbose()` and the `with_*` methods
   rather than struct literals.
+- `--portability` now warns when `following::` starts at an attribute
+  matched by a rule, including in predicates and inline messages.
+- The repository is now one Cargo workspace with a single lockfile.
+  `schematron-cli` repeats the release profile, so `cargo install` of it keeps
+  overflow checks.
 
 ## 0.27.0 - 2026-12-27
 

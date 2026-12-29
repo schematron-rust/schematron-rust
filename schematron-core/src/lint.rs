@@ -35,7 +35,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::schema::{Content, Pattern, Rule, Schema};
-use crate::xpath::{Axis, Expr, NodeTest, PathStart};
+use crate::xpath::{Axis, BinaryOp, Expr, NodeTest, PathStart, Step};
 
 /// What kind of problem a [`Lint`] reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -312,10 +312,10 @@ impl Schema {
         // (including union branches such as `a | text()`). The reference walks
         // the tree with `@*|*`, so it never offers such a node to a rule and
         // the rule silently never fires.
-        if let Some(kind) = non_element_context_kind(
-            self.expression(context)
-                .expect("rule contexts were compiled before linting"),
-        ) {
+        let context_expr = self
+            .expression(context)
+            .expect("rule contexts were compiled before linting");
+        if let Some(kind) = non_element_context_kind(context_expr) {
             lints.push(Lint::new(
                 LintKind::ContextSelectsANonElementKind,
                 at.clone(),
@@ -346,23 +346,14 @@ impl Schema {
 
         // `following::` taken from an attribute node. The reference gives the
         // attribute's *element's* following nodes, excluding its children.
-        let mut sources: Vec<(&str, String)> = vec![(context, at.clone())];
-        for binding in &rule.lets {
-            if let crate::schema::LetValue::Expression(value) = &binding.value {
-                sources.push((
-                    value.as_str(),
-                    format!("{at}/let[@name='{}']", binding.name),
-                ));
-            }
-        }
-        for assertion in rule.assertions() {
-            sources.push((assertion.test.as_str(), at.clone()));
-        }
-        for (source, where_) in sources {
+        let attribute = selects_attribute(context_expr, false);
+        let mut sources = Vec::new();
+        crate::schema::collect_rule(rule, location, &mut sources);
+        for (source, where_, is_context) in sources {
             let expr = self
-                .expression(source)
+                .expression(&source)
                 .expect("rule expressions were compiled before linting");
-            if following_from_an_attribute(expr) {
+            if following_from_an_attribute(expr, !is_context && attribute) {
                 lints.push(Lint::new(
                     LintKind::FollowingFromAnAttribute,
                     where_,
@@ -931,10 +922,6 @@ fn lint_phases(schema: &Schema, lints: &mut Vec<Lint>) {
     }
 }
 
-/// Reports a `let` whose name no expression anywhere mentions.
-///
-/// Deliberately conservative: it asks whether the name appears at all, not
-/// whether it is in scope where it is used. See `spec/linting/`.
 /// The first non-element node kind selected by any branch of a rule context.
 fn non_element_context_kind(expr: &Expr) -> Option<&'static str> {
     let mut paths = Vec::new();
@@ -961,71 +948,121 @@ fn context_paths<'a>(expr: &'a Expr, out: &mut Vec<&'a crate::xpath::PathExpr>) 
     }
 }
 
+/// Only the self part of these axes can retain an incoming attribute.
+/// In particular, `self::*` tests for an element, whereas `self::node()`
+/// and the implicit step in `//` include attributes.
+fn attribute_step(attribute: bool, step: &Step) -> bool {
+    step.axis == Axis::Attribute
+        || (attribute
+            && matches!(
+                step.axis,
+                Axis::SelfAxis | Axis::DescendantOrSelf | Axis::AncestorOrSelf
+            )
+            && matches!(
+                step.node_test,
+                NodeTest::AnyNode
+                    | NodeTest::ContextItem
+                    | NodeTest::Kind {
+                        kind: crate::xml::NodeKind::Attribute,
+                        ..
+                    }
+            ))
+}
+
+/// A rule or a parenthesized filter can select attributes on any union branch.
+fn selects_attribute(expr: &Expr, attribute: bool) -> bool {
+    match expr {
+        Expr::Binary(BinaryOp::Union, left, right) => {
+            selects_attribute(left, attribute) || selects_attribute(right, attribute)
+        }
+        Expr::Path(path) => {
+            let start = match &path.start {
+                PathStart::Root => false,
+                PathStart::Context => attribute,
+                PathStart::Expr(inner, _) => selects_attribute(inner, attribute),
+            };
+            path.steps.iter().fold(start, attribute_step)
+        }
+        _ => false,
+    }
+}
+
 /// Whether an expression takes the `following` axis from an attribute node.
-fn following_from_an_attribute(expr: &Expr) -> bool {
+fn following_from_an_attribute(expr: &Expr, attribute: bool) -> bool {
+    let check = |inner: &Expr| following_from_an_attribute(inner, attribute);
     match expr {
         Expr::Literal(_)
         | Expr::Number(_, _)
         | Expr::Variable(_)
         | Expr::NamedFunctionRef { .. } => false,
         Expr::Path(path) => {
-            let direct = path
-                .steps
-                .windows(2)
-                .any(|pair| pair[0].axis == Axis::Attribute && pair[1].axis == Axis::Following);
-            let start = match &path.start {
-                PathStart::Expr(expr, predicates) => {
-                    following_from_an_attribute(expr)
-                        || predicates.iter().any(following_from_an_attribute)
+            let mut focus = match &path.start {
+                PathStart::Root => false,
+                PathStart::Context => attribute,
+                PathStart::Expr(inner, predicates) => {
+                    let selected = selects_attribute(inner, attribute);
+                    if check(inner)
+                        || predicates
+                            .iter()
+                            .any(|p| following_from_an_attribute(p, selected))
+                    {
+                        return true;
+                    }
+                    selected
                 }
-                PathStart::Root | PathStart::Context => false,
             };
-            direct
-                || start
-                || path
-                    .steps
+            for step in &path.steps {
+                if focus && step.axis == Axis::Following {
+                    return true;
+                }
+                focus = attribute_step(focus, step);
+                if step
+                    .predicates
                     .iter()
-                    .any(|step| step.predicates.iter().any(following_from_an_attribute))
+                    .any(|p| following_from_an_attribute(p, focus))
+                {
+                    return true;
+                }
+            }
+            false
         }
-        Expr::Binary(_, left, right) => {
-            following_from_an_attribute(left) || following_from_an_attribute(right)
+        Expr::Binary(BinaryOp::SimpleMap | BinaryOp::PathStep, left, right) => {
+            check(left) || following_from_an_attribute(right, selects_attribute(left, attribute))
         }
+        Expr::Binary(_, left, right) => check(left) || check(right),
         Expr::Chain(first, rest) => {
-            following_from_an_attribute(first)
-                || rest
-                    .iter()
-                    .any(|(_, operand)| following_from_an_attribute(operand))
+            if check(first) {
+                return true;
+            }
+            let mut previous = first.as_ref();
+            let mut focus = attribute;
+            for (op, operand) in rest {
+                if op.is_simple_map() {
+                    focus = selects_attribute(previous, focus);
+                }
+                if following_from_an_attribute(operand, focus) {
+                    return true;
+                }
+                previous = operand;
+            }
+            false
         }
-        Expr::Negate(inner) => following_from_an_attribute(inner),
-        Expr::Function { args, .. } => args.iter().any(following_from_an_attribute),
-        Expr::TypeOp { value, .. } => following_from_an_attribute(value),
-        Expr::Sequence(items) => items.iter().any(following_from_an_attribute),
-        Expr::Range(from, to) => {
-            following_from_an_attribute(from) || following_from_an_attribute(to)
-        }
-        Expr::For { input, body, .. } => {
-            following_from_an_attribute(input) || following_from_an_attribute(body)
-        }
-        Expr::Let { value, body, .. } => {
-            following_from_an_attribute(value) || following_from_an_attribute(body)
-        }
-        Expr::Quantified { input, test, .. } => {
-            following_from_an_attribute(input) || following_from_an_attribute(test)
-        }
+        Expr::Negate(inner) => check(inner),
+        Expr::Function { args, .. } => args.iter().any(check),
+        Expr::TypeOp { value, .. } => check(value),
+        Expr::Sequence(items) => items.iter().any(check),
+        Expr::Range(from, to) => check(from) || check(to),
+        Expr::For { input, body, .. } => check(input) || check(body),
+        Expr::Let { value, body, .. } => check(value) || check(body),
+        Expr::Quantified { input, test, .. } => check(input) || check(test),
         Expr::If {
             condition,
             then_branch,
             else_branch,
-        } => {
-            following_from_an_attribute(condition)
-                || following_from_an_attribute(then_branch)
-                || following_from_an_attribute(else_branch)
-        }
-        Expr::InlineFunction { body, .. } => following_from_an_attribute(body),
-        Expr::DynamicCall { function, args } => {
-            following_from_an_attribute(function) || args.iter().any(following_from_an_attribute)
-        }
-        Expr::Arrow(called) => following_from_an_attribute(called),
+        } => check(condition) || check(then_branch) || check(else_branch),
+        Expr::InlineFunction { body, .. } => check(body),
+        Expr::DynamicCall { function, args } => check(function) || args.iter().any(check),
+        Expr::Arrow(called) => check(called),
     }
 }
 
@@ -1066,6 +1103,7 @@ fn shadowing(
     ));
 }
 
+/// Reports a binding only if its name is unused across all scopes.
 fn lint_variables(schema: &Schema, lints: &mut Vec<Lint>) {
     let model = schema.model();
 
@@ -1339,7 +1377,115 @@ mod tests {
     }
 
     #[test]
-    fn following_is_flagged_only_directly_after_an_attribute_step() {
+    fn following_tracks_the_focus_of_each_rule_expression() {
+        let flagged = |context: &str, body: &str| {
+            let source = format!(
+                r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+                     <pattern><rule context="{context}">{body}</rule></pattern>
+                   </schema>"#
+            );
+            Schema::from_str(&source)
+                .unwrap()
+                .portability()
+                .into_iter()
+                .filter(|lint| lint.kind == LintKind::FollowingFromAnAttribute)
+                .map(|lint| lint.location)
+                .collect::<Vec<_>>()
+        };
+        let test = |context: &str, expr: &str| {
+            !flagged(context, &format!(r#"<assert test="{expr}">m</assert>"#)).is_empty()
+        };
+        assert!(test("@x", "count(following::a) = 3"));
+        assert!(test("other | item/@x", "self::node()/following::a"));
+        assert!(test("@*", "./following::a"));
+        assert!(test("item", "@x//following::a"));
+        assert!(test("item", "@x[following::a]"));
+        assert!(test("item", "(@x)[following::a]"));
+        assert!(test("item", "((@x)[1])/following::a"));
+        assert!(test("item", "(@x | @y)/following::a"));
+        assert!(test("item/@x[following::a]", "true()"));
+        assert!(!test("item[@x]", "following::a"));
+        for expr in [
+            "/following::a",
+            "../following::a",
+            "self::*/following::a",
+            "../item[following::a]",
+            "(../item)[following::a]",
+            "(@x/..)/following::a",
+        ] {
+            assert!(!test("@x", expr), "{expr}");
+        }
+        let locations = flagged(
+            "@x",
+            r#"<let name="n" value="following::a"/>
+            <assert test="following::b">m</assert>"#,
+        );
+        assert_eq!(locations, ["pattern[1]/rule[@context='@x']/let[@name='n']"]);
+        let locations = flagged(
+            "@x",
+            r#"<report test="true()">
+            <emph><value-of select="following::a"/></emph></report>"#,
+        );
+        assert_eq!(
+            locations,
+            ["pattern[1]/rule[@context='@x']/report[1]/value-of/@select"]
+        );
+    }
+
+    #[test]
+    fn following_tracks_nested_expressions_and_changes_of_focus() {
+        for source in [
+            "-(@x/following::*)",
+            "(@x/following::*) + 1",
+            "1 + (@x/following::*)",
+            "@x/following::* instance of node()*",
+            "(1, @x/following::*)",
+            "1 to count(@x/following::*)",
+            "count(@x/following::*) to 1",
+            "for $y in @x/following::* return $y",
+            "for $y in 1 return @x/following::*",
+            "let $y := @x/following::* return $y",
+            "let $y := 1 return @x/following::*",
+            "some $y in @x/following::* satisfies true()",
+            "some $y in 1 satisfies @x/following::*",
+            "if (@x/following::*) then 1 else 0",
+            "if (false()) then @x/following::* else 0",
+            "if (false()) then 0 else @x/following::*",
+            "function($y) { @x/following::* }",
+            "(function($y) { $y }) (@x/following::*)",
+            "(@x/following::*) => count()",
+            "(@x/following::*)[true()]/a",
+            "(1)[@x/following::*]/a",
+            "(1)[false()]/a[@x/following::*]",
+        ] {
+            assert!(
+                following_from_an_attribute(&crate::xpath::parse(source).unwrap(), false),
+                "{source}"
+            );
+        }
+
+        for source in [
+            "@x/following::a ! . ! .",
+            "@x ! following::a",
+            "@x ! . ! following::a",
+            "@x/(following::a)",
+            "@x/self::attribute()/following::a",
+        ] {
+            assert!(
+                following_from_an_attribute(&crate::xpath::parse(source).unwrap(), false),
+                "{source}"
+            );
+        }
+        for source in [".. ! following::a", ".. ! . ! following::a", "1 + 2 + 3"] {
+            assert!(
+                !following_from_an_attribute(&crate::xpath::parse(source).unwrap(), true),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn following_after_an_explicit_attribute_step() {
         let flagged = |test: &str| {
             let source = format!(
                 r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
@@ -1903,36 +2049,6 @@ mod tests {
             args: Vec::new(),
         };
         assert!(!looks_up_key(&no_argument_key, "k"));
-
-        for source in [
-            "-(@x/following::*)",
-            "(@x/following::*) + 1",
-            "1 + (@x/following::*)",
-            "@x/following::* instance of node()*",
-            "(1, @x/following::*)",
-            "1 to count(@x/following::*)",
-            "count(@x/following::*) to 1",
-            "for $y in @x/following::* return $y",
-            "for $y in 1 return @x/following::*",
-            "let $y := @x/following::* return $y",
-            "let $y := 1 return @x/following::*",
-            "some $y in @x/following::* satisfies true()",
-            "some $y in 1 satisfies @x/following::*",
-            "if (@x/following::*) then 1 else 0",
-            "if (false()) then @x/following::* else 0",
-            "if (false()) then 0 else @x/following::*",
-            "function($y) { @x/following::* }",
-            "(function($y) { $y }) (@x/following::*)",
-            "(@x/following::*) => count()",
-            "(@x/following::*)[true()]/a",
-            "(1)[@x/following::*]/a",
-            "(1)[false()]/a[@x/following::*]",
-        ] {
-            assert!(
-                following_from_an_attribute(&crate::xpath::parse(source).unwrap()),
-                "{source}"
-            );
-        }
 
         let late_key = crate::xpath::parse("if (false()) then 0 else key('k', 'x')").unwrap();
         assert!(looks_up_key(&late_key, "k"));
