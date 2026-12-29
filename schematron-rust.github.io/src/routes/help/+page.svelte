@@ -140,18 +140,15 @@
 
   <Details summary="A large document runs out of memory, or takes too much of it.">
     <p>
-      Try <code>--stream</code> (or <code>Schema::validate_streaming</code>):
-      it validates one repeating record at a time — the document element's
-      direct children, e.g. <code>&lt;order&gt;</code> under
-      <code>&lt;orders&gt;</code> — instead of materialising the whole
-      document. Only for a schema whose rules are local to one record's own
-      subtree; anything else (<code>key()</code>, <code>id()</code>,
-      <code>document()</code>, <code>following::</code>, a schema- or
-      phase-scoped <code>&lt;let&gt;</code>, among others) is refused by name
-      rather than silently falling back — a fallback that might exhaust the
-      memory you were trying to avoid using in the first place. See
-      <a href={specUrl('streaming/index.md')}>spec/streaming/</a> for exactly
-      what qualifies.
+      Try <code>--stream</code> or <code>Schema::validate_streaming</code>.
+      Each direct child of the document element is one record, including
+      its entire subtree. The report keeps findings and any requested
+      rule firings. Streaming allows a record-local <code>&lt;let&gt;</code>
+      inside a rule. Bindings at schema, phase or pattern scope and functions
+      such as <code>key()</code>, <code>id()</code> and <code>document()</code>
+      prevent streaming. The command explains why it refused a schema.
+      See <a href={specUrl('streaming/index.md')}>spec/streaming/</a> for the
+      full list.
     </p>
   </Details>
 

@@ -818,6 +818,30 @@ fn every_cli_flag_is_documented_and_every_documented_flag_exists() {
 }
 
 #[test]
+fn strict_invoice_transcript_matches_the_command() {
+    let args = [
+        "-s",
+        "examples/invoice.sch",
+        "-p",
+        "strict",
+        "examples/invoice-bad.xml",
+    ];
+    let output = Command::new(binary())
+        .current_dir(library())
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(code(&output), 1);
+    let spec = std::fs::read_to_string(library().join("spec/cli/index.md")).unwrap();
+    let transcript = format!("$ schematron {}\n\n{}", args.join(" "), stdout(&output));
+    assert!(
+        spec.replace("\r\n", "\n")
+            .contains(&format!("```console\n{transcript}```")),
+        "expected the CLI spec to show:\n{transcript}"
+    );
+}
+
+#[test]
 fn generated_part_references_validate_when_piped_to_the_command() {
     let path = examples().join("parts.sch");
     let schema = path.to_str().unwrap();

@@ -143,8 +143,8 @@ schematron fake -s examples/parts.sch --seed 7 | schematron -s examples/parts.sc
 
 | Code | Meaning |
 |---|---|
-| 0 | Every document valid — no failed assertions; or, with `--lint`, no lints |
-| 1 | At least one failed assertion; or, with `--lint`, at least one lint; or `fake` found no valid document |
+| 0 | Every document valid, no issues from `--lint` or `--portability`, or `fake` generated every requested document |
+| 1 | At least one failed assertion, an issue from `--lint` or `--portability`, or `fake` could not satisfy the schema |
 | 2 | Usage error — bad arguments |
 | 3 | Schema error — the schema could not be compiled |
 | 4 | Document error — an input document could not be parsed |
@@ -182,16 +182,24 @@ machine-readable report each.
 The first column is the finding's `@flag` when the schema sets one, and
 otherwise `error` for a failed assertion or `report` for a successful report.
 
-```
+Run this from the `schematron/` directory. The default phase checks only
+the invoice structure. The strict phase also checks the lines and total.
+
+```console
+$ schematron -s examples/invoice.sch -p strict examples/invoice-bad.xml
+
 examples/invoice-bad.xml:
   error    /invoice[1]
            An invoice must have an id.
   error    /invoice[1]/line[1]
            Quantity must be positive, but is -2.
            - Quantity is the number of units ordered. It must be a positive number.
+  error    /invoice[1]/line[2]
+           A discount line must have a negative amount, but line has 5.00.
+           - Amount is the line total in the invoice currency. Discounts are negative.
   warning  /invoice[1]
            Total is 99.00 but the lines plus tax come to 18.
-  3 findings: 3 failed asserts, 0 reports
+  4 findings: 4 failed asserts, 0 reports
 ```
 
 Lines beginning `-` are diagnostics. `--verbose` adds the `test:` and `rule:`

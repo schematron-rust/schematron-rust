@@ -13,6 +13,22 @@ export const CRATES_IO = 'https://crates.io/crates/schematron';
 export const DOCS_RS = 'https://docs.rs/schematron';
 export const LICENSE = 'MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-SA-4.0';
 
+// Checked against the CLI specification and the compiled command.
+export const STRICT_INVOICE = `$ schematron -s examples/invoice.sch -p strict examples/invoice-bad.xml
+
+examples/invoice-bad.xml:
+  error    /invoice[1]
+           An invoice must have an id.
+  error    /invoice[1]/line[1]
+           Quantity must be positive, but is -2.
+           - Quantity is the number of units ordered. It must be a positive number.
+  error    /invoice[1]/line[2]
+           A discount line must have a negative amount, but line has 5.00.
+           - Amount is the line total in the invoice currency. Discounts are negative.
+  warning  /invoice[1]
+           Total is 99.00 but the lines plus tax come to 18.
+  4 findings: 4 failed asserts, 0 reports`;
+
 /** A file under `spec/` in the crate repo. `spec/` is normative. */
 export type SpecDoc = { file: string; title: string; covers: string };
 

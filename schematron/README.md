@@ -126,7 +126,7 @@ A report is **data**, not formatted text, so one run renders three ways:
 
 ```rust
 let svrl = report.to_svrl();   // SVRL, for other Schematron tooling
-let json = report.to_json().unwrap();  // JSON, keeping the tree structure
+let json = report.to_json().unwrap();  // JSON (requires the serde feature)
 let text = report.to_text();   // for a person
 ```
 
@@ -172,6 +172,8 @@ for path in paths {
 ## Command line
 
 `schematron fake` writes documents that satisfy a schema, for test fixtures.
+The [parts example](spec/cli/index.md#fake-data) generates a part code
+and an order line that refers to it.
 From Rust, enable the `fake` feature; see
 [`examples/fake_data.rs`](examples/fake_data.rs).
 
@@ -417,7 +419,7 @@ Runnable examples:
 
 ```sh
 cargo run --example validate_file        # the shortest useful program
-cargo run --example report_formats       # SVRL, JSON, and text from one run
+cargo run --example report_formats --features serde # include JSON
 cargo run --example embedded_schema      # includes served from memory
 cargo run --example parallel_validation  # one schema, eight threads
 cargo run --example streaming_validation # bounded memory, one record at a time

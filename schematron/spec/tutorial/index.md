@@ -467,7 +467,7 @@ Runnable code for everything above:
 
 ```sh
 cargo run --example validate_file
-cargo run --example report_formats
+cargo run --example report_formats --features serde
 cargo run --example embedded_schema
 cargo run --example parallel_validation
 cargo run --example streaming_validation

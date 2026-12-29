@@ -13,7 +13,7 @@ The code is in [`schematron-core/`](../../../schematron-core/): paths below that
 | Document tests | `tests/documents.rs` | `document()`, cross-document node-sets, and the loading passes |
 | Corpus tests | `tests/corpus/` | `.sch` + `.xml` + expected `.svrl` triples |
 | Doc tests | rustdoc examples | Every public item's example actually runs |
-| CLI tests | `../schematron-cli/tests/cli.rs` | Arguments, exit codes, output formats |
+| CLI tests | `../schematron-cli/tests/` | Arguments, exit codes, output formats and generated documents |
 | Fuzz targets | `fuzz/` | Crash and panic freedom on hostile input |
 | Differential | `tests/differential.rs` | Agreement with the ISO reference implementation |
 | XPath reference | `tests/xpath_reference.rs`, `tests/xpath_recorded.rs` | Selected XPath 2.0 and 3.0 expression results against Saxon-HE |
@@ -503,6 +503,12 @@ it.
 Linux, macOS and Windows CI run the locked all-feature suite. The CLI file
 encoding test uses a Unicode directory with spaces and checks identical
 SVRL for UTF-8 and BOM-marked UTF-16 in either byte order.
+
+The CLI tests run the [strict invoice example](../cli/index.md#text-output)
+and compare the command and its full output with the specification. In the
+monorepo, Playwright checks the rendered transcripts on the CLI, worked
+example and reports pages against the same text. The standalone site can
+build and run its other tests without a Rust checkout.
 
 From the monorepo root, `python3 bin/test-packaged-features` copies the files
 that each crate's package holds, and validates an example from a fresh

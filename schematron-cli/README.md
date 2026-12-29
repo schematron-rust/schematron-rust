@@ -30,8 +30,8 @@ sudo apt update
 sudo apt install schematron
 ```
 
-Either crate installs the same `schematron` command; install one of the two. The
-winget package is waiting for [Microsoft's review](https://github.com/microsoft/winget-pkgs/pull/515173).
+The `schematron-cli` crate installs the `schematron` command.
+The winget package is waiting for [Microsoft's review](https://github.com/microsoft/winget-pkgs/pull/515173).
 
 ```sh
 schematron --schema rules.sch data.xml
