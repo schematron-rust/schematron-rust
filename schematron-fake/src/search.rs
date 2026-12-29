@@ -288,13 +288,30 @@ impl<'a> Search<'a> {
     }
 
     fn value(&mut self, slot: &Slot) -> String {
-        if let Some(typed) = self.model.typed.get(slot) {
+        let loose = slot
+            .1
+            .as_ref()
+            .filter(|_| !slot.0.is_empty())
+            .map(|attribute| (String::new(), Some(attribute.clone())));
+        let typed = self
+            .model
+            .typed
+            .get(slot)
+            .or_else(|| loose.as_ref().and_then(|key| self.model.typed.get(key)));
+        if let Some(typed) = typed {
             let typed: Vec<&String> = typed.iter().collect();
             if self.rng.below(10) < 9 {
                 return self.rng.pick(&typed).copied().cloned().unwrap_or_default();
             }
         }
-        let hints: Vec<&String> = self.model.hints.get(slot).into_iter().flatten().collect();
+        let hints: Vec<&String> = self
+            .model
+            .hints
+            .get(slot)
+            .or_else(|| loose.as_ref().and_then(|key| self.model.hints.get(key)))
+            .into_iter()
+            .flatten()
+            .collect();
         if !hints.is_empty() && self.rng.below(10) < 7 {
             return self.rng.pick(&hints).copied().cloned().unwrap_or_default();
         }
@@ -563,8 +580,8 @@ impl<'a> Search<'a> {
         Some((path, (*self.rng.pick(&candidates)?).to_string()))
     }
 
-    /// Constant regexes already supplied hints during analysis. For dynamic
-    /// ones, sample the pattern the validator saw at the failing node.
+    /// Sample a value for a failing `matches()` assertion at the node where it
+    /// fired, covering both computed patterns and wildcard rule contexts.
     fn computed_match(
         &mut self,
         test: &Expr,
@@ -579,9 +596,6 @@ impl<'a> Search<'a> {
         }
         let bindings = self.model.bindings.get(&failure.rule?)?;
         let path = target_path(args.first()?, bindings)?;
-        if args[1..].iter().all(|arg| literal(arg, bindings).is_some()) {
-            return None;
-        }
         let string = |arg| {
             self.compute(arg, failure, judged)
                 .map(|value| value.to_xpath_string(judged.snapshot.document()))

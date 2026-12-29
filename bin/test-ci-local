@@ -7,7 +7,8 @@ export CI_LOCAL_IN_SELF_TEST=1
 
 # Run from a git hook, GIT_DIR and friends would aim the temp repositories
 # below at the real one.
-unset $(git rev-parse --local-env-vars)
+local_git_vars=$(git rev-parse --local-env-vars)
+for variable in $local_git_vars; do unset "$variable"; done
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)

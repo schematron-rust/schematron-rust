@@ -273,9 +273,9 @@ is the policy working, not a problem. Apply them.
 
 ## Add a dependency
 
-Usually: don't. The crate depends on `quick-xml`, `thiserror`, `regex`, and
-`rust_decimal`, plus `serde`/`serde_json` behind a default feature and `clap` in
-`schematron-cli`, and that is a feature of it.
+Usually: don't. The workspace depends on `quick-xml`, `thiserror`, `regex`, and
+`rust_decimal`, plus `serde`/`serde_json` behind the `serde` feature, `clap` in
+`schematron-cli`, and `regex-syntax` in `schematron-fake`, and that is a feature of it.
 
 If you must: check the dependency's own MSRV fits ours, state the reason in
 the pull request, and confirm it does not pull in C.

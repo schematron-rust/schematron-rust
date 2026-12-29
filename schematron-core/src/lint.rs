@@ -969,11 +969,31 @@ fn attribute_step(attribute: bool, step: &Step) -> bool {
             ))
 }
 
-/// A rule or a parenthesized filter can select attributes on any union branch.
+/// A rule or a parenthesized filter can select attributes on any branch that
+/// can yield nodes.
 fn selects_attribute(expr: &Expr, attribute: bool) -> bool {
     match expr {
         Expr::Binary(BinaryOp::Union, left, right) => {
             selects_attribute(left, attribute) || selects_attribute(right, attribute)
+        }
+        Expr::Binary(BinaryOp::Intersect, left, right) => {
+            selects_attribute(left, attribute) && selects_attribute(right, attribute)
+        }
+        Expr::Binary(BinaryOp::Except, left, _) => selects_attribute(left, attribute),
+        Expr::Binary(BinaryOp::SimpleMap | BinaryOp::PathStep, left, right) => {
+            selects_attribute(right, selects_attribute(left, attribute))
+        }
+        Expr::Chain(first, rest) => {
+            let mut focus = selects_attribute(first, attribute);
+            for (op, operand) in rest {
+                focus = match op {
+                    BinaryOp::SimpleMap => selects_attribute(operand, focus),
+                    BinaryOp::Intersect => focus && selects_attribute(operand, attribute),
+                    BinaryOp::Except => focus,
+                    _ => return false,
+                };
+            }
+            focus
         }
         Expr::Path(path) => {
             let start = match &path.start {
@@ -983,6 +1003,17 @@ fn selects_attribute(expr: &Expr, attribute: bool) -> bool {
             };
             path.steps.iter().fold(start, attribute_step)
         }
+        Expr::Sequence(items) => items.iter().any(|item| selects_attribute(item, attribute)),
+        Expr::If {
+            then_branch,
+            else_branch,
+            ..
+        } => selects_attribute(then_branch, attribute) || selects_attribute(else_branch, attribute),
+        Expr::TypeOp {
+            op: crate::xpath::TypeOp::TreatAs,
+            value,
+            ..
+        } => selects_attribute(value, attribute),
         _ => false,
     }
 }
@@ -2173,5 +2204,35 @@ mod tests {
             &crate::xpath::parse("(1)[$v]/a").unwrap(),
             "v"
         ));
+    }
+
+    #[test]
+    fn following_from_an_attribute_tracks_xpath_two_and_three_expression_steps() {
+        for source in [
+            "item/(@x)/following::a",
+            "(item ! @x)/following::a",
+            "(@x ! . ! .)/following::a",
+            "(@x intersect @*)/following::a",
+            "(@x intersect @* intersect @y)/following::a",
+            "(@* except @y)/following::a",
+            "(@* except @y except @z)/following::a",
+            "(a, @x)/following::a",
+            "(if (true()) then @x else a)/following::a",
+            "(if (true()) then a else @x)/following::a",
+            "(@x treat as attribute())/following::a",
+        ] {
+            let expr = crate::xpath::parse(source).unwrap();
+            assert!(following_from_an_attribute(&expr, false), "{source}");
+        }
+        for source in [
+            "item/(a)/following::a",
+            "(a intersect @*)/following::a",
+            "(1 + 2 + 3)/following::a",
+            "(a, b)/following::a",
+            "(if (true()) then a else b)/following::a",
+        ] {
+            let expr = crate::xpath::parse(source).unwrap();
+            assert!(!following_from_an_attribute(&expr, false), "{source}");
+        }
     }
 }

@@ -654,6 +654,29 @@ fn matches_resolves_bindings_and_handles_unicode() {
 }
 
 #[test]
+fn matches_repairs_wildcard_and_child_attribute_contexts() {
+    let wildcard = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+             <pattern><rule context="/order"><assert test="line">line</assert></rule></pattern>
+             <pattern><rule context="*"><assert test="matches(@id, '^ID-[0-9]{4}$')">id</assert></rule></pattern>
+           </schema>"#,
+    )
+    .unwrap();
+    let xml = check(&wildcard, "#ALL", 1);
+    assert!(xml.contains("id=\"ID-"), "{xml}");
+
+    let child_attr = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+             <pattern><rule context="/order"><assert test="line/@code">code</assert></rule></pattern>
+             <pattern><rule context="@code"><assert test="matches(., '^SKU-[0-9]{4}$')">sku</assert></rule></pattern>
+           </schema>"#,
+    )
+    .unwrap();
+    let xml = check(&child_attr, "#ALL", 1);
+    assert!(xml.contains("code=\"SKU-"), "{xml}");
+}
+
+#[test]
 fn tests_out_of_reach_are_unsatisfied_and_named() {
     for test in [
         "@a/@b",

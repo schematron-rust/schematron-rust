@@ -55,7 +55,7 @@ except (OSError, RuntimeError, zipfile.BadZipFile, zlib.error) as error:
 # The DOS header points to the PE signature, followed by the COFF machine.
 offset = int.from_bytes(exe[0x3c:0x40], "little")
 machine = {"x64": 0x8664, "arm64": 0xaa64}[arch]
-if exe[:2] != b"MZ" or offset < 64 or exe[offset:offset + 4] != b"PE\0\0":
+if exe[:2] != b"MZ" or offset < 64 or offset + 24 > len(exe) or exe[offset:offset + 4] != b"PE\0\0":
     sys.exit(f"{path}: schematron.exe has no valid PE signature")
 if exe[offset + 4:offset + 6] != machine.to_bytes(2, "little"):
     sys.exit(f"{path}: expected schematron.exe for {arch}")

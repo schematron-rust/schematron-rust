@@ -23,7 +23,8 @@ repo_root=$(git rev-parse --show-toplevel)
 
 # Git hands hooks GIT_DIR and friends (always in a linked worktree). Left set,
 # the self-tests' `git init`/`commit` in temp directories would act on this repo.
-unset $(git rev-parse --local-env-vars)
+local_git_vars=$(git rev-parse --local-env-vars)
+for variable in $local_git_vars; do unset "$variable"; done
 git_dir=$(git -C "$repo_root" rev-parse --absolute-git-dir)
 stamp_file="$git_dir/ci-local-pre-push.stamp"
 cd "$repo_root"

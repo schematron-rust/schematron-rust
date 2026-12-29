@@ -57,8 +57,8 @@ fn sample(hir: &Hir, rng: &mut Rng, out: &mut String, budget: &mut usize) -> Opt
         HirKind::Alternation(parts) => sample(rng.pick(parts)?, rng, out, budget)?,
         HirKind::Repetition(rep) => {
             let min = usize::try_from(rep.min).ok()?;
-            let extra = rep.max.map_or(4, |max| (max - rep.min).min(4));
-            let count = min.checked_add(rng.below(extra as usize + 1))?;
+            let extra = usize::try_from(rep.max.map_or(4, |max| (max - rep.min).min(4))).ok()?;
+            let count = min.checked_add(rng.below(extra.checked_add(1)?))?;
             if count > *budget {
                 return None;
             }
@@ -76,7 +76,8 @@ fn character(class: &ClassUnicode, rng: &mut Rng) -> Option<char> {
     let ranges = class.ranges();
     for (lo, hi) in [
         (' ', '~'),
-        ('\u{7f}', '\u{fffd}'),
+        ('\u{7f}', '\u{d7ff}'),
+        ('\u{e000}', '\u{fffd}'),
         ('\u{10000}', char::MAX),
         ('\t', '\n'),
         ('\r', '\r'),
@@ -86,8 +87,9 @@ fn character(class: &ClassUnicode, rng: &mut Rng) -> Option<char> {
         if let Some(range) = rng.pick(&ranges[start..end]) {
             let first = u32::from(range.start().max(lo));
             let last = u32::from(range.end().min(hi));
-            let offset = rng.below((last - first + 1) as usize);
-            return char::from_u32(first + u32::try_from(offset).ok()?);
+            let span = usize::try_from(last - first + 1).ok()?;
+            let offset = u32::try_from(rng.below(span)).ok()?;
+            return char::from_u32(first + offset);
         }
     }
     None
@@ -122,7 +124,14 @@ mod tests {
         for pattern in ["[unclosed", "^x$y", "[a-[a]]"] {
             assert_eq!(examples(pattern, ""), Vec::<String>::new(), "{pattern}");
         }
-        for pattern in [r"^[\t\n\r]$", r"^\p{L}\p{Nd}$", "^[😀-🙏]$", "^.$"] {
+        for pattern in [
+            r"^[\t\n\r]$",
+            r"^\p{L}\p{Nd}$",
+            "^[😀-🙏]$",
+            "^[\u{d7ff}-\u{e000}]$",
+            "^[^\t\n\r -~]$",
+            "^.$",
+        ] {
             let values = examples(pattern, "ms");
             assert!(!values.is_empty(), "{pattern}");
             for value in values {

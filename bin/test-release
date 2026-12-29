@@ -1,7 +1,8 @@
 #!/bin/sh
 # Exercise the release checks without contacting a forge or publishing anything.
 set -eu
-for variable in $(git rev-parse --local-env-vars); do unset "$variable"; done
+local_git_vars=$(git rev-parse --local-env-vars)
+for variable in $local_git_vars; do unset "$variable"; done
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/test-release.XXXXXX")
 trap 'rm -rf "$tmpdir"' EXIT HUP INT TERM
@@ -145,14 +146,16 @@ def reject(reason):
     if result.returncode == 0 or reason not in result.stderr or output.exists():
         sys.exit(f"expected winget rejection for {reason}, got {result}")
 
-intel = header + b"\x64\x86"
-arm = header + b"\x64\xaa"
+intel = header + b"\x64\x86" + bytes(18)
+arm = header + b"\x64\xaa" + bytes(18)
 write(x64, intel)
 arm64.write_bytes(b"partial download")
 reject("cannot read ZIP")
 write(arm64, arm, "bin/schematron.exe")
 reject("ZIP root")
 write(arm64, b"not a Windows executable")
+reject("PE signature")
+write(arm64, header + b"\x64\xaa")
 reject("PE signature")
 write(arm64, intel)
 reject("expected schematron.exe for arm64")

@@ -166,7 +166,8 @@ are:
   in the **same commit** as the code — not a follow-up.
 - Don't add a dependency without a stated reason (today: `quick-xml`,
   `thiserror`, `regex`, `rust_decimal`, plus `serde`/`serde_json` behind the
-  default feature; `clap` belongs to `schematron-cli`).
+  `serde` feature; `clap` belongs to `schematron-cli` and `regex-syntax`
+  belongs to `schematron-fake`).
 - Don't raise the MSRV outside its policy —
   `schematron/spec/rust-msrv-n-minus-2/index.md`.
 - Comments explain **why**, never what; a comment restating the code gets

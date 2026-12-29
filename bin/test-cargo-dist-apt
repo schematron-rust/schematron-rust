@@ -1,7 +1,8 @@
 #!/bin/sh
 # Test the multi-version publisher with local Git history and disposable keys.
 set -eu
-for variable in $(git rev-parse --local-env-vars); do unset "$variable"; done
+local_git_vars=$(git rev-parse --local-env-vars)
+for variable in $local_git_vars; do unset "$variable"; done
 export GIT_ALLOW_PROTOCOL=file
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/test-cargo-dist-apt.XXXXXX")

@@ -639,7 +639,8 @@ main() {
     resolve_config
     mkdir -p "$APT_DIR"
     # A caller running from a Git hook may have exported GIT_DIR and friends.
-    for variable in $(git rev-parse --local-env-vars); do unset "$variable"; done
+    local_git_vars=$(git rev-parse --local-env-vars)
+    for variable in $local_git_vars; do unset "$variable"; done
     (cd "$APT_DIR" && restore_git_history)
     build_packages
 
