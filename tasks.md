@@ -175,12 +175,21 @@ The audit above covers the whole repository. A14 is tracked there once.
   The winget generator rejected swapped Windows binaries and corrupt ZIPs.
   With the published 0.27.0 ZIPs, all three manifests matched the prepared
   fork commit `151900e` byte for byte. Submission remains pending.
+- [x] Verify the macOS and Linux archives before bottling. Substituting
+  the other architecture for each 0.27.0 archive stopped all four trials
+  before the first bottle was written. The correct inputs reproduced the
+  previous generator's formula, four bottles and two static Debian packages
+  byte for byte. A separate source-build fixture checks the Debian control
+  fields and stops the build when dependency discovery fails.
 - [x] Verify the [benchmark commands](schematron/spec/testing/index.md#benchmarks).
   The library test harness rejected Criterion's baseline flags. Selecting
   the four benchmark targets let all 79 cases save a baseline on `37bc89d`
   and compare against it on this branch. Short samples under heavy load
-  verified the commands. Repeat the measurements on an idle machine before
-  drawing conclusions about release performance.
+  verified the commands. A 20-sample follow-up at 100,000 records flagged
+  slower streaming. In four alternating runs per revision the estimates
+  ranged from 230 to 400 ms on `37bc89d` and 258 to 715 ms on this branch
+  as machine load rose. Repeat on an idle machine before drawing conclusions
+  about release performance.
 - [x] Check the wrapper archive independently of Cargo's file list. A local
   package that excluded `examples/parts.sch` and `spec/streaming/index.md`
   used to pass. The check now reports both omissions and, with those files

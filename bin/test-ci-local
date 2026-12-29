@@ -418,15 +418,46 @@ EOF
 echo "[6/7] Testing bin/check-release..."
 sh "$repo_root/bin/test-release"
 
+# Minimal executable headers for both package generators.
+unix_dir="$tmpdir/unix"
+mkdir -p "$unix_dir"
+python3 - "$unix_dir" <<'PY'
+from pathlib import Path
+import struct
+import sys
+
+root = Path(sys.argv[1])
+
+def elf(machine, segment=1):
+    data = bytearray(120)
+    data[:7] = bytes.fromhex("7f454c46 02 01 01")
+    struct.pack_into("<HHI", data, 16, 2, machine, 1)
+    struct.pack_into("<Q", data, 32, 64)  # program header offset
+    struct.pack_into("<HHH", data, 52, 64, 56, 1)
+    struct.pack_into("<I", data, 64, segment)
+    struct.pack_into("<Q", data, 96, len(data))
+    return data
+
+def macho(cpu):
+    # MH_MAGIC_64, CPU, subtype, MH_EXECUTE, one load command.
+    return struct.pack("<10I", 0xfeedfacf, cpu, 0, 2, 1, 24, 0, 0, 0x1b, 24) + bytes(16)
+
+(root / "aarch64-apple-darwin").write_bytes(macho(0x100000c))
+(root / "x86_64-apple-darwin").write_bytes(macho(0x1000007))
+(root / "aarch64-unknown-linux-musl").write_bytes(elf(183))
+(root / "x86_64-unknown-linux-musl").write_bytes(elf(62))
+(root / "interp.elf").write_bytes(elf(62, 3))
+PY
+for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
+  cp "$unix_dir/$target" "$unix_dir/schematron"
+  tar -C "$unix_dir" -czf "$unix_dir/schematron-1.2.3-$target.tar.gz" schematron
+done
+
 # bin/homebrew-formula, with stand-ins for the released archives
 (
   brew_dir="$tmpdir/homebrew"
   mkdir -p "$brew_dir/dist" "$brew_dir/broken"
-  targets="aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl"
-  for target in $targets; do
-    printf 'stand-in for %s' "$target" > "$brew_dir/schematron"
-    tar -C "$brew_dir" -czf "$brew_dir/dist/schematron-1.2.3-$target.tar.gz" schematron
-  done
+  cp "$unix_dir"/*.tar.gz "$brew_dir/dist/"
   "$repo_root/bin/homebrew-formula" v1.2.3 "$brew_dir/bottles" "$brew_dir/dist" > "$brew_dir/schematron.rb"
   formula=$(cat "$brew_dir/schematron.rb")
   assert_contains "$formula" 'version "1.2.3"' "formula version"
@@ -443,7 +474,11 @@ sh "$repo_root/bin/test-release"
     bottle="$brew_dir/bottles/schematron-1.2.3.$tag.bottle.tar.gz"
     sum=$(shasum -a 256 "$bottle" | cut -d ' ' -f 1)
     assert_contains "$(grep " $tag: " "$brew_dir/schematron.rb")" "\"$sum\"" "bottle $tag"
-    [ "$(tar -xzOf "$bottle" schematron/1.2.3/bin/schematron)" = "stand-in for $target" ] ||
+    mkdir "$brew_dir/$tag"
+    tar -xzf "$bottle" -C "$brew_dir/$tag" schematron/1.2.3/bin/schematron
+    installed="$brew_dir/$tag/schematron/1.2.3/bin/schematron"
+    [ -x "$installed" ] || fail "command in the $tag bottle is not executable"
+    cmp "$installed" "$unix_dir/$target" ||
       fail "wrong binary in the $tag bottle"
     assert_contains "$(tar -xzOf "$bottle" schematron/1.2.3/.brew/schematron.rb)" 'version "1.2.3"' "formula in the $tag bottle"
     if tar -tzf "$bottle" | grep -q '/\._'; then fail "macOS metadata in the $tag bottle"; fi
@@ -464,6 +499,22 @@ sh "$repo_root/bin/test-release"
   }
   refuse 2 v1.2.3
   refuse 2 v1.2.3 "$brew_dir/bottles" "$brew_dir/dist"
+
+  # A mistake in the last input must not leave three bottles behind.
+  for platform in apple-darwin unknown-linux-musl; do
+    archive="schematron-1.2.3-x86_64-$platform.tar.gz"
+    cp "$unix_dir/schematron-1.2.3-aarch64-$platform.tar.gz" "$brew_dir/dist/$archive"
+    refuse 1 v1.2.3 "$brew_dir/mismatch" "$brew_dir/dist"
+    [ ! -e "$brew_dir/mismatch" ] || fail "created bottles for mismatched $platform archives"
+    cp "$unix_dir/$archive" "$brew_dir/dist/"
+  done
+
+  for target in aarch64-apple-darwin x86_64-unknown-linux-musl; do
+    head -c 40 "$unix_dir/$target" > "$brew_dir/truncated"
+    if python3 "$repo_root/bin/check-unix-binary" "$target" "$brew_dir/truncated" 2>/dev/null; then
+      fail "accepted a truncated $target header"
+    fi
+  done
   printf '#!/bin/sh\nexit 1\n' > "$brew_dir/broken/shasum"
   chmod +x "$brew_dir/broken/shasum"
   PATH="$brew_dir/broken:$PATH" refuse 1 v1.2.3 "$brew_dir/other" "$brew_dir/dist"
@@ -473,38 +524,8 @@ sh "$repo_root/bin/test-release"
 if command -v dpkg-deb >/dev/null 2>&1; then
   deb_dir="$tmpdir/deb"
   mkdir -p "$deb_dir/dist" "$deb_dir/bad-arch/dist" "$deb_dir/interp/dist" "$deb_dir/empty"
-  python3 - "$deb_dir" <<'PY'
-import pathlib, struct, sys
-
-root = pathlib.Path(sys.argv[1])
-
-def make_elf(machine: int, interp: bool = False) -> bytes:
-    header = bytearray(64)
-    header[:4] = b"\x7fELF"
-    header[4] = 2  # ELFCLASS64
-    header[5] = 1  # ELFDATA2LSB
-    header[6] = 1  # EV_CURRENT
-    struct.pack_into("<H", header, 16, 2)        # ET_EXEC
-    struct.pack_into("<H", header, 18, machine)
-    struct.pack_into("<I", header, 20, 1)        # EV_CURRENT
-    struct.pack_into("<H", header, 52, 64)       # e_ehsize
-    if interp:
-        struct.pack_into("<Q", header, 32, 64)   # e_phoff
-        struct.pack_into("<H", header, 54, 56)   # e_phentsize
-        struct.pack_into("<H", header, 56, 1)    # e_phnum
-        ph = bytearray(56)
-        struct.pack_into("<I", ph, 0, 3)         # PT_INTERP
-        return bytes(header + ph)
-    return bytes(header)
-
-(root / "amd64.elf").write_bytes(make_elf(62))
-(root / "arm64.elf").write_bytes(make_elf(183))
-(root / "interp.elf").write_bytes(make_elf(62, interp=True))
-PY
-  for pair in x86_64-unknown-linux-musl:amd64.elf aarch64-unknown-linux-musl:arm64.elf; do
-    target=${pair%%:*} file=${pair##*:}
-    cp "$deb_dir/$file" "$deb_dir/schematron"
-    tar -C "$deb_dir" -czf "$deb_dir/dist/schematron-1.2.3-$target.tar.gz" schematron
+  for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+    cp "$unix_dir/schematron-1.2.3-$target.tar.gz" "$deb_dir/dist/"
   done
 
   "$repo_root/bin/build-deb" v1.2.3 "$deb_dir/repo" "$deb_dir/dist"
@@ -551,12 +572,12 @@ PY
   refuse_deb 2 v1.2.3
   refuse_deb 2 1.2.3 "$deb_dir/out" "$deb_dir/dist"
 
-  cp "$deb_dir/arm64.elf" "$deb_dir/schematron"
+  cp "$unix_dir/aarch64-unknown-linux-musl" "$deb_dir/schematron"
   tar -C "$deb_dir" -czf "$deb_dir/bad-arch/dist/schematron-1.2.3-x86_64-unknown-linux-musl.tar.gz" schematron
   cp "$deb_dir/dist/schematron-1.2.3-aarch64-unknown-linux-musl.tar.gz" "$deb_dir/bad-arch/dist/"
   refuse_deb 1 v1.2.3 "$deb_dir/bad-arch/out" "$deb_dir/bad-arch/dist"
 
-  cp "$deb_dir/interp.elf" "$deb_dir/schematron"
+  cp "$unix_dir/interp.elf" "$deb_dir/schematron"
   tar -C "$deb_dir" -czf "$deb_dir/interp/dist/schematron-1.2.3-x86_64-unknown-linux-musl.tar.gz" schematron
   cp "$deb_dir/dist/schematron-1.2.3-aarch64-unknown-linux-musl.tar.gz" "$deb_dir/interp/dist/"
   refuse_deb 1 v1.2.3 "$deb_dir/interp/out" "$deb_dir/interp/dist"

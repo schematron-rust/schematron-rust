@@ -119,6 +119,15 @@ file in the same directory and rename it into place only after the
 transfer succeeds. A failed transfer must stop packaging and allow a
 retry with the same directory.
 
+Before creating the Homebrew bottle directory, verify the executable in
+each of the four source archives. The macOS archives must contain a
+64-bit Mach-O executable for the advertised CPU. The Linux archives must
+contain a 64-bit ELF executable for the advertised CPU with a loadable
+segment and no dynamic loader. Install the command with mode `0755` in
+every bottle. Apply the same Linux check to the released
+musl binaries used by `bin/build-deb`. These checks run on the packaging
+host without executing the downloaded programs.
+
 Before writing any winget manifest, check both Windows ZIPs, including
 cached copies. Each must pass the ZIP integrity check and contain one
 `schematron.exe` at its root. Its Windows executable header must identify

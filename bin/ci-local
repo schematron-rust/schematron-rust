@@ -191,7 +191,8 @@ check_scripts_syntax() {
     bash -n "$repo_root/bin/make-ci-minimum-supported-rust-version" || return 1
   fi
   if command -v python3 >/dev/null 2>&1; then
-    for py in "$repo_root/bin/test-coverage" "$repo_root/bin/test-packaged-features" "$repo_root/bin/test-wasm" "$repo_root/bin/_toolchain.py"; do
+    for py in "$repo_root/bin/check-unix-binary" "$repo_root/bin/test-coverage" \
+      "$repo_root/bin/test-packaged-features" "$repo_root/bin/test-wasm" "$repo_root/bin/_toolchain.py"; do
       [ -f "$py" ] || continue
       python3 - "$py" <<'PY' || return 1
 import ast, pathlib, sys

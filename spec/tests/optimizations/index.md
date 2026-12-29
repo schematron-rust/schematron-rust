@@ -98,6 +98,10 @@ Cargo build nor a connection to a forge.
 - `--list` prints the execution plan without running checks; `--keep-going` reports all step failures before exiting non-zero.
 - Clean-room sanitization unsets `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, and any `CARGO_TARGET_*_RUNNER` referencing `kache` unless `CI_KEEP_CACHE=1`.
 
+The Homebrew fixtures in `bin/test-ci-local` use Mach-O and ELF headers
+for each target. They check the binary in each bottle byte for byte and
+require swapped architectures to fail before the first bottle is created.
+
 The APT fixture in `bin/test-cargo-dist-apt` runs in `bin/test-ci-local`
 and the APT workflow. It uses a temporary key and a local Git remote.
 It upgrades a repository made by `bin/apt-repo` with

@@ -21,6 +21,7 @@ on:
     branches: ['**']
     paths:
       - bin/build-deb
+      - bin/check-unix-binary
       - bin/fetch-release-archive
       - bin/apt-repo
       - bin/cargo-dist-apt

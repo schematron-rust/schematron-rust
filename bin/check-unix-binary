@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Check the release target before packaging a macOS or Linux executable."""
+from pathlib import Path
+import struct
+import sys
+
+
+def check_macho(data, cpu):
+    if len(data) < 32 or data[:4] != b"\xcf\xfa\xed\xfe":
+        return "expected a 64-bit little-endian Mach-O binary"
+    machine, _, kind, commands, size = struct.unpack_from("<5I", data, 4)
+    if machine != cpu:
+        return f"unexpected Mach-O CPU type {machine:#x}"
+    if kind != 2 or not commands or size < commands * 8 or 32 + size > len(data):
+        return "expected a Mach-O executable with a complete load command table"
+
+
+def check_elf(data, cpu):
+    if len(data) < 64 or data[:6] != b"\x7fELF\x02\x01":
+        return "expected a 64-bit little-endian ELF binary"
+    kind, machine = struct.unpack_from("<HH", data, 16)
+    if machine != cpu:
+        return f"unexpected ELF e_machine={machine}"
+    # Both fixed-address and position-independent executables ship as musl builds.
+    if kind not in (2, 3):
+        return "expected an ELF executable"
+    offset, = struct.unpack_from("<Q", data, 32)
+    size, count = struct.unpack_from("<HH", data, 54)
+    if offset < 64 or size < 56 or offset + size * count > len(data):
+        return "missing or truncated ELF program header table"
+    loadable = False
+    for i in range(count):
+        entry = offset + i * size
+        segment, = struct.unpack_from("<I", data, entry)
+        if segment == 3:
+            return "found PT_INTERP dynamic loader segment, expected a static binary"
+        if segment == 1:
+            start, = struct.unpack_from("<Q", data, entry + 8)
+            length, = struct.unpack_from("<Q", data, entry + 32)
+            if start + length > len(data):
+                return "truncated ELF load segment"
+            loadable |= length > 0
+    if not loadable:
+        return "missing ELF load segment"
+
+
+targets = {
+    "aarch64-apple-darwin": (check_macho, 0x0100000C),
+    "x86_64-apple-darwin": (check_macho, 0x01000007),
+    "aarch64-unknown-linux-musl": (check_elf, 183),
+    "x86_64-unknown-linux-musl": (check_elf, 62),
+}
+if len(sys.argv) != 3 or sys.argv[1] not in targets:
+    sys.exit("usage: bin/check-unix-binary TARGET FILE")
+target, path = sys.argv[1], Path(sys.argv[2])
+if path.is_symlink() or not path.is_file():
+    sys.exit(f"{target}: expected a regular file at {path}")
+check, expected = targets[target]
+if error := check(path.read_bytes(), expected):
+    sys.exit(f"{target}: {path}: {error}")
