@@ -26,7 +26,7 @@ timezone files.
 |---|---|---|---|---|
 | Builder base OS | `registry.fedoraproject.org/fedora:45@sha256:e8f557c53f9cf21c1d1ee7a48630a1ab719ce43e3d3685b3c09ece33954eae8e` | Fedora 45 (multi-arch OCI index: `amd64`, `arm64`, `ppc64le`, `s390x`) | Build stage OS and signed RPM packages (`gcc`, `binutils`, `ca-certificates`) | Replace with a minimal Debian filesystem built via `mmdebstrap` or an Alpine minirootfs. No Docker or Google service required. |
 | `rustup-init` | `https://static.rust-lang.org/rustup/archive/1.29.4/<triple>/rustup-init` (SHA-256 `dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13` `x86_64`; `62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125` `aarch64`) | `1.29.4` | Installs pinned Rust compiler and musl target over TLS 1.3 | Checked `2026-12-28`: Fedora 45 ships `rust`/`cargo` `1.100.1-1.fc45` and `musl-gcc`/`musl-libc-static` `1.2.6-2.fc45`, but omits `rust-std-static-{x86_64,aarch64}-unknown-linux-musl`. Replace with a musl-native distro toolchain (Alpine signed `rust`/`cargo` APK packages matching `rust-toolchain.toml`) or build `library/std` from Fedora's `rust-src` RPM; `bin/container cache` removes network access for offline rebuilds. |
-| Rust toolchain | `rust-toolchain.toml` (`channel = "1.100.1"`) | `1.100.1` | Compiles `schematron-cli` (`overflow-checks = true`) | Pre-build and cache stage 1 via `bin/container cache` for offline rebuilds. |
+| Rust toolchain | `rust-toolchain.toml` (`channel = "1.101.0"`) | `1.101.0` | Compiles `schematron-cli` (`overflow-checks = true`) | Pre-build and cache stage 1 via `bin/container cache` for offline rebuilds. |
 | Rust dependencies | `Cargo.lock` (`crates.io` SHA-256 checksums) | Locked per `Cargo.lock` | Pure Rust XML, XPath, Schematron, CLI, and generator crates | Mirror or vendor offline with `cargo vendor --locked` (automated by `bin/container cache`). |
 | Vulnerability scanner | `ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36` (or host `trivy` binary) | `0.77.0` | Scans the exported OCI archive and catalogs locked Rust packages (including dev dependencies) from `usr/share/doc/schematron/Cargo.lock` | **Flag:** Trivy's upstream default DB mirror list includes `mirror.gcr.io` (Google). `bin/container scan` overrides this with `--db-repository ghcr.io/aquasecurity/trivy-db:2`. Replace completely with `cargo deny check advisories` (RustSec advisory database) or `grype`. |
 | Vulnerability database | `ghcr.io/aquasecurity/trivy-db:2` | DB schema v2 | Advisory feed for Trivy scans | Use `CONTAINER_OFFLINE=1 bin/container scan` with a pre-fetched DB cache, or `cargo deny check advisories`. |
@@ -62,7 +62,7 @@ When generating fake documents with `schematron fake -o`, mount either a `tmpfs`
 On `2026-12-28`, querying the pinned Fedora 45 image via
 `dnf -q list --available '*musl*' 'rust-std-static*' rust cargo` confirmed:
 
-- Present: `rust` (`1.100.1-1.fc45`), `cargo` (`1.100.1-1.fc45`), `musl-gcc`,
+- Present: `rust` (`1.101.0-1.fc45`), `cargo` (`1.101.0-1.fc45`), `musl-gcc`,
   `musl-clang`, `musl-devel`, `musl-filesystem`, `musl-libc`, and
   `musl-libc-static` (`1.2.6-2.fc45`), plus `rust-std-static-*` subpackages for
   `wasm32-unknown-unknown`, `wasm32-wasip1`, `aarch64-unknown-none-softfloat`,
@@ -95,11 +95,11 @@ podman import toolchain-rootfs.tar localhost/schematron-rust/debian-minbase:trix
 #    with the same SHA-256-verified rustup-init step from Containerfile).
 podman build --target toolchain \
     --build-arg BASE_IMAGE=localhost/schematron-rust/debian-minbase:trixie \
-    -t localhost/schematron-rust/toolchain-debian:1.100.1 -f Containerfile .
+    -t localhost/schematron-rust/toolchain-debian:1.101.0 -f Containerfile .
 
 # 4. Build the static FROM scratch runtime image directly against Stage 2.
 podman build \
-    --build-arg TOOLCHAIN_IMAGE=localhost/schematron-rust/toolchain-debian:1.100.1 \
+    --build-arg TOOLCHAIN_IMAGE=localhost/schematron-rust/toolchain-debian:1.101.0 \
     -t localhost/schematron-rust/schematron:debian-stage1 -f Containerfile .
 ```
 

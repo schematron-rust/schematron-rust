@@ -6,7 +6,7 @@
 #   bin/container check-digests
 ARG BASE_IMAGE=registry.fedoraproject.org/fedora:45@sha256:e8f557c53f9cf21c1d1ee7a48630a1ab719ce43e3d3685b3c09ece33954eae8e
 ARG RUSTUP_VERSION=1.29.4
-ARG RUST_VERSION=1.100.1
+ARG RUST_VERSION=1.101.0
 ARG TOOLCHAIN_IMAGE=toolchain
 ARG OCI_VERSION=0.27.0
 ARG OCI_REVISION=unknown

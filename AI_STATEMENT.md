@@ -162,7 +162,7 @@ run from the repository root:
 ```sh
 bin/ci-local --fast                      # all four crates: format, lints, tests, docs
 make test-coverage                       # every crate has a coverage threshold
-make ci-minimum-supported-rust-version   # the MSRV boundary, Rust 1.98
+make ci-minimum-supported-rust-version   # the MSRV boundary, Rust 1.99
 ```
 
 - **Spec authority.** [`schematron/spec/`](schematron/spec/index.md) is
