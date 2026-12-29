@@ -20,7 +20,16 @@ a rule actually fires on the wrapper.
 | Governance | Complete license texts ship in the crate archive; the root license index records the seven-way choice; maintainer ownership and private vulnerability reporting are explicit. | Downstream legal and security reviews no longer have to infer these facts from Cargo metadata or commit history. |
 | Website | SvelteKit 3 migration findings are resolved, the displayed crate version is checked against `Cargo.toml`, and every route emits canonical Open Graph title and URL metadata. | Release and sharing metadata cannot silently drift in the monorepo CI path. |
 
-## Next work: the 2026-12-22 audit
+The workspace can package all four crates together before publication.
+`bin/test-packaged-features` uses their normalized manifests, checks the
+CLI release profile and verifies that the downstream builds resolve
+the local archives. The 0.28.0 packaging rehearsal used an isolated copy
+of the manifests and lockfile.
+
+## Audit follow-up
+
+The [current priorities](tasks.md#next-in-priority-order-2026-12-28) track
+the workspace migration, portability checks and the next release.
 
 The [audit](docs/audits/2026-12-22.md) found 38 items while the existing gates
 passed. The [task list](tasks.md#audit-2026-12-22) has an acceptance check for
@@ -34,8 +43,9 @@ each. The order is by consequence:
    each with a Saxon-HE comparison. Full coverage did not reveal these;
    comparison did.
 3. **ISO conformance and the command line (E13–E19, E26, E27).** Fixed in 0.24.0.
-4. **Tests, CI and project (E20–E25, E31, E36–E38).** Open: whether
-   CI on `main` is now green without reruns (E36).
+4. **Tests, CI and project (E20–E25, E31, E36–E38).** Completed. The
+   [December 25 audit](docs/audits/2026-12-25.md#coverage-and-ci) records
+   two consecutive first-attempt CI passes on `main` (E36).
 5. **The rest (E28–E30, E32–E34).** Fixed in 0.24.0.
 
 ## Next evidence to collect

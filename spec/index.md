@@ -19,7 +19,7 @@ track cross-platform checks and remaining operational work. See the [dated audit
 | [Free and open source funding](free-open-source-funding/index.md) | In progress — GitHub Sponsors live, Open Collective pending |
 | [Trusted publishing](trusted-publishing/index.md) | Planned — blocked on Codefloe/Forgejo support |
 | [Release process](release-process/index.md) | Implemented — who decides a release is ready and executes it, and the bounds on that |
-| [Dependabot](dependabot/index.md) | Implemented, except that alerts are off — [open work](dependabot/index.md#open-work) |
+| [Dependabot](dependabot/index.md) | Implemented, including [alerts and required checks](dependabot/index.md#repository-settings) |
 | [Licenses](licenses/index.md) | Implemented — any one of seven licenses, at the recipient's option |
 | [Post-quantum cryptography](post-quantum-cryptography/index.md) | Implemented — [inventory](post-quantum-cryptography/inventory.md), dependency ban and test; no claim of quantum safety |
 | [Rust MSRV policy](rust-msrv-n-minus-2/index.md) | Implemented — 1.98 |

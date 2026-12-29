@@ -97,29 +97,36 @@ The audit above covers the whole repository. A14 is tracked there once.
 1. [x] **G08** Made `SvrlOptions` and `TextOptions` `#[non_exhaustive]`
    (recorded as a breaking change under `## Unreleased` in
    `schematron/CHANGELOG.md`; builders and `compile_fail` doctests cover it).
-2. [ ] **Sync `gitlab.com` and `codefloe.com` `origin` mirrors.**
-   `git push origin main` pushed `5a6f3c1` to `github.com`, while `gitlab.com`
-   rejected with `ERROR: Your account has been blocked.`, leaving `gitlab.com`
-   and `codefloe.com` at `ca64a73`. Restore GitLab account access (or adjust
-   `origin` push URLs) and push `main` to sync all three mirrors.
-3. [ ] **Finish in-tree `bin/cargo-dist-apt` sync and root Cargo workspace migration.**
-   Verify and commit the working-tree `bin/cargo-dist-apt` update
-   (`drop_crate_named_debs` and `<crate>.asc` key retention when
-   `[package.metadata.deb]` sets `name = "schematron"`) together with the root
-   `Cargo.toml` workspace migration, checking `make dist-plan` and
-   `bin/test-ci-local`.
+2. [x] **Sync the three `origin` mirrors.** On December 28, `git ls-remote`
+   returned `6674d66` for `refs/heads/main` on GitHub, GitLab and Codefloe.
+3. [x] **Verify the root workspace and APT changes in `6674d66`.**
+   `make dist-plan` and `bin/test-ci-local` passed. The APT fixture now
+   republishes a legacy version under the Debian package name, verifies the
+   old key URL, and checks both architectures across two versions. Local
+   `cargo deb --no-build` packages contained the exact GNU dist binaries.
+   Fixed the APT workflow indentation that
+   [blocked Dependabot](https://github.com/schematron-rust/schematron-rust/actions/runs/52370361528).
+   Local CI parses workflow YAML when Ruby is available. A docs-only
+   fixture now catches indirect Cargo calls from `dist plan`.
+   The CLI executable no longer overwrites the wrapper library's rustdoc
+   page in a workspace build. `bin/check-crate-settings` checks the target.
+   `bin/test-packaged-features` now uses all four Cargo archives. A local
+   0.28.0 rehearsal packaged and resolved the four crates offline. The
+   check rejected a CLI archive with release overflow checks disabled.
+   Local and hosted CI also check all sibling version requirements,
+   including optional dependencies that can resolve to older releases.
 4. [ ] **Release `0.28.0` and publish multi-version APT packages (`make dist-apt`).**
    Once the queued `## Unreleased` breaking changes in
    `schematron/CHANGELOG.md` settle, run the release recipe in
    `schematron/agents/tasks.md` including `make dist-apt`
    (`bin/cargo-dist-apt --gpg-key-id 82BF111F447042D14B08AF68D2724C1A0E3153FD`)
    and verify `0.28.0` + `0.27.0` retention in `schematron-rust/apt`.
-5. [ ] **Extend `FollowingFromAnAttribute` portability lint to attribute rule contexts.**
-   Update `following_from_an_attribute` in `schematron-core/src/lint.rs` (and
-   `schematron/spec/linting/index.md`) so `Schema::portability()` flags bare
-   `following::…` (and `self::node()/following::…`) inside `<rule context="@x">`,
-   matching the ISO Divergence 4 check added to
-   `schematron-core/tests/differential.rs` for seed `70753`.
+5. [x] **Extend `FollowingFromAnAttribute` to attribute rule contexts.**
+   The [portability check](schematron/spec/linting/index.md#portability)
+   follows the context through predicates, union branches and self steps.
+   With two `a` children and one later sibling, both `following::a` and
+   `self::node()/following::a` from `@x` counted three here and one in the
+   ISO skeleton. Both counted one after `..` (Divergence 4, seed `70753`).
 6. [ ] **Publish from CI with OIDC** remains subject to the
    [all-forges requirement](spec/trusted-publishing/index.md).
 7. [ ] **Container registry destination and signing key custody.** Choose the
@@ -159,6 +166,52 @@ The audit above covers the whole repository. A14 is tracked there once.
    `schematron-rust.github.io/static/` copies), and
    `schematron-rust.github.io/src/routes/cli/+page.svelte`, and republish the
    website (`make publish`).
+
+## Release workflow review (2026-12-29)
+
+- [x] Check the selected commit's TOML package names, versions and sibling
+  requirements before looking up CI. The previous check accepted a
+  metadata version in place of the package version and missed stale
+  requirements. Cover renamed, target-specific and optional dependencies.
+- [x] Build the commit that passed the check. Set the output directory
+  explicitly so the workflow can rebuild tags from before the workspace
+  migration. The Apple Silicon builds of `v0.27.0` and the working tree
+  both passed the workflow's smoke and archive steps. A mismatched
+  binary version failed before packaging.
+- [x] Rehearse `0.28.0` in a temporary copy with Cargo offline. The
+  extracted macOS ARM64 binary reported the expected version and
+  validated its generated order. All four crate archives passed the
+  downstream checks for six library feature sets and both CLI builds.
+  Local fixtures simulated the CI response. Hosted release checks and
+  publication remain pending.
+
+## CLI and website review (2026-12-29)
+
+- [x] Restore the discount error in the [strict invoice transcript](schematron/spec/cli/index.md#text-output).
+  The CLI tests check the transcript against the binary. Playwright compares
+  all three pages with the specification. All 37 website tests passed.
+- [x] Validate generated [part references](schematron/examples/parts.sch)
+  through standard input. Distinguish the 0.27.0 feature defaults from
+  the checkout and enable `serde` when demonstrating JSON reports.
+- [x] Resolve phases before inferring element names in `schematron fake`.
+  A wildcard-only schema now returns 3 for an unknown phase and 1 when
+  the selected phase gives the generator no element name to use.
+
+## APT upgrade rehearsal (2026-12-29)
+
+- [x] Preserve the repository identity of the [published flat repository](https://github.com/schematron-rust/apt/blob/1cc1371/Release).
+  Debian 13 refused the change of label and codename with status 100.
+  Debian 13 and Ubuntu 24.04 now refresh a signed fixture at one URL,
+  select the new version and download both versions for amd64 and arm64.
+- [x] Pass the release version to `cargo deb` explicitly. Both 0.27.0
+  GNU packages report the exact version and contain the dist binaries
+  byte for byte. Check package name, version and architecture before indexing.
+  In offline Debian 12 amd64 and Debian 13 arm64 containers, both packages
+  installed, accepted the valid invoice, rejected the invalid one with
+  exit 1, generated a valid invoice and uninstalled cleanly.
+- [x] Fast-forward a clean staging checkout before building. Test that
+  older packages retain their bytes and that ignored local packages,
+  an unrelated Git remote or mismatched architecture stop publication.
 
 ## Containerization with Podman (2026-12-26)
 
@@ -239,6 +292,10 @@ fails without the change, the specification matches the code, and the
 - [x] **E11 `pattern/@documents`** in linear time, with a benchmark.
 - [x] **E12 Namespace scoping** in linear time, with a benchmark.
 - [x] **E35 Saxon-HE comparisons** for each of E01 and E06 to E09.
+- [x] **Saxon-HE follow-up.** Recorded typed results and errors for all
+  five areas above, with separate expectations for two documented
+  differences. Fixed seed 71102 by rooting singleton attribute paths
+  in the fixture so changing the predicate focus preserves cardinality.
 
 ### Third: ISO conformance and the command line
 
@@ -353,8 +410,25 @@ fails without the change, the specification matches the code, and the
   `node()` steps), verified by
   `generated_attribute_contexts_avoid_following_axis_divergence` and the
   ignored `xsltproc` comparison.
-- [ ] **Generator reach.** `matches()`, `key()`, `id()` and `document()`
-  constraints are usually not satisfied, and mixed content is never written.
+- [x] **Fake data for simple lookups and mixed content.** Reuse existing
+  identifiers for direct `id()` and simple attribute-based `key()` assertions.
+  Allow a leading text node before child elements, with no added whitespace.
+  The [generator tests](schematron-fake/tests/generate.rs) revalidate seeded output.
+- [x] **Generate values for constant `matches()` constraints.** Sample
+  the validator's translated patterns with bounded work. The former
+  twelve-digit failure case now passes within its original 60 attempts.
+- [x] **Reuse validation indexes and external documents during generation.**
+  Filtered, computed and multi-valued keys can supply references, including
+  in comparisons. The search can copy values from documents already loaded
+  by `document()`. Local references only use targets in the instance.
+- [x] **Generator reach.** Direct `matches()` assertions can use computed
+  patterns and flags. The search can invert `concat()` around one writable
+  reference. Numbered and sibling text tests can place text between and
+  after children without introducing formatting whitespace.
+- [x] **Generator bounds.** Keep the findings of the original validation
+  when saving a candidate. A changing catalog tests one read per attempt.
+  Count every element added during repairs and subtree copies against
+  the same limit as the initial tree.
 
 ## Review of 0.21.3, 0.21.4 and local CI (2026-12-21)
 
@@ -1163,7 +1237,10 @@ inputs.
 Codex was editing this repository at handoff; its uncommitted changes were left as they were.
 
 - [x] Workspace migration and `bin/cargo-dist-apt` sync committed as `6674d66`; CI and Container passed. GitLab accepts pushes again and all three mirrors received it.
-- [ ] Run `bin/container build`; it has not run since the migration.
-- [ ] Fix `.github/workflows/apt.yml`, which GitHub rejects as an invalid workflow file (failing since `5a6f3c1`).
-- [ ] Look into the failed Dependabot `github_actions` update (run `52370361528`).
+- [x] Ran `bin/container build` and `bin/container test` on a clean checkout
+  of `37bc89d`. The ARM64 Linux image passed all local smoke tests.
+- [x] Fixed the indentation of the DEB822 heredoc in `.github/workflows/apt.yml`
+  and added a workflow parsing regression test.
+- [x] The [Dependabot failure](https://github.com/schematron-rust/schematron-rust/actions/runs/52370361528)
+  reported `dependency_file_not_parseable` for that same workflow.
 - [ ] Release 0.28.0; it also carries the release-profile fix to `cargo install`.
