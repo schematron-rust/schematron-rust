@@ -275,10 +275,19 @@ cat > "$hook_repo/bin/ci-local" <<EOF
 #!/bin/sh
 echo "\$*" >> "$hook_calls"
 EOF
+cat >> "$hook_repo/bin/ci-local" <<'EOF'
+case "${HOOK_FIXTURE:-}" in
+  fail) exit 42 ;;
+  dirty) touch generated.rs ;;
+  move) git commit -q --allow-empty -m "advance HEAD during CI" ;;
+esac
+EOF
 chmod +x "$hook_repo/bin/ci-local"
 
 (
   cd "$hook_repo"
+  # A real push can invoke this suite with its own hook settings.
+  unset CI_PRE_PUSH_MODE CI_PRE_PUSH_NO_CACHE CI_PRE_PUSH_DRY_RUN HOOK_FIXTURE
   git init -q
   git config user.email "test@example.invalid"
   git config user.name "CI Test"
@@ -327,7 +336,11 @@ EOF
 
   zero=0000000000000000000000000000000000000000
   push() {
-    printf '%s\n' "$1" | ./.githooks/pre-push origin mirror >/dev/null 2>&1
+    # macOS sh retains assignments before a function call. Pass them
+    # directly to the hook so each simulated push starts independently.
+    line=$1
+    shift
+    printf '%s\n' "$line" | env "$@" ./.githooks/pre-push origin mirror >/dev/null 2>&1
   }
   calls() {
     wc -l < "$hook_calls" | tr -d ' '
@@ -336,13 +349,46 @@ EOF
   # mode=changed compares with what the remote has, not with the clean tree.
   git commit -q --allow-empty -m "second"
   next_sha=$(git rev-parse HEAD)
-  CI_PRE_PUSH_MODE=changed push "refs/heads/main $next_sha refs/heads/main $head_sha"
+  push "refs/heads/main $next_sha refs/heads/main $head_sha" CI_PRE_PUSH_MODE=changed
   last_args=$(tail -n 1 "$hook_calls")
   [ "$last_args" = "--changed $head_sha" ] || fail "expected a --changed base, got '$last_args'"
   # With nothing to compare against, it falls back to the smoke gate.
-  CI_PRE_PUSH_MODE=changed push "refs/heads/new $next_sha refs/heads/new $zero"
+  push "refs/heads/new $next_sha refs/heads/new $zero" CI_PRE_PUSH_MODE=changed
   last_args=$(tail -n 1 "$hook_calls")
   [ "$last_args" = "--smoke" ] || fail "expected --smoke without a base, got '$last_args'"
+
+  # Only a new ref uses origin/main. A stale tracking branch at HEAD
+  # would otherwise turn a missing remote object into an empty diff.
+  git update-ref refs/remotes/origin/main "$head_sha"
+  push "refs/heads/new $next_sha refs/heads/new $zero" CI_PRE_PUSH_MODE=changed
+  [ "$(tail -n 1 "$hook_calls")" = "--changed $head_sha" ] || fail "new ref lost its merge base"
+  git update-ref refs/remotes/origin/main "$next_sha"
+  missing=$(printf 'missing commit' | git hash-object --stdin)
+  push "refs/heads/main $next_sha refs/heads/main $missing" CI_PRE_PUSH_MODE=changed
+  [ "$(tail -n 1 "$hook_calls")" = "--smoke" ] || fail "missing remote commit used origin/main"
+
+  stamp=.git/ci-local-pre-push.stamp
+  next_line="refs/heads/main $next_sha refs/heads/main $head_sha"
+  saved=$(cat "$stamp")
+  push "$next_line" CI_PRE_PUSH_NO_CACHE=1 CI_PRE_PUSH_DRY_RUN=1
+  [ "$(cat "$stamp")" = "$saved" ] || fail "dry run changed the stamp"
+  if push "$next_line" CI_PRE_PUSH_NO_CACHE=1 HOOK_FIXTURE=fail; then
+    fail "hook ignored a failed forced check"
+  fi
+  before=$(calls)
+  push "$next_line"
+  [ "$(calls)" -eq "$((before + 1))" ] || fail "reused a pass after a failed forced check"
+
+  git config status.showUntrackedFiles no
+  touch generated.rs
+  before=$(calls)
+  push "$next_line"
+  [ "$(calls)" -eq "$((before + 1))" ] || fail "ignored a hidden untracked file"
+  rm generated.rs
+  push "$next_line" CI_PRE_PUSH_NO_CACHE=1 HOOK_FIXTURE=dirty
+  [ ! -f "$stamp" ] || fail "recorded a pass despite an edit during CI"
+  rm generated.rs
+  git config --unset status.showUntrackedFiles
 
   # Deleting a ref checks nothing.
   before=$(calls)
@@ -356,6 +402,9 @@ EOF
   push "refs/heads/main $next_sha refs/heads/main $zero"
   [ ! -f .git/ci-local-pre-push.stamp ] || fail "expected no stamp for an untested commit"
   git checkout -q README.md
+
+  push "$next_line" HOOK_FIXTURE=move
+  [ ! -f "$stamp" ] || fail "recorded a pass after HEAD moved during CI"
 
   # As git runs a hook in a linked worktree, GIT_DIR points at the repository;
   # ci-local must not inherit it.

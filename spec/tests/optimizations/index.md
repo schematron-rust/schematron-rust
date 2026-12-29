@@ -106,14 +106,20 @@ local Debian or Ubuntu Podman image. The container runs offline.
 
 `bin/install-hooks` sets `git config core.hooksPath .githooks` and marks hook files executable. `origin` pushes to three mirrors (`github.com`, `gitlab.com`, `codefloe.com`), so `git push` invokes `.githooks/pre-push` three times.
 
-`.githooks/pre-push` hashes the pushed ref SHAs (or `HEAD`) with `CI_PRE_PUSH_MODE` into `$(git rev-parse --git-dir)/ci-local-pre-push.stamp` so mirrors 2 and 3 reuse the passing result from mirror 1.
+`.githooks/pre-push` records the pushed object IDs and the arguments passed
+to `bin/ci-local` in `$(git rev-parse --git-dir)/ci-local-pre-push.stamp`.
+Mirrors can reuse a pass when both match. In `changed` mode this includes
+the comparison commit, which can differ between mirrors.
 
-- `ci-local` tests the working tree, so a pass is recorded or reused only when
-  the tree is clean and every pushed ref resolves to `HEAD`. Otherwise the hook
-  warns and runs without the stamp.
-- `changed` mode compares with the commit the remote already has (for a new
-  ref, the merge base with `<remote>/main`), and runs `--smoke` if there is
-  none.
+- `ci-local` tests the working tree. The hook can reuse a pass only when
+  every pushed ref resolves to `HEAD` and the tree is clean, including
+  untracked files hidden by Git's display settings. It checks the tree and
+  `HEAD` again before recording a pass. Starting a fresh check of the pushed
+  tree invalidates the previous stamp, so a failed rerun cannot leave a
+  reusable pass. A dry run leaves the stamp untouched.
+- `changed` mode compares with the commit the remote already has. Only a
+  new ref uses the merge base with `<remote>/main`. If the required commit
+  is unavailable locally, the hook runs `--smoke`.
 - A push that only deletes refs runs nothing.
 - The hook and `bin/test-ci-local` unset git's repository variables, which git
   sets for hooks in linked worktrees; left set, the self-tests' temporary
