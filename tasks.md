@@ -1,5 +1,32 @@
 # Production readiness tasks
 
+## Branch handoff (2026-12-29)
+
+1. [x] **Resolve the streaming timing result first.** Ran the Criterion
+   `bench_streaming` `'100000$'` `--sample-size 20` comparison in a separate
+   worktree of `37bc89d` vs this branch with a shared `CRITERION_HOME`.
+   `orders_streaming_parse_validate/100000` measured `359.61 ms` on this branch
+   vs `978.92 ms` on `37bc89d` (−63.3%), while the unchanged whole-document
+   benchmarks swung 1.4×–2.5× from host load. Confirmed zero runtime changes to
+   streaming or whole-document validation between `37bc89d` and `HEAD`.
+2. [x] **Review recent agent work, fix defects, raise MSRV to 1.99 (N-2), and
+   verify the 0.28.0 release candidate.** Fixed BMP surrogate sampling and
+   unchecked numeric casts in `schematron-fake/src/pattern.rs`, wildcard/child
+   `matches()` repair in `schematron-fake/src/search.rs`, XPath 2.0/3.0
+   expression steps in `schematron-core/src/lint.rs::selects_attribute`,
+   swallowed `git rev-parse --local-env-vars` failures under `set -e`, PE COFF
+   header bounds in `bin/winget-manifest`, and stale dependency prose (`4f8d4de`).
+   Raised MSRV from `1.98` to `1.99` (`N-2` for stable Rust `1.101.0`) and
+   verified with Rust `1.101.0` Clippy and `make ci-minimum-supported-rust-version`
+   (`5c1acca`).
+3. [ ] **Keep distribution follow-up separate.** The prepared winget 0.27.0
+   manifests matched the published ZIPs. Pull request access is still the
+   blocker recorded [below](#release-0270-handoff-2026-12-27). For 0.28.0,
+   check the [release bounds](spec/release-process/index.md#3-bounds)
+   before external publication (Homebrew tap, `schematron-rust/apt`, website
+   repo, `microsoft/winget-pkgs`, OCI registry). The APT upgrade must retain
+   all prior versions.
+
 ## Release 0.27.0 handoff (2026-12-27)
 
 - [x] Published and verified the four crates, six [release archives](https://github.com/schematron-rust/schematron-rust/releases/tag/v0.27.0),

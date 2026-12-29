@@ -28,17 +28,16 @@
   <SummaryList label="Crate facts">
     <SummaryListItem term="Version">{VERSION}</SummaryListItem>
     <SummaryListItem term="MSRV">{MSRV} — policy: current stable minus two</SummaryListItem>
-    <SummaryListItem term="Features"><code>serde</code>, <code>cli</code>, <code>fake</code></SummaryListItem>
+    <SummaryListItem term="Features"><code>serde</code>, <code>cli</code>, <code>fake</code>, <code>full</code></SummaryListItem>
     <SummaryListItem term="Unsafe code">None</SummaryListItem>
     <SummaryListItem term="Licence">MIT, Apache-2.0, BSD-3-Clause, GPL-2.0-only, GPL-3.0-only, OGL-UK-3.0, or CC-BY-SA-4.0, at your option</SummaryListItem>
   </SummaryList>
 
   <InsetText>
     <p>
-      Version 0.27.0 enables <code>serde</code> and <code>cli</code> by default.
-      The source checkout starts with no features and adds <code>full</code>
-      for all three. To use JSON reports with either version, run
-      <code>cargo add schematron --features serde</code>.
+      No features are enabled by default; <code>full</code> enables
+      <code>serde</code>, <code>cli</code>, and <code>fake</code>. To use JSON
+      reports, run <code>cargo add schematron --features serde</code>.
     </p>
     <p>
       The <code>serde</code> feature adds <code>serde</code>,

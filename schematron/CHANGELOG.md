@@ -3,9 +3,8 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
-## Unreleased
+## 0.28.0 - 2026-12-29
 
-- Raised the MSRV to Rust 1.99 (current stable 1.101 minus two).
 - **Breaking:** `cargo install schematron` no longer installs the command. Use
   `cargo install schematron-cli`; the command is still named `schematron`.
 - **Breaking:** no feature of `schematron` is on by default. Add
@@ -16,8 +15,10 @@ git history; this file starts where the first output-affecting change did.
   Build them with `SvrlOptions::new()`, `SvrlOptions::findings_only()`,
   `TextOptions::new()`, or `TextOptions::verbose()` and the `with_*` methods
   rather than struct literals.
+- Raised the MSRV to Rust 1.99 (current stable 1.101 minus two).
 - `--portability` now warns when `following::` starts at an attribute
-  matched by a rule, including in predicates and inline messages.
+  matched by a rule, including in predicates, inline messages, and XPath
+  2.0/3.0 expression steps.
 - `schematron fake` can now place text before, between and after child
   elements. It can generate values for `matches()` with constant or
   computed patterns and flags. It reuses the validator's `id()` and

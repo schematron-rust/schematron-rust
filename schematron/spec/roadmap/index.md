@@ -292,6 +292,7 @@
   values against booleans, atomized values against numbers, empty operands,
   aggregates and XML Schema `\w` (0.24.0)
 - Decimal seconds and checked date comparisons (0.27.0)
+- Lean default `schematron` wrapper (`default = []`, `full` feature), `#[non_exhaustive]` report options, richer `schematron fake` mixed-content/regex/reference synthesis, expanded `--portability` checks, and MSRV 1.99 (0.28.0)
 
 ## Next
 

@@ -33,6 +33,7 @@
     'Path steps that preserve repeated inputs, decimal duration arithmetic, linear string sequence comparisons and destination-aware validation of generated files in 0.26.0',
     'Rootless Podman FROM scratch static musl container image with reproducible online and offline builds, Trivy Cargo.lock scanning, CycloneDX SBOM, SLSA provenance, OpenSSH Ed25519 bundle signing, and loopback zot registry verification in 0.26.1',
     'Exact decimal seconds near midnight, mixed-content titles, annotation XPath checks and corrected external rule coverage in 0.27.0',
+    'Lean default schematron wrapper (no default features, new full feature), #[non_exhaustive] report options, richer schematron fake mixed-content/regex/reference synthesis, expanded --portability checks and MSRV 1.99 in 0.28.0',
     'Five more lints — unused variables, empty rules, empty patterns, duplicate assertion tests, phases that activate nothing — and rule shadowing generalised from three special cases to pairwise subsumption',
     'extends href, with fragment identifiers on both it and include',
     'A denial of service in nested ranges and for loops, found by fuzzing, closed with a budget shared across every nested construct in one expression',
