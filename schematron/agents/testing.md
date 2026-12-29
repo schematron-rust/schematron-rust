@@ -75,7 +75,8 @@ tests there that belong in the library.
 
 ```sh
 cargo bench
-cargo bench -- --save-baseline main     # then compare after a change
+cargo bench --locked --bench '*' -- --save-baseline main
+cargo bench --locked --bench '*' -- --baseline main
 cargo bench --bench bench_validate -- validate
 ```
 

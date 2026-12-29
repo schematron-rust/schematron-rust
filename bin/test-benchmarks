@@ -1,5 +1,6 @@
 #!/bin/sh
-# Run the criterion benchmarks.
+# Forward arguments only to Criterion. The library test harness rejects
+# --save-baseline and --baseline. Let Cargo expand the quoted target glob.
 set -eu
 cd "$(dirname "$0")/../schematron-core"
-cargo bench
+exec cargo bench --locked --bench '*' -- "$@"

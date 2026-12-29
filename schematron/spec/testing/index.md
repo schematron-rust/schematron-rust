@@ -434,12 +434,22 @@ re-measure if a future change needs to ask the same question again.
 | `bench_validate` | Schema compilation, end-to-end validation, compile-once-validate-many, fired-rule recording, report rendering, and many `pattern/@documents` targets |
 | `bench_streaming` | Streaming vs. full validation throughput over a growing record count; see below for what it does *not* measure |
 
+Save a baseline before a change and compare against it afterwards. Run
+both commands in `schematron-core/` on the same machine. Select the
+Criterion targets explicitly because Cargo also runs the library test
+harness by default, and that harness rejects Criterion's baseline flags.
+
 ```sh
-cargo bench
-cargo bench -- --save-baseline main
+cargo bench --locked --bench '*' -- --save-baseline main
+cargo bench --locked --bench '*' -- --baseline main
 ```
 
-Two of these earn their keep specifically:
+From the repository root, `bin/test-benchmarks` forwards its arguments to
+Criterion. Use `bin/test-benchmarks --test` to exercise each benchmark once
+without taking measurements. For two checkouts, set `CRITERION_HOME` to
+the same absolute directory in both so the second can read the first run.
+
+Three groups are particularly useful:
 
 - **`compile_once_validate_many`** keeps the compiled-schema guarantee honest.
   Validating N documents must not re-parse each XPath expression N times, and

@@ -57,7 +57,7 @@ help:
 	@echo "make install-hooks configure git core.hooksPath=.githooks"
 	@echo "make publish       publish $(PREFIX)/ to the Pages repo (recommended)"
 	@echo "make github-pages  publish $(PREFIX)/ via a plain 'git subtree push'"
-	@echo "make test-benchmarks  build and smoke-test the Criterion benchmarks"
+	@echo "make test-benchmarks  run the Criterion benchmarks"
 	@echo "make test-coverage  run all Rust tests and require enough coverage of each crate"
 	@echo "make ci-minimum-supported-rust-version  check and test on Rust N-2 (MSRV) and N-1"
 	@echo "make dist-plan     inspect the cargo-dist release plan (dist-workspace.toml)"

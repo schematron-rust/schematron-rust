@@ -216,6 +216,18 @@ if [ "$last_env" != "RUSTC_WRAPPER=kache|RUNNER=kache test-runner" ]; then
   fail "expected CI_KEEP_CACHE=1 to preserve wrappers, got: $last_env"
 fi
 
+# The benchmark target glob belongs to Cargo. The baseline name must
+# survive as one argument to Criterion even if it contains spaces.
+cat > "$kache_fake_bin/cargo" <<'EOF'
+#!/bin/sh
+printf '<%s>' "$@"
+EOF
+for option in --save-baseline --baseline; do
+  args=$(PATH="$kache_fake_bin:$PATH" "$repo_root/bin/test-benchmarks" "$option" "release candidate")
+  [ "$args" = "<bench><--locked><--bench><*><--><$option><release candidate>" ] ||
+    fail "unexpected benchmark arguments: $args"
+done
+
 echo "[5/7] Testing 3-mirror .githooks/pre-push stamp deduplication..."
 hook_repo="$tmpdir/hook-repo"
 mkdir -p "$hook_repo/bin" "$hook_repo/.githooks"
