@@ -524,16 +524,23 @@ build and run its other tests without a Rust checkout.
 
 From the monorepo root, `python3 bin/test-packaged-features` runs
 `cargo package --workspace` and checks each of the four archives against
-its file list. It verifies the license files, the wrapper's specification
-and examples, and the release profile in the CLI's packaged manifest.
+its file list. It verifies the license files and the release profile in
+the CLI's packaged manifest. Cargo applies the same exclusions to the list
+and the archive, so the test also checks the wrapper archive against the
+source tree for every Markdown specification page and every Rust, Schematron
+and XML example.
 Cargo patches point the packaged dependencies at the extracted archives.
 The test checks the resolved lockfiles so a registry copy cannot stand in
 for a workspace crate.
 
 A fresh downstream application of `schematron` validates a packaged
-example. It checks the empty default set,
-`serde`, `cli`, `fake`, all three together and the `full` alias. It also checks
-the command installed by `schematron-cli` with and without `serde`.
+example under all eight combinations of `serde`, `cli` and `fake`, including
+the empty default set, and under the `full` alias. It compares the SVRL
+across builds and checks Cargo's compiler artifacts for each build. JSON
+support requires `serde`. Only `cli` brings in Clap and the command library.
+Either `cli` or `fake` builds the generator, but only `fake` enables the
+wrapper's generator API. The test also checks the command installed by
+`schematron-cli` with and without `serde`.
 
 `python3 bin/test-wasm` runs a validation on `wasm32-unknown-unknown` in Node.js,
 where there is neither a clock nor threads.

@@ -11,6 +11,7 @@ import tomllib
 from _toolchain import environment, repository
 
 CRATES = ["schematron-core", "schematron-fake", "schematron-cli", "schematron"]
+FEATURE_SETS = ["", "serde", "cli", "fake", "serde,cli", "serde,fake", "cli,fake", "serde,cli,fake", "full"]
 LICENSES = [
     "mit", "apache-2.0", "bsd-3-clause", "gpl-2.0-only",
     "gpl-3.0-only", "ogl-uk-3.0", "cc-by-sa-4.0",
@@ -46,7 +47,64 @@ def check_local_crates(project, required):
         raise SystemExit(f"{project.name} did not use {sorted(missing)}")
 
 
-with tempfile.TemporaryDirectory(prefix="schematron-consumer-") as temporary:
+def check_wrapper_files(source, packed):
+    required = {
+        path.relative_to(source).as_posix()
+        for pattern in ("spec/**/*.md", "examples/**/*.rs", "examples/**/*.sch", "examples/**/*.xml")
+        for path in source.glob(pattern) if path.is_file()
+    }
+    if missing := required - packed:
+        raise SystemExit(f"The schematron package is missing {sorted(missing)}")
+
+
+def check_features(features, libraries):
+    # Cargo.lock includes optional dependencies even in builds that skip them.
+    enabled = set(features.split(",")) if features else set()
+    if "full" in enabled:
+        enabled.update({"serde", "cli", "fake"})
+    actual = libraries["schematron"] - {"default"}
+    if actual != enabled:
+        raise SystemExit(f"Features [{features}] enabled {sorted(actual)} on schematron")
+    cli = "cli" in enabled
+    serde = "serde" in enabled
+    expected = {
+        "schematron_core": True,
+        "schematron_cli": cli,
+        "schematron_fake": cli or "fake" in enabled,
+        "clap": cli,
+        "serde": serde,
+        "serde_json": serde,
+    }
+    for name, required in expected.items():
+        if (name in libraries) != required:
+            raise SystemExit(f"Features [{features}] expected {name} to be built: {required}")
+    for name in ("schematron_core", "schematron_cli"):
+        if name in libraries and ("serde" in libraries[name]) != serde:
+            raise SystemExit(f"Features [{features}] expected {name}/serde: {serde}")
+
+
+def build_binary(project, binary, env, *options):
+    output = subprocess.check_output(
+        ["cargo", "build", "--quiet", "--message-format=json-render-diagnostics",
+         "--bin", binary, *options], cwd=project, env=env,
+    )
+    libraries = {}
+    executable = None
+    for line in output.splitlines():
+        message = json.loads(line)
+        if message["reason"] != "compiler-artifact":
+            continue
+        target = message["target"]
+        if "lib" in target["kind"]:
+            libraries[target["name"]] = set(message["features"])
+        if target["name"] == binary and "bin" in target["kind"]:
+            executable = message["executable"]
+    if not executable:
+        raise SystemExit(f"Cargo did not report an executable for {binary}")
+    return executable, libraries
+
+
+def test_packages(temporary):
     root = Path(temporary)
     env = environment(CARGO_TARGET_DIR=str(root / "target"))
 
@@ -68,6 +126,8 @@ with tempfile.TemporaryDirectory(prefix="schematron-consumer-") as temporary:
             packed = {name.removeprefix(f"{directory}/") for name in opened.getnames()}
             if packed != set(files):
                 raise SystemExit(f"{crate} archive and file list differ: {sorted(packed ^ set(files))}")
+            if crate == "schematron":
+                check_wrapper_files(repository / crate, packed)
             opened.extractall(root, filter="data")
         shipped[crate] = root / crate
         (root / directory).rename(shipped[crate])
@@ -113,10 +173,10 @@ full = ["schematron/full"]
 """, encoding="utf-8")
     (consumer / "src" / "main.rs").write_text(MAIN, encoding="utf-8")
     baseline = None
-    for features in ["", "serde", "cli", "fake", "serde,cli,fake", "full"]:
-        report = subprocess.check_output(
-            ["cargo", "run", "--quiet", "--features", features, "--", *inputs], cwd=consumer, env=env,
-        )
+    for features in FEATURE_SETS:
+        command, libraries = build_binary(consumer, "schematron-consumer", env, "--features", features)
+        check_features(features, libraries)
+        report = subprocess.check_output([command, *inputs], cwd=consumer, env=env)
         baseline = baseline or report
         if report != baseline:
             raise SystemExit(f"Features [{features}] changed the SVRL report")
@@ -125,8 +185,7 @@ full = ["schematron/full"]
 
     # The crate that installs the command, with and without JSON output.
     for features in [[], ["--no-default-features"]]:
-        cargo("build", "--quiet", "--bin", "schematron", *features, cwd=shipped["schematron-cli"])
-        command = root / "target" / "debug" / "schematron"
+        command, _ = build_binary(shipped["schematron-cli"], "schematron", env, *features)
         run = subprocess.run([command, "--schema", *inputs], capture_output=True, text=True)
         if run.returncode != 1:
             raise SystemExit(f"The command {features} exited {run.returncode}: {run.stderr}")
@@ -140,4 +199,7 @@ full = ["schematron/full"]
 
     check_local_crates(shipped["schematron-cli"], ["schematron-core", "schematron-fake"])
 
-print("Packaged crates passed: six feature sets of the library and two builds of the command.")
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="schematron-consumer-") as temporary:
+        test_packages(temporary)
+    print(f"Packaged crates passed: {len(FEATURE_SETS)} feature sets of the library and two builds of the command.")

@@ -624,6 +624,7 @@ python3 -B - "$repo_root/bin" "$tmpdir" <<'PY'
 from pathlib import Path
 import runpy
 import sys
+import unittest
 
 sys.path.insert(0, sys.argv[1])
 reexports_only = runpy.run_path(sys.argv[1] + "/test-coverage")["reexports_only"]
@@ -641,6 +642,31 @@ lib.write_text(exports)
 (source / "main.rs").write_text("fn main() {}\n")
 if reexports_only(source):
     sys.exit("coverage ignored a wrapper binary")
+
+# Cargo's file list and archive can agree on the same accidental omission.
+packages = runpy.run_path(sys.argv[1] + "/test-packaged-features")
+check_files = packages["check_wrapper_files"]
+check_features = packages["check_features"]
+case = unittest.TestCase()
+files = {"spec/streaming/index.md", "examples/parts.sch", "examples/main.rs", "examples/input.xml"}
+for name in files:
+    (source / name).parent.mkdir(parents=True, exist_ok=True)
+    (source / name).touch()
+check_files(source, files)
+for name in files:
+    with case.assertRaisesRegex(SystemExit, name):
+        check_files(source, files - {name})
+
+default = {"schematron": {"default"}, "schematron_core": set()}
+check_features("", default)
+with case.assertRaisesRegex(SystemExit, "serde"):
+    check_features("", {**default, "schematron_core": {"serde"}})
+with case.assertRaisesRegex(SystemExit, "schematron_cli"):
+    check_features("", {**default, "schematron_cli": set()})
+cli = {**default, "schematron": {"cli"}, "schematron_cli": set(), "clap": set()}
+with case.assertRaisesRegex(SystemExit, "schematron_fake"):
+    check_features("cli", cli)
+check_features("cli", {**cli, "schematron_fake": set()})
 PY
 python3 -B "$repo_root/bin/test-container"
 

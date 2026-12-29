@@ -169,6 +169,18 @@ The audit above covers the whole repository. A14 is tracked there once.
 
 ## Release workflow review (2026-12-29)
 
+- [x] Verify the [benchmark commands](schematron/spec/testing/index.md#benchmarks).
+  The library test harness rejected Criterion's baseline flags. Selecting
+  the four benchmark targets let all 79 cases save a baseline on `37bc89d`
+  and compare against it on this branch. Short samples under heavy load
+  verified the commands. Repeat the measurements on an idle machine before
+  drawing conclusions about release performance.
+- [x] Check the wrapper archive independently of Cargo's file list. A local
+  package that excluded `examples/parts.sch` and `spec/streaming/index.md`
+  used to pass. The check now reports both omissions and, with those files
+  restored, detects an unintended Serde dependency in the default build.
+  The [downstream test](schematron/spec/testing/index.md#native-runners-and-packaged-features)
+  now includes each pair of optional features.
 - [x] Check the selected commit's TOML package names, versions and sibling
   requirements before looking up CI. The previous check accepted a
   metadata version in place of the package version and missed stale

@@ -21,10 +21,12 @@ a rule actually fires on the wrapper.
 | Website | SvelteKit 3 migration findings are resolved, the displayed crate version is checked against `Cargo.toml`, and every route emits canonical Open Graph title and URL metadata. | Release and sharing metadata cannot silently drift in the monorepo CI path. |
 
 The workspace can package all four crates together before publication.
-`bin/test-packaged-features` uses their normalized manifests, checks the
-CLI release profile and verifies that the downstream builds resolve
-the local archives. The 0.28.0 packaging rehearsal used an isolated copy
-of the manifests and lockfile.
+`bin/test-packaged-features` checks the CLI release profile, compares the
+wrapper's packaged examples and specification pages with the source tree,
+and verifies that downstream builds resolve the local archives. It inspects
+which libraries and features Cargo actually builds for each combination.
+The 0.28.0 packaging rehearsal used an isolated copy of the manifests and
+lockfile.
 
 ## Audit follow-up
 

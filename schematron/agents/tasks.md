@@ -291,11 +291,13 @@ checks it): `schematron-core`, `schematron-fake`, `schematron-cli`,
 2. [`CHANGELOG.md`](../CHANGELOG.md). Lead with what changes for someone who
    already depends on the crate — behaviour first, then additions, then fixes.
    A release that alters output says so plainly.
-3. `cargo package --list` in each — check nothing unwanted is included, and
-   that `schematron` still ships `spec/` and `examples/`.
+3. Review `cargo package --list` in each crate for unwanted files. The
+   [packaged feature test](../spec/testing/index.md#native-runners-and-packaged-features)
+   in the full gate also checks the wrapper's specification and examples
+   against the source tree.
 4. All four gates in `schematron-core`, `bin/ci-local --full`, the
-   differential suite with `SCHEMATRON_SKELETON` set, and `cargo bench`
-   against a saved baseline.
+   differential suite with `SCHEMATRON_SKELETON` set, and
+   [Criterion against a saved baseline](../spec/testing/index.md#benchmarks).
 5. Commit the change (on its own branch, per this repository's standing
    workflow) and merge it into `main` with `--no-ff`, then push `main` to
    `origin`. An agent working in this repository is authorized to run that
