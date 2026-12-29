@@ -82,8 +82,10 @@ done
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 
-tmp_list=$(mktemp "${TMPDIR:-/tmp}/ci-changes.XXXXXX")
-trap 'rm -f "$tmp_list"' EXIT HUP INT TERM
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/ci-changes.XXXXXX")
+tmp_list="$tmpdir/list"
+trap 'rm -f "$tmpdir/paths" "$tmp_list"; rmdir "$tmpdir"' EXIT
+trap 'exit 1' HUP INT TERM
 
 collect_paths() {
   case "$mode" in
@@ -108,21 +110,21 @@ collect_paths() {
   esac
 }
 
-# A pipeline reports only its last status, so a bad ref would otherwise read as
-# "nothing changed".
 if [ "$mode" = "base" ] &&
   ! git -C "$repo_root" rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null; then
   echo "error: unknown base ref '$base_ref'" >&2
   exit 2
 fi
 
-# Deduplicate while preserving non-empty lines and stripping leading "./".
-collect_paths | awk '
+# Keep Git out of a pipeline. With POSIX sh, a successful awk would hide
+# a failed diff or ls-files and let CI skip checks on an incomplete list.
+collect_paths > "$tmpdir/paths"
+awk '
   {
     sub(/^\.\//, "", $0)
     if ($0 != "" && !seen[$0]++) print $0
   }
-' > "$tmp_list"
+' "$tmpdir/paths" > "$tmp_list"
 
 rust=false
 docs=false
@@ -134,6 +136,13 @@ changed_count=0
 
 while IFS= read -r path; do
   [ -z "$path" ] && continue
+  # Git C-quotes the entire line for e.g. a tab in the basename. Only
+  # the outer quotes affect our ASCII prefixes and suffixes. Retain the
+  # original escapes in the human listing and treat --stdin literally.
+  if [ "$mode" != stdin ]; then
+    path=${path#\"}
+    path=${path%\"}
+  fi
   changed_count=$((changed_count + 1))
   case "$path" in
     schematron|schematron/*|schematron-core|schematron-core/*|schematron-cli|schematron-cli/*|schematron-fake|schematron-fake/*|Cargo.toml|Cargo.lock|.cargo/*|.config/*|rust-toolchain.toml)

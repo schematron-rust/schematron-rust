@@ -60,11 +60,16 @@ check the configured targets and installers against `dist-workspace.toml`.
 Smoke, fast, full and standalone self-tests also check the generated plan
 when `dist` is installed.
 
-A rename counts both its old and new path, and a `--base` that names no commit is
-an error. The scopes are a speed heuristic, not proof: the documentation audit
+A rename counts both its old and new path. Git can quote a whole path
+because of one character in the filename. The directory still selects the
+same checks. A missing base commit or a failure to list any group of paths
+stops the run before it can report an empty or partial change set.
+
+The documentation audit
 (`schematron/tests/docs.rs`) also reads files outside `schematron/`, such as
 `spec/`, the skill directories, workflows and the website's `package.json`, and
-neither `--changed` nor `--smoke` runs it. `--fast` and CI do.
+runs with the wrapper tests in every Rust gate, including `--smoke`.
+`--changed` skips it when no Rust or unclassified paths changed.
 
 ### 3. `bin/ci-local`
 

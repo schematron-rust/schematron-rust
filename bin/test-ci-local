@@ -166,6 +166,41 @@ fi
     fail "expected a script syntax error to fail ci-local"
   fi
   rm bin/test-benchmarks
+
+  # Git quotes a whole path for non-ASCII bytes or a tab. Exercise the
+  # actual Git output in both untracked and committed changes.
+  git config core.quotePath true
+  mkdir -p schematron-rust.github.io
+  site_path="schematron-rust.github.io/café.ts"
+  doc_path=$(printf 'notes\tdraft.md')
+  touch "$site_path" "$doc_path"
+  quoted=$(./bin/ci-local --changed --list)
+  assert_contains "$quoted" "docs=true site=true" "quoted paths"
+  assert_contains "$quoted" "site check (pnpm check)" "quoted site change"
+  assert_contains "$quoted" "0 Cargo invocations" "quoted docs and site changes"
+  git add -- "$site_path" "$doc_path"
+  git commit -q -m "quoted paths"
+  quoted=$(./bin/ci-changes --base HEAD~1 --format=human)
+  assert_contains "$quoted" "docs=true site=true" "committed quoted paths"
+  assert_contains "$quoted" "other=false" "committed quoted paths"
+
+  # Failures while collecting paths must reach ci-local, even if Git
+  # has already printed paths or the comparison base is valid.
+  printf 'short\n' > "$tmpdir/bad-index"
+  if GIT_INDEX_FILE="$tmpdir/bad-index" ./bin/ci-local --changed --list > "$tmpdir/bad-index.out" 2>&1; then
+    fail "expected an unreadable Git index to stop --changed"
+  fi
+  real_git=$(command -v git)
+  cat > "$docs_fake_bin/git" <<'EOF'
+#!/bin/sh
+if [ "$1" = ls-files ]; then exit 42; fi
+exec "$REAL_GIT" "$@"
+EOF
+  chmod +x "$docs_fake_bin/git"
+  if REAL_GIT="$real_git" PATH="$docs_fake_bin:$PATH" ./bin/ci-changes --base HEAD~1 > "$tmpdir/partial"; then
+    fail "expected a failed untracked file listing to stop --base"
+  fi
+  [ ! -s "$tmpdir/partial" ] || fail "reported a partial change set"
 )
 
 echo "[4/7] Testing kache/wrapper clean-room sanitization..."
