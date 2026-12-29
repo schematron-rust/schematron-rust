@@ -1,0 +1,275 @@
+#!/bin/sh
+# Test the multi-version publisher with local Git history and disposable keys.
+set -eu
+local_git_vars=$(git rev-parse --local-env-vars)
+for variable in $local_git_vars; do unset "$variable"; done
+export GIT_ALLOW_PROTOCOL=file
+repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/test-cargo-dist-apt.XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT HUP INT TERM
+
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+assert_contains() {
+  case "$1" in
+    *"$2"*) ;;
+    *) fail "$3: missing '$2'" ;;
+  esac
+}
+
+help_out=$("$repo_root/bin/cargo-dist-apt" --help)
+assert_contains "$help_out" "--gpg-key-id" "cargo-dist-apt help --gpg-key-id"
+assert_contains "$help_out" "APT_DIR" "cargo-dist-apt help APT_DIR"
+
+refuse_cda() {
+  expected=$1
+  shift
+  status=0
+  "$repo_root/bin/cargo-dist-apt" "$@" > /dev/null 2>&1 || status=$?
+  [ "$status" = "$expected" ] || fail "cargo-dist-apt $*: expected status $expected, got $status"
+}
+refuse_cda 1 --unknown
+refuse_cda 1 --gpg-key-id=
+refuse_cda 1 extra-arg
+
+cda_gpg=$(mktemp -d /tmp/schematron-cda-gpg.XXXXXX)
+cda_empty_gpg=$(mktemp -d /tmp/schematron-cda-empty.XXXXXX)
+cda_home="$tmpdir/cda-home"
+cda_work="$tmpdir/cda-work"
+cda_bin="$tmpdir/cda-bin"
+cda_remote="$tmpdir/cda-remote.git"
+mkdir -p "$cda_home" "$cda_work/schematron-cli" "$cda_bin"
+chmod 700 "$cda_gpg" "$cda_empty_gpg"
+cleanup() {
+  for dir in "$cda_gpg" "$cda_empty_gpg"; do
+    GNUPGHOME="$dir" gpgconf --kill gpg-agent >/dev/null 2>&1 || true
+  done
+  rm -rf "$cda_gpg" "$cda_empty_gpg" "$tmpdir"
+}
+trap cleanup EXIT HUP INT TERM
+
+# Build two real minimal .deb packages per version (0.1.0, then 0.2.0) and
+# verify multi-version retention, DEB822 docs, Release metadata, and signatures.
+GNUPGHOME="$cda_gpg" gpg --batch --quiet --pinentry-mode loopback --passphrase '' \
+  --quick-generate-key "CDA Test <cda@example.invalid>" ed25519 sign 1d
+cda_fpr=$(GNUPGHOME="$cda_gpg" gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/ {print $10; exit}')
+
+cat > "$cda_home/.gitconfig" <<EOF
+[user]
+	name = CDA Test
+	email = cda@example.invalid
+	signingkey = $cda_fpr
+[commit]
+	gpgsign = true
+[gpg]
+	program = gpg
+EOF
+cat > "$cda_gpg/gpg.conf" <<EOF
+batch
+pinentry-mode loopback
+passphrase ""
+EOF
+
+printf '[workspace]\nmembers = ["cargo:."]\n' > "$cda_work/dist-workspace.toml"
+printf '[workspace]\nmembers = ["schematron-cli"]\n' > "$cda_work/Cargo.toml"
+printf '[package]\nname = "schematron-cli"\nversion = "0.1.0"\n' > "$cda_work/schematron-cli/Cargo.toml"
+printf '# lock\n' > "$cda_work/Cargo.lock"
+git init --bare -b main "$cda_remote" >/dev/null
+
+cat > "$cda_bin/cargo" <<'EOF'
+#!/bin/sh
+set -eu
+case "${1:-}" in
+  --list)
+    printf '    deb\n    dist\n    zigbuild\n'
+    ;;
+  dist)
+    shift
+    case "${1:-}" in
+      plan)
+        printf '{"releases":[{"app_name":"schematron-cli","app_version":"%s"}]}\n' "$MOCK_VERSION"
+        ;;
+      build)
+        exit 0
+        ;;
+    esac
+    ;;
+  metadata)
+    printf '{"packages":[{"name":"schematron-cli","repository":"https://github.com/schematron-rust/schematron-rust"}]}\n'
+    ;;
+  deb)
+    out=""
+    target=""
+    version="$MOCK_VERSION-1"
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --output) out="$2"; shift 2 ;;
+        --target) target="$2"; shift 2 ;;
+        --deb-version) version="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    case "$target" in
+      x86_64-unknown-linux-gnu) arch="amd64" ;;
+      aarch64-unknown-linux-gnu) arch="arm64" ;;
+      *) exit 1 ;;
+    esac
+    if [ "${MOCK_WRONG_ARCH:-}" = 1 ]; then arch=amd64; fi
+    stage=$(mktemp -d /tmp/schematron-cda-deb.XXXXXX)
+    mkdir -p "$stage/DEBIAN" "$stage/usr/bin"
+    printf 'Package: schematron\nVersion: %s\nArchitecture: %s\nMaintainer: CDA Test <cda@example.invalid>\nSection: text\nPriority: optional\nDescription: test package\n' "$version" "$arch" > "$stage/DEBIAN/control"
+    printf '#!/bin/sh\necho schematron %s\n' "$MOCK_VERSION" > "$stage/usr/bin/schematron"
+    chmod 755 "$stage/usr/bin/schematron" "$stage/DEBIAN"
+    chmod 644 "$stage/DEBIAN/control"
+    COPYFILE_DISABLE=1 dpkg-deb --root-owner-group -Zxz --build "$stage" "$out" >/dev/null
+    rm -rf "$stage"
+    ;;
+  *)
+    exit 99
+    ;;
+esac
+EOF
+chmod +x "$cda_bin/cargo"
+# Also provide a stub rustup so prefer_rustup_toolchain() doesn't shadow cda_bin/cargo.
+cat > "$cda_bin/rustup" <<EOF
+#!/bin/sh
+if [ "\${1:-}" = "which" ] && [ "\${2:-}" = "cargo" ]; then
+  echo "$cda_bin/cargo"
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$cda_bin/rustup"
+cat > "$cda_bin/rustc" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "--print" ] && [ "${2:-}" = "sysroot" ]; then
+  echo "/fake/toolchains/1.100.1"
+  exit 0
+fi
+exit 0
+EOF
+chmod +x "$cda_bin/rustc"
+cat > "$cda_bin/zig" <<'EOF'
+#!/bin/sh
+echo "0.17.1"
+EOF
+chmod +x "$cda_bin/zig"
+
+missing_out=$(cd "$repo_root" && PATH="$cda_bin:$PATH" GNUPGHOME="$cda_empty_gpg" "$repo_root/bin/cargo-dist-apt" --gpg-key-id DEADBEEF 2>&1) || missing_status=$?
+[ "${missing_status:-0}" = "69" ] || fail "cargo-dist-apt missing key: expected 69, got ${missing_status:-0}"
+assert_contains "$missing_out" "Missing dependencies:" "cargo-dist-apt missing dependency heading"
+assert_contains "$missing_out" "GPG secret key DEADBEEF" "cargo-dist-apt missing key message"
+
+publish_fixture() (
+  cd "$cda_work"
+  MOCK_VERSION="$1" \
+  HOME="$cda_home" \
+  GNUPGHOME="$cda_gpg" \
+  APT_DIR="$2" \
+  REPO_URL="file://$cda_remote" \
+  PAGES_URL="https://schematron-rust.github.io/apt" \
+  PATH="$cda_bin:$PATH" \
+    "$repo_root/bin/cargo-dist-apt" --gpg-key-id "$cda_fpr"
+)
+
+# Simulate a release published under the Cargo crate name.
+legacy="$cda_work/target/apt-legacy"
+cda_old="$cda_work/target/apt-0.1.0"
+publish_fixture 0.1.0 "$legacy" >/dev/null
+(
+  cd "$legacy"
+  for arch in amd64 arm64; do
+    git mv "schematron_0.1.0_$arch.deb" "schematron-cli_0.1.0_$arch.deb"
+  done
+  printf 'old key\n' > schematron-cli.asc
+  git add schematron-cli.asc
+  HOME="$cda_home" GNUPGHOME="$cda_gpg" git commit -qm 'Legacy package names'
+  git push --quiet origin main
+)
+
+# Recreate the signed flat repository used through 0.27.0.
+publish_fixture 0.1.0 "$cda_old" >/dev/null
+(
+  cd "$cda_old"
+  GNUPGHOME="$cda_gpg" "$repo_root/bin/apt-repo" . "$cda_fpr"
+  git add Release Release.gpg InRelease Packages Packages.gz schematron.asc
+  HOME="$cda_home" GNUPGHOME="$cda_gpg" git commit -qm 'Published flat repository'
+  git push --quiet origin main
+)
+
+# A clean but outdated checkout must fast-forward, dropping old filenames.
+publish_fixture 0.2.0 "$legacy" >/dev/null
+cda_check="$tmpdir/cda-check"
+git clone --quiet "file://$cda_remote" "$cda_check"
+cmp "$cda_check/schematron.asc" "$cda_check/schematron-cli.asc" ||
+  fail "cargo-dist-apt did not refresh the legacy key"
+[ "$(grep -c '^Package: ' "$cda_check/Packages")" = 4 ] ||
+  fail "cargo-dist-apt indexed duplicate packages"
+for arch in amd64 arm64; do
+  [ ! -e "$cda_check/schematron-cli_0.1.0_$arch.deb" ] ||
+    fail "cargo-dist-apt retained a duplicate $arch package"
+done
+for expected_deb in \
+  schematron_0.1.0_amd64.deb \
+  schematron_0.1.0_arm64.deb \
+  schematron_0.2.0_amd64.deb \
+  schematron_0.2.0_arm64.deb; do
+  [ -f "$cda_check/$expected_deb" ] || fail "cargo-dist-apt dropped $expected_deb"
+  assert_contains "$(cat "$cda_check/Packages")" "Filename: ./$expected_deb" "cargo-dist-apt Packages $expected_deb"
+done
+assert_contains "$(cat "$cda_check/README.md")" "schematron.sources" "cargo-dist-apt README DEB822"
+assert_contains "$(cat "$cda_check/index.html")" "schematron.sources" "cargo-dist-apt index.html DEB822"
+assert_contains "$(cat "$cda_check/Release")" "Origin: schematron-rust" "cargo-dist-apt Release Origin"
+if [ -n "${CI_APT_TEST_IMAGE:-}" ]; then
+  mkdir "$tmpdir/upgrade" "$tmpdir/upgrade/old" "$tmpdir/upgrade/new"
+  cp "$repo_root/bin/test-apt-upgrade" "$tmpdir/upgrade/"
+  for side in old new; do
+    repo=$cda_old
+    if [ "$side" = new ]; then repo=$cda_check; fi
+    cp "$repo"/InRelease "$repo"/Packages* "$repo"/*.deb "$repo"/schematron.asc "$tmpdir/upgrade/$side/"
+  done
+  COPYFILE_DISABLE=1 tar -C "$tmpdir/upgrade" -cf - . |
+    podman run --rm --pull=never --network=none --user 65534:65534 -i "$CI_APT_TEST_IMAGE" \
+      sh -ec 'cd "$(mktemp -d)"; tar -xf -; sh test-apt-upgrade old new'
+elif command -v apt-get >/dev/null 2>&1; then
+  sh "$repo_root/bin/test-apt-upgrade" "$cda_old" "$cda_check"
+fi
+for arch in amd64 arm64; do
+  file="schematron_0.1.0_$arch.deb"
+  cmp "$cda_old/$file" "$cda_check/$file" || fail "older package changed: $file"
+done
+for release in "$cda_old" "$cda_check"; do
+  grep -E '^(Origin|Label|Suite|Codename|Version):' "$release/Release" | sort >"$release/identity"
+done
+diff -u "$cda_old/identity" "$cda_check/identity" || fail "cargo-dist-apt changed the repository identity"
+cda_keyring="$tmpdir/cda.gpg"
+gpg --batch --yes --dearmor -o "$cda_keyring" "$cda_check/schematron.asc"
+gpgv --keyring "$cda_keyring" "$cda_check/InRelease"
+gpgv --keyring "$cda_keyring" "$cda_check/Release.gpg" "$cda_check/Release"
+
+before=$(git --git-dir="$cda_remote" rev-parse main)
+if MOCK_WRONG_ARCH=1 publish_fixture 0.3.0 "$tmpdir/wrong-arch" >"$tmpdir/arch.log" 2>&1; then
+  fail "cargo-dist-apt accepted an amd64 package for arm64"
+fi
+assert_contains "$(cat "$tmpdir/arch.log")" "Unexpected Debian package architecture" "wrong architecture"
+
+git -C "$cda_check" remote set-url origin "file://$tmpdir/unrelated.git"
+if publish_fixture 0.3.0 "$cda_check" >"$tmpdir/remote.log" 2>&1; then
+  fail "cargo-dist-apt reused a checkout of a different repository"
+fi
+assert_contains "$(cat "$tmpdir/remote.log")" "different remote" "wrong checkout"
+[ "$(git -C "$cda_check" remote get-url origin)" = "file://$tmpdir/unrelated.git" ] ||
+  fail "cargo-dist-apt changed an unrelated remote"
+
+# An ignored local .deb would still be indexed by dpkg-scanpackages.
+printf 'unpublished.deb\n' >> "$legacy/.git/info/exclude"
+cp "$legacy/schematron_0.2.0_arm64.deb" "$legacy/unpublished.deb"
+if publish_fixture 0.3.0 "$legacy" >"$tmpdir/dirty.log" 2>&1; then
+  fail "cargo-dist-apt accepted an ignored package"
+fi
+assert_contains "$(cat "$tmpdir/dirty.log")" "unpublished changes" "dirty staging directory"
+[ ! -e "$legacy/schematron_0.3.0_arm64.deb" ] || fail "dirty checkout was modified"
+[ "$(git --git-dir="$cda_remote" rev-parse main)" = "$before" ] || fail "unexpected publication"

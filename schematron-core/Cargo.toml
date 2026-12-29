@@ -1,10 +1,10 @@
 
 [package]
 name = "schematron-core"
-version = "0.27.0"
+version = "0.28.0"
 edition = "2021"
 autotests = false
-rust-version = "1.98"  # Policy: current stable minus two. See spec/rust-msrv-n-minus-2/index.md.
+rust-version = "1.99"  # Policy: current stable minus two. See spec/rust-msrv-n-minus-2/index.md.
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
 description = "The logic of the schematron crate: XML parser, XPath engine, Schematron compiler, validator, linter and SVRL. Most users want the schematron crate."
 documentation = "https://docs.rs/schematron-core"

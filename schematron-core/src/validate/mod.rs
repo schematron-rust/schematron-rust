@@ -40,4 +40,6 @@ pub use report::{
     ActivePattern, AssertionResult, DiagnosticResult, FiredRule, PropertyResult, Report, ResultKind,
 };
 
+#[doc(hidden)]
+pub use engine::ValidationSnapshot;
 pub(crate) use engine::{validate, validate_streaming};

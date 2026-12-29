@@ -25,6 +25,21 @@ test.describe('SPEC_DOCS matches the crate', () => {
     const listed = SPEC_DOCS.map((doc) => doc.file).sort();
     expect(listed).toEqual(onDisk);
   });
+
+  test('all three strict invoice transcripts match the CLI spec', async ({ page }) => {
+    // The CLI integration test checks this transcript against the actual binary.
+    const spec = readFileSync(`${CRATE_SPEC}/cli/index.md`, 'utf8').replaceAll('\r\n', '\n');
+    const transcript = spec.match(/^```console\n(\$ schematron -s examples\/invoice\.sch [\s\S]*?)\n```/m)?.[1];
+    expect(transcript).toBeDefined();
+    for (const [route, label] of [
+      ['/cli/', 'Example text report'],
+      ['/example/', 'Validate under the strict phase'],
+      ['/reports/', 'Text output']
+    ]) {
+      await page.goto(route);
+      expect(await page.getByLabel(label, { exact: true }).textContent(), route).toBe(transcript);
+    }
+  });
 });
 
 test('the advertised version, MSRV, and license match the crate manifest', () => {

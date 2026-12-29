@@ -44,7 +44,7 @@ cd ../schematron-core                         # the code lives here
 cargo test --all-features                     # unit, integration, corpus, doc tests
 cargo clippy --all-targets --all-features -- -D warnings
 cargo doc --no-deps --all-features            # must be warning-free
-cargo +1.98 test --all-features               # the MSRV boundary
+cargo +1.99 test --all-features               # the MSRV boundary
 ```
 
 The documentation audit, the command and the fake data are tested in the other
@@ -150,10 +150,10 @@ Match the surrounding code. Specifically:
   `spec/` in the same edit, not later.
 - Do not add dependencies without a stated reason, and list each new direct
   one in the [cryptography inventory](../spec/post-quantum-cryptography/inventory.md).
-  The crate currently depends
+  The workspace currently depends
   on `quick-xml`, `thiserror`, `regex` (XPath 2.0's `matches()` and
-  `replace()`), and `rust_decimal` (exact `xs:decimal` and `xs:integer`), plus `serde`/`serde_json` behind the default feature. `clap` belongs to
-  `../schematron-cli/`. The `schematron` crate itself is a thin wrapper:
+  `replace()`), and `rust_decimal` (exact `xs:decimal` and `xs:integer`), plus `serde`/`serde_json` behind the `serde` feature (`default = []` on `schematron`, enabled by default on `schematron-core` and `schematron-cli`). `clap` belongs to
+  `../schematron-cli/` and `regex-syntax` belongs to `../schematron-fake/`. The `schematron` crate itself is a thin wrapper:
   logic goes in `schematron-core`.
 - Do not "fix" XPath 1.0's surprising semantics. Existential node-set
   comparison, NaN-yielding conversions, and the no-exponent number format are

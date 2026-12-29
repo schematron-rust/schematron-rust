@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Table, ScrollArea, Alert, Separator, CallToAction, SectionHeading, TableHead, TableBody, TableRow, TableTH, TableTD } from '@lilydesignsystem/svelte-headless';
   import CodeBlock from '#lib/CodeBlock.svelte';
-  import { REPO, VERSION, specUrl } from '#lib/site.js';
+  import { REPO, VERSION, STRICT_INVOICE, specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -12,12 +12,12 @@
     { flag: '-s, --schema <PATH>', description: 'Schematron schema file. Required.' },
     { flag: '[DOCUMENT]...', description: 'XML documents to validate. "-" reads stdin.' },
     { flag: '-p, --phase <NAME>', description: 'Phase to run. #ALL, #DEFAULT, or a phase id.' },
-    { flag: '-f, --format <FMT>', description: 'text (default), svrl, or json.' },
+    { flag: '-f, --format <FMT>', description: 'text (default), svrl, or json with the serde feature. For svrl and json, supply one document unless using --quiet.' },
     { flag: '-o, --output <PATH>', description: 'Write the report here instead of stdout.' },
     { flag: '--flag <FLAG>', description: 'Report only assertions with this flag. Repeatable. Assertions with no flag are left out.' },
     { flag: '--max-failures <N>', description: 'Stop after N failed assertions. With --flag, only failed assertions carrying one of those flags count. Evaluation is then sequential, so the run stops as early as it can.' },
     { flag: '--parallel', description: 'Evaluate patterns on separate threads. The report is unchanged. Ignored when --max-failures is given.' },
-    { flag: '--stream', description: 'Validate one repeating record at a time, in bounded memory. Refused, naming why, unless the schema and document qualify. Cannot combine with --parallel.' },
+    { flag: '--stream', description: 'Validate one direct child at a time. The report still accumulates findings. Refused with a reason if the schema or document is unsuitable. Cannot combine with --parallel.' },
     { flag: '--svrl-findings-only', description: 'Omit fired-rule events from SVRL.' },
     { flag: '--allow-unknown-query-binding', description: 'Compile an unsupported binding (xpath31 and later) anyway, best effort.' },
     { flag: '--list-phases', description: "Print the schema's phases and exit." },
@@ -31,8 +31,8 @@
   type ExitCode = { code: string; meaning: string };
 
   const EXIT_CODES: ExitCode[] = [
-    { code: '0', meaning: 'Every document valid — no failed assertions; or, with --lint, no lints.' },
-    { code: '1', meaning: 'At least one failed assertion; or, with --lint, at least one lint.' },
+    { code: '0', meaning: 'Every document valid, no issues from --lint or --portability, or fake generated every requested document.' },
+    { code: '1', meaning: 'At least one failed assertion, an issue from --lint or --portability, or fake could not satisfy the schema.' },
     { code: '2', meaning: 'Usage error — bad arguments.' },
     { code: '3', meaning: 'Schema error — the schema could not be compiled.' },
     { code: '4', meaning: 'Document error — an input document could not be parsed.' }
@@ -165,8 +165,9 @@ schematron fake [OPTIONS] --schema <SCHEMA>`}</code></CodeBlock>
       those failed.
     </p>
     <p>
-      With several documents, one that cannot be checked does not stop the run.
-      The exit code is the highest that applies.
+      A document error lets the run continue. An unknown phase stops the
+      run. The highest exit code still applies, including any earlier
+      document error.
     </p>
   </div>
 </section>
@@ -178,10 +179,10 @@ schematron fake [OPTIONS] --schema <SCHEMA>`}</code></CodeBlock>
 
   <p>
     <code>schematron fake</code> writes XML documents that satisfy a schema.
-    Every document it writes has been validated against that schema. It works by
-    trial, so it can fail on a satisfiable schema, especially one that uses
-    <code>matches()</code>, <code>key()</code>, <code>id()</code> or
-    <code>document()</code>; it then says what still fails and writes nothing.
+    It validates each document in the chosen phase before writing it.
+    The search can fail even when a solution exists. In that case it lists
+    the remaining failures and exits with code 1. Files already written by
+    the run remain in place.
   </p>
 
   <CodeBlock label="Generate documents"><code>{`schematron fake -s rules.sch                              # one document
@@ -190,10 +191,20 @@ schematron fake -s rules.sch -n 100 --output-dir fixtures # many
 schematron fake -s rules.sch --seed 7                     # repeat a run exactly`}</code></CodeBlock>
 
   <p>
-    Each run is different: it takes a random seed and prints it on standard
-    error. Give that number to <code>--seed</code> to get the same documents
-    again.
+    Without <code>--seed</code> the command prints a random seed on standard
+    error. To repeat a run, reuse the seed, tool version, schema, phase and
+    output path. Rules that read the clock can give different results later.
   </p>
+
+  <p>
+    In the source checkout, try the
+    <a href={REPO + '/blob/main/schematron/examples/parts.sch'}>parts schema</a>.
+    The generator uses <code>matches()</code> to create a part code and
+    <code>key()</code> to copy that code into an order line. Run this from
+    the repository root to check the generated XML with the same schema.
+  </p>
+  <CodeBlock label="Generate and validate an order from source"><code>{`cargo run -p schematron-cli -- fake -s schematron/examples/parts.sch --seed 7 |
+  cargo run -p schematron-cli -- -s schematron/examples/parts.sch -`}</code></CodeBlock>
 </section>
 
 <section class="section prose">
@@ -202,18 +213,11 @@ schematron fake -s rules.sch --seed 7                     # repeat a run exactly
   <p>
     The first column is the finding's <code>@flag</code> when the schema sets
     one, and otherwise <code>error</code> for a failed assertion or
-    <code>report</code> for a successful report.
+    <code>report</code> for a successful report. Run this example from the
+    <code>schematron/</code> directory of a clone.
   </p>
 
-  <CodeBlock label="Example text report"><code>{`examples/invoice-bad.xml:
-  error    /invoice[1]
-           An invoice must have an id.
-  error    /invoice[1]/line[1]
-           Quantity must be positive, but is -2.
-           - Quantity is the number of units ordered. It must be a positive number.
-  warning  /invoice[1]
-           Total is 99.00 but the lines plus tax come to 18.
-  3 findings: 3 failed asserts, 0 reports`}</code></CodeBlock>
+  <CodeBlock label="Example text report"><code>{STRICT_INVOICE}</code></CodeBlock>
 
   <p>
     Lines beginning <code>-</code> are diagnostics. <code>--verbose</code> adds

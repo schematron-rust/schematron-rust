@@ -1,0 +1,52 @@
+#!/bin/sh
+# Exercise an existing client's signed index refresh. Both releases must
+# appear at one URL, with the original key and the same cached lists.
+set -eu
+
+old=$1
+new=$2
+client=$(mktemp -d)
+trap 'rm -rf "$client"' EXIT
+mkdir -p "$client/repo" "$client/lists/partial" "$client/cache/archives/partial" "$client/empty"
+cp "$old/schematron.asc" "$client/key.asc"
+cat >"$client/repo.sources" <<EOF
+Types: deb
+URIs: file:$client/repo
+Suites: ./
+Signed-By: $client/key.asc
+EOF
+# Do not read the host's sources, apt.conf hooks or package state.
+export APT_CONFIG="$client/apt.conf"
+cat >"$APT_CONFIG" <<EOF
+Dir::Etc::parts "$client/empty";
+Dir::Etc::main "/dev/null";
+Dir::Etc::sourcelist "$client/repo.sources";
+Dir::Etc::sourceparts "$client/empty";
+Dir::State::lists "$client/lists";
+Dir::State::status "$client/status";
+Dir::Cache "$client/cache";
+APT::Update::Error-Mode "any";
+APT::Architecture "amd64";
+APT::Architectures { "amd64"; "arm64"; };
+EOF
+touch "$client/status"
+export LC_ALL=C
+for release in "$old" "$new"; do
+    cp "$release"/InRelease "$release"/Packages* "$release"/*.deb "$client/repo/"
+    apt-get update
+    expected=0.1.0
+    if [ "$release" = "$new" ]; then expected=0.2.0; fi
+    for arch in amd64 arm64; do
+        policy=$(apt-cache policy "schematron:$arch")
+        printf '%s\n' "$policy"
+        printf '%s\n' "$policy" | grep -Fqx "  Candidate: $expected"
+    done
+done
+
+for arch in amd64 arm64; do
+    for version in 0.1.0 0.2.0; do
+        (cd "$client" && apt-get download "schematron:$arch=$version")
+        file="schematron_${version}_$arch.deb"
+        cmp "$client/$file" "$new/$file"
+    done
+done

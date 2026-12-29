@@ -139,6 +139,28 @@ fn fake_reports_usage_schema_and_unsatisfiable_errors() {
 }
 
 #[test]
+fn fake_checks_the_phase_even_when_it_cannot_infer_an_element_name() {
+    let dir = scratch("wildcard");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("wildcard.sch");
+    std::fs::write(
+        &path,
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+             <pattern><rule context="*"><assert test="true()">ok</assert></rule></pattern>
+           </schema>"#,
+    )
+    .unwrap();
+    let schema = path.to_str().unwrap();
+    let wildcard = run(&["fake", "-s", schema]);
+    assert_eq!(wildcard.status.code(), Some(1), "{wildcard:?}");
+    let missing = run(&["fake", "-s", schema, "-p", "missing"]);
+    assert_eq!(missing.status.code(), Some(3), "{missing:?}");
+    assert_contains!(String::from_utf8_lossy(&missing.stderr), "unknown phase");
+    assert!(missing.stdout.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_rule_that_matched_nothing_is_named_on_standard_error() {
     let dir = scratch("unfired");
     std::fs::create_dir_all(&dir).unwrap();

@@ -7,7 +7,8 @@ export CI_LOCAL_IN_SELF_TEST=1
 
 # Run from a git hook, GIT_DIR and friends would aim the temp repositories
 # below at the real one.
-unset $(git rev-parse --local-env-vars)
+local_git_vars=$(git rev-parse --local-env-vars)
+for variable in $local_git_vars; do unset "$variable"; done
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
@@ -42,6 +43,10 @@ assert_contains "$out_site" "site=true" "site-only site"
 
 out_rust=$(printf 'schematron-core/src/lib.rs\nrust-toolchain.toml\n' | "$repo_root/bin/ci-changes" --stdin --format=env)
 assert_contains "$out_rust" "rust=true" "rust changes"
+for path in Cargo.toml Cargo.lock .config/nextest.toml .cargo/mutants.toml; do
+  scope=$(printf '%s\n' "$path" | "$repo_root/bin/ci-changes" --stdin --format=env)
+  assert_contains "$scope" "rust=true" "$path workspace change"
+done
 
 out_scripts_ci=$(printf 'bin/ci-local\nMakefile\n.githooks/pre-push\n.github/workflows/ci.yml\nContainerfile\n.containerignore\ndist-workspace.toml\n' | "$repo_root/bin/ci-changes" --stdin --format=env)
 assert_contains "$out_scripts_ci" "scripts=true" "scripts changes"
@@ -104,7 +109,11 @@ cat > "$docs_fake_bin/cargo" <<EOF
 echo "cargo \$*" >> "$cargo_log"
 exit 99
 EOF
-chmod +x "$docs_fake_bin/cargo"
+# dist plan runs cargo metadata even when no Rust build was requested.
+printf '#!/bin/sh\nexec cargo metadata\n' > "$docs_fake_bin/dist"
+chmod +x "$docs_fake_bin/cargo" "$docs_fake_bin/dist"
+mkdir -p "$docs_repo/schematron-cli"
+touch "$docs_repo/dist-workspace.toml" "$docs_repo/schematron-cli/Cargo.toml"
 
 (
   cd "$docs_repo"
@@ -113,7 +122,7 @@ chmod +x "$docs_fake_bin/cargo"
   git config user.email "test@example.invalid"
   git config user.name "CI Test"
   git config commit.gpgsign false
-  git add README.md spec/index.md spec/sample/index.md bin/ci-changes bin/ci-local
+  git add README.md spec/index.md spec/sample/index.md bin/ci-changes bin/ci-local dist-workspace.toml schematron-cli/Cargo.toml
   git commit -q -m "initial"
 
   printf '\nUpdated docs.\n' >> README.md
@@ -123,6 +132,20 @@ if [ -s "$cargo_log" ]; then
   fail "docs-only --changed invoked cargo unexpectedly: $(cat "$cargo_log")"
 fi
 assert_contains "$(cat "$tmpdir/docs-changed.out")" "0 Cargo invocations" "docs-only skip message"
+
+if command -v ruby >/dev/null 2>&1; then
+  (
+    cd "$docs_repo"
+    mkdir -p .github/workflows
+    printf 'run: |\n  cat <<SOURCES\nTypes: deb\nSOURCES\n' > .github/workflows/apt.yml
+    if PATH="$docs_fake_bin:$PATH" ./bin/ci-local --changed > "$tmpdir/yaml.out" 2>&1; then
+      fail "accepted an APT heredoc outside its YAML block"
+    fi
+    assert_contains "$(cat "$tmpdir/yaml.out")" "apt.yml" "workflow syntax error"
+    printf 'run: |\n  cat <<SOURCES\n  Types: deb\n  SOURCES\n' > .github/workflows/apt.yml
+    PATH="$docs_fake_bin:$PATH" ./bin/ci-local --changed >/dev/null
+  )
+fi
 
 # Also verify --base REF classification works on committed changes.
 (
@@ -144,6 +167,41 @@ assert_contains "$(cat "$tmpdir/docs-changed.out")" "0 Cargo invocations" "docs-
     fail "expected a script syntax error to fail ci-local"
   fi
   rm bin/test-benchmarks
+
+  # Git quotes a whole path for non-ASCII bytes or a tab. Exercise the
+  # actual Git output in both untracked and committed changes.
+  git config core.quotePath true
+  mkdir -p schematron-rust.github.io
+  site_path="schematron-rust.github.io/café.ts"
+  doc_path=$(printf 'notes\tdraft.md')
+  touch "$site_path" "$doc_path"
+  quoted=$(./bin/ci-local --changed --list)
+  assert_contains "$quoted" "docs=true site=true" "quoted paths"
+  assert_contains "$quoted" "site check (pnpm check)" "quoted site change"
+  assert_contains "$quoted" "0 Cargo invocations" "quoted docs and site changes"
+  git add -- "$site_path" "$doc_path"
+  git commit -q -m "quoted paths"
+  quoted=$(./bin/ci-changes --base HEAD~1 --format=human)
+  assert_contains "$quoted" "docs=true site=true" "committed quoted paths"
+  assert_contains "$quoted" "other=false" "committed quoted paths"
+
+  # Failures while collecting paths must reach ci-local, even if Git
+  # has already printed paths or the comparison base is valid.
+  printf 'short\n' > "$tmpdir/bad-index"
+  if GIT_INDEX_FILE="$tmpdir/bad-index" ./bin/ci-local --changed --list > "$tmpdir/bad-index.out" 2>&1; then
+    fail "expected an unreadable Git index to stop --changed"
+  fi
+  real_git=$(command -v git)
+  cat > "$docs_fake_bin/git" <<'EOF'
+#!/bin/sh
+if [ "$1" = ls-files ]; then exit 42; fi
+exec "$REAL_GIT" "$@"
+EOF
+  chmod +x "$docs_fake_bin/git"
+  if REAL_GIT="$real_git" PATH="$docs_fake_bin:$PATH" ./bin/ci-changes --base HEAD~1 > "$tmpdir/partial"; then
+    fail "expected a failed untracked file listing to stop --base"
+  fi
+  [ ! -s "$tmpdir/partial" ] || fail "reported a partial change set"
 )
 
 echo "[4/7] Testing kache/wrapper clean-room sanitization..."
@@ -194,6 +252,18 @@ if [ "$last_env" != "RUSTC_WRAPPER=kache|RUNNER=kache test-runner" ]; then
   fail "expected CI_KEEP_CACHE=1 to preserve wrappers, got: $last_env"
 fi
 
+# The benchmark target glob belongs to Cargo. The baseline name must
+# survive as one argument to Criterion even if it contains spaces.
+cat > "$kache_fake_bin/cargo" <<'EOF'
+#!/bin/sh
+printf '<%s>' "$@"
+EOF
+for option in --save-baseline --baseline; do
+  args=$(PATH="$kache_fake_bin:$PATH" "$repo_root/bin/test-benchmarks" "$option" "release candidate")
+  [ "$args" = "<bench><--locked><--bench><*><--><$option><release candidate>" ] ||
+    fail "unexpected benchmark arguments: $args"
+done
+
 echo "[5/7] Testing 3-mirror .githooks/pre-push stamp deduplication..."
 hook_repo="$tmpdir/hook-repo"
 mkdir -p "$hook_repo/bin" "$hook_repo/.githooks"
@@ -206,10 +276,19 @@ cat > "$hook_repo/bin/ci-local" <<EOF
 #!/bin/sh
 echo "\$*" >> "$hook_calls"
 EOF
+cat >> "$hook_repo/bin/ci-local" <<'EOF'
+case "${HOOK_FIXTURE:-}" in
+  fail) exit 42 ;;
+  dirty) touch generated.rs ;;
+  move) git commit -q --allow-empty -m "advance HEAD during CI" ;;
+esac
+EOF
 chmod +x "$hook_repo/bin/ci-local"
 
 (
   cd "$hook_repo"
+  # A real push can invoke this suite with its own hook settings.
+  unset CI_PRE_PUSH_MODE CI_PRE_PUSH_NO_CACHE CI_PRE_PUSH_DRY_RUN HOOK_FIXTURE
   git init -q
   git config user.email "test@example.invalid"
   git config user.name "CI Test"
@@ -258,7 +337,11 @@ EOF
 
   zero=0000000000000000000000000000000000000000
   push() {
-    printf '%s\n' "$1" | ./.githooks/pre-push origin mirror >/dev/null 2>&1
+    # macOS sh retains assignments before a function call. Pass them
+    # directly to the hook so each simulated push starts independently.
+    line=$1
+    shift
+    printf '%s\n' "$line" | env "$@" ./.githooks/pre-push origin mirror >/dev/null 2>&1
   }
   calls() {
     wc -l < "$hook_calls" | tr -d ' '
@@ -267,13 +350,46 @@ EOF
   # mode=changed compares with what the remote has, not with the clean tree.
   git commit -q --allow-empty -m "second"
   next_sha=$(git rev-parse HEAD)
-  CI_PRE_PUSH_MODE=changed push "refs/heads/main $next_sha refs/heads/main $head_sha"
+  push "refs/heads/main $next_sha refs/heads/main $head_sha" CI_PRE_PUSH_MODE=changed
   last_args=$(tail -n 1 "$hook_calls")
   [ "$last_args" = "--changed $head_sha" ] || fail "expected a --changed base, got '$last_args'"
   # With nothing to compare against, it falls back to the smoke gate.
-  CI_PRE_PUSH_MODE=changed push "refs/heads/new $next_sha refs/heads/new $zero"
+  push "refs/heads/new $next_sha refs/heads/new $zero" CI_PRE_PUSH_MODE=changed
   last_args=$(tail -n 1 "$hook_calls")
   [ "$last_args" = "--smoke" ] || fail "expected --smoke without a base, got '$last_args'"
+
+  # Only a new ref uses origin/main. A stale tracking branch at HEAD
+  # would otherwise turn a missing remote object into an empty diff.
+  git update-ref refs/remotes/origin/main "$head_sha"
+  push "refs/heads/new $next_sha refs/heads/new $zero" CI_PRE_PUSH_MODE=changed
+  [ "$(tail -n 1 "$hook_calls")" = "--changed $head_sha" ] || fail "new ref lost its merge base"
+  git update-ref refs/remotes/origin/main "$next_sha"
+  missing=$(printf 'missing commit' | git hash-object --stdin)
+  push "refs/heads/main $next_sha refs/heads/main $missing" CI_PRE_PUSH_MODE=changed
+  [ "$(tail -n 1 "$hook_calls")" = "--smoke" ] || fail "missing remote commit used origin/main"
+
+  stamp=.git/ci-local-pre-push.stamp
+  next_line="refs/heads/main $next_sha refs/heads/main $head_sha"
+  saved=$(cat "$stamp")
+  push "$next_line" CI_PRE_PUSH_NO_CACHE=1 CI_PRE_PUSH_DRY_RUN=1
+  [ "$(cat "$stamp")" = "$saved" ] || fail "dry run changed the stamp"
+  if push "$next_line" CI_PRE_PUSH_NO_CACHE=1 HOOK_FIXTURE=fail; then
+    fail "hook ignored a failed forced check"
+  fi
+  before=$(calls)
+  push "$next_line"
+  [ "$(calls)" -eq "$((before + 1))" ] || fail "reused a pass after a failed forced check"
+
+  git config status.showUntrackedFiles no
+  touch generated.rs
+  before=$(calls)
+  push "$next_line"
+  [ "$(calls)" -eq "$((before + 1))" ] || fail "ignored a hidden untracked file"
+  rm generated.rs
+  push "$next_line" CI_PRE_PUSH_NO_CACHE=1 HOOK_FIXTURE=dirty
+  [ ! -f "$stamp" ] || fail "recorded a pass despite an edit during CI"
+  rm generated.rs
+  git config --unset status.showUntrackedFiles
 
   # Deleting a ref checks nothing.
   before=$(calls)
@@ -288,6 +404,9 @@ EOF
   [ ! -f .git/ci-local-pre-push.stamp ] || fail "expected no stamp for an untested commit"
   git checkout -q README.md
 
+  push "$next_line" HOOK_FIXTURE=move
+  [ ! -f "$stamp" ] || fail "recorded a pass after HEAD moved during CI"
+
   # As git runs a hook in a linked worktree, GIT_DIR points at the repository;
   # ci-local must not inherit it.
   printf '#!/bin/sh\necho "${GIT_DIR:-unset}" >> "%s"\n' "$hook_calls" > bin/ci-local
@@ -298,81 +417,48 @@ EOF
 )
 
 echo "[6/7] Testing bin/check-release..."
-release_repo="$tmpdir/release-repo"
-release_fake_bin="$tmpdir/release-fake-bin"
-mkdir -p "$release_repo" "$release_fake_bin"
+sh "$repo_root/bin/test-release"
 
-# Answers with the next line of the file, and keeps repeating the last one.
-gh_answers="$tmpdir/gh-answers"
-gh_calls="$tmpdir/gh-calls.log"
-cat > "$release_fake_bin/gh" <<EOF
-#!/bin/sh
-echo "\$*" >> "$gh_calls"
-head -n 1 "$gh_answers"
-if [ "\$(wc -l < "$gh_answers")" -gt 1 ]; then
-  sed 1d "$gh_answers" > "$gh_answers.rest" && mv "$gh_answers.rest" "$gh_answers"
-fi
-EOF
-chmod +x "$release_fake_bin/gh"
+# Minimal executable headers for both package generators.
+unix_dir="$tmpdir/unix"
+mkdir -p "$unix_dir"
+python3 - "$unix_dir" <<'PY'
+from pathlib import Path
+import struct
+import sys
 
-(
-  cd "$release_repo"
-  git init -q
-  git config user.email "test@example.invalid"
-  git config user.name "CI Test"
-  git config commit.gpgsign false
-  git config tag.gpgsign false
-  for crate in schematron-core schematron-fake schematron-cli schematron; do
-    mkdir "$crate"
-    printf '[package]\nname = "%s"\nversion = "1.2.3"\n\n[dependencies]\nother = { version = "9" }\n' "$crate" > "$crate/Cargo.toml"
-  done
-  git add schematron*/Cargo.toml
-  git commit -q -m "1.2.3"
-  released=$(git rev-parse HEAD)
+root = Path(sys.argv[1])
 
-  # check EXPECTED_STATUS EXPECTED_TEXT ANSWERS ARGUMENT...
-  check() {
-    expected=$1 text=$2
-    printf "$3" > "$gh_answers"
-    shift 3
-    status=0
-    out=$(CHECK_RELEASE_WAIT=0 PATH="$release_fake_bin:$PATH" "$repo_root/bin/check-release" "$@" 2>&1) || status=$?
-    [ "$status" = "$expected" ] || fail "check-release $*: expected status $expected, got $status: $out"
-    assert_contains "$out" "$text" "check-release $*"
-  }
-  passed='completed success url\n'
+def elf(machine, segment=1):
+    data = bytearray(120)
+    data[:7] = bytes.fromhex("7f454c46 02 01 01")
+    struct.pack_into("<HHI", data, 16, 2, machine, 1)
+    struct.pack_into("<Q", data, 32, 64)  # program header offset
+    struct.pack_into("<HHH", data, 52, 64, 56, 1)
+    struct.pack_into("<I", data, 64, segment)
+    struct.pack_into("<Q", data, 96, len(data))
+    return data
 
-  check 0 "$released may be released as v1.2.3" "$passed" v1.2.3
-  assert_contains "$(tail -n 1 "$gh_calls")" "head_sha=$released -f branch=main -f event=push" "check-release query"
-  check 0 "waiting for CI" "queued null url\nin_progress null url\n$passed" v1.2.3
-  check 1 "CI did not pass" 'completed failure url\n' v1.2.3
-  check 1 "CI did not pass" 'in_progress null url\ncompleted cancelled url\n' v1.2.3
-  check 1 "still running after an hour" 'queued null url\n' v1.2.3
-  check 1 "no CI run on main" '\n' v1.2.3
-  check 1 "schematron-core is version '1.2.3', not 1.2.4" "$passed" v1.2.4
-  check 1 "not a version tag" "$passed" 1.2.3
-  check 1 "not a version tag" "$passed" 'v1.2.3;id'
-  check 1 "no such commit" "$passed" v1.2.3 no-such-commit
-  check 2 "usage" "$passed"
+def macho(cpu):
+    # MH_MAGIC_64, CPU, subtype, MH_EXECUTE, one load command.
+    return struct.pack("<10I", 0xfeedfacf, cpu, 0, 2, 1, 24, 0, 0, 0x1b, 24) + bytes(16)
 
-  # The tag's commit is checked, not the one checked out, and it cannot move.
-  git tag v1.2.3
-  sed 's/1\.2\.3/1.2.4/' schematron-cli/Cargo.toml > new && mv new schematron-cli/Cargo.toml
-  git commit -q -am "one crate only"
-  check 0 "$released may be released as v1.2.3" "$passed" v1.2.3
-  check 1 "already the tag of $released" "$passed" v1.2.3 HEAD
-  check 1 "schematron-core is version '1.2.3'" "$passed" v1.2.4
-)
+(root / "aarch64-apple-darwin").write_bytes(macho(0x100000c))
+(root / "x86_64-apple-darwin").write_bytes(macho(0x1000007))
+(root / "aarch64-unknown-linux-musl").write_bytes(elf(183))
+(root / "x86_64-unknown-linux-musl").write_bytes(elf(62))
+(root / "interp.elf").write_bytes(elf(62, 3))
+PY
+for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
+  cp "$unix_dir/$target" "$unix_dir/schematron"
+  tar -C "$unix_dir" -czf "$unix_dir/schematron-1.2.3-$target.tar.gz" schematron
+done
 
 # bin/homebrew-formula, with stand-ins for the released archives
 (
   brew_dir="$tmpdir/homebrew"
   mkdir -p "$brew_dir/dist" "$brew_dir/broken"
-  targets="aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl"
-  for target in $targets; do
-    printf 'stand-in for %s' "$target" > "$brew_dir/schematron"
-    tar -C "$brew_dir" -czf "$brew_dir/dist/schematron-1.2.3-$target.tar.gz" schematron
-  done
+  cp "$unix_dir"/*.tar.gz "$brew_dir/dist/"
   "$repo_root/bin/homebrew-formula" v1.2.3 "$brew_dir/bottles" "$brew_dir/dist" > "$brew_dir/schematron.rb"
   formula=$(cat "$brew_dir/schematron.rb")
   assert_contains "$formula" 'version "1.2.3"' "formula version"
@@ -389,7 +475,11 @@ chmod +x "$release_fake_bin/gh"
     bottle="$brew_dir/bottles/schematron-1.2.3.$tag.bottle.tar.gz"
     sum=$(shasum -a 256 "$bottle" | cut -d ' ' -f 1)
     assert_contains "$(grep " $tag: " "$brew_dir/schematron.rb")" "\"$sum\"" "bottle $tag"
-    [ "$(tar -xzOf "$bottle" schematron/1.2.3/bin/schematron)" = "stand-in for $target" ] ||
+    mkdir "$brew_dir/$tag"
+    tar -xzf "$bottle" -C "$brew_dir/$tag" schematron/1.2.3/bin/schematron
+    installed="$brew_dir/$tag/schematron/1.2.3/bin/schematron"
+    [ -x "$installed" ] || fail "command in the $tag bottle is not executable"
+    cmp "$installed" "$unix_dir/$target" ||
       fail "wrong binary in the $tag bottle"
     assert_contains "$(tar -xzOf "$bottle" schematron/1.2.3/.brew/schematron.rb)" 'version "1.2.3"' "formula in the $tag bottle"
     if tar -tzf "$bottle" | grep -q '/\._'; then fail "macOS metadata in the $tag bottle"; fi
@@ -410,6 +500,22 @@ chmod +x "$release_fake_bin/gh"
   }
   refuse 2 v1.2.3
   refuse 2 v1.2.3 "$brew_dir/bottles" "$brew_dir/dist"
+
+  # A mistake in the last input must not leave three bottles behind.
+  for platform in apple-darwin unknown-linux-musl; do
+    archive="schematron-1.2.3-x86_64-$platform.tar.gz"
+    cp "$unix_dir/schematron-1.2.3-aarch64-$platform.tar.gz" "$brew_dir/dist/$archive"
+    refuse 1 v1.2.3 "$brew_dir/mismatch" "$brew_dir/dist"
+    [ ! -e "$brew_dir/mismatch" ] || fail "created bottles for mismatched $platform archives"
+    cp "$unix_dir/$archive" "$brew_dir/dist/"
+  done
+
+  for target in aarch64-apple-darwin x86_64-unknown-linux-musl; do
+    head -c 40 "$unix_dir/$target" > "$brew_dir/truncated"
+    if python3 "$repo_root/bin/check-unix-binary" "$target" "$brew_dir/truncated" 2>/dev/null; then
+      fail "accepted a truncated $target header"
+    fi
+  done
   printf '#!/bin/sh\nexit 1\n' > "$brew_dir/broken/shasum"
   chmod +x "$brew_dir/broken/shasum"
   PATH="$brew_dir/broken:$PATH" refuse 1 v1.2.3 "$brew_dir/other" "$brew_dir/dist"
@@ -419,38 +525,8 @@ chmod +x "$release_fake_bin/gh"
 if command -v dpkg-deb >/dev/null 2>&1; then
   deb_dir="$tmpdir/deb"
   mkdir -p "$deb_dir/dist" "$deb_dir/bad-arch/dist" "$deb_dir/interp/dist" "$deb_dir/empty"
-  python3 - "$deb_dir" <<'PY'
-import pathlib, struct, sys
-
-root = pathlib.Path(sys.argv[1])
-
-def make_elf(machine: int, interp: bool = False) -> bytes:
-    header = bytearray(64)
-    header[:4] = b"\x7fELF"
-    header[4] = 2  # ELFCLASS64
-    header[5] = 1  # ELFDATA2LSB
-    header[6] = 1  # EV_CURRENT
-    struct.pack_into("<H", header, 16, 2)        # ET_EXEC
-    struct.pack_into("<H", header, 18, machine)
-    struct.pack_into("<I", header, 20, 1)        # EV_CURRENT
-    struct.pack_into("<H", header, 52, 64)       # e_ehsize
-    if interp:
-        struct.pack_into("<Q", header, 32, 64)   # e_phoff
-        struct.pack_into("<H", header, 54, 56)   # e_phentsize
-        struct.pack_into("<H", header, 56, 1)    # e_phnum
-        ph = bytearray(56)
-        struct.pack_into("<I", ph, 0, 3)         # PT_INTERP
-        return bytes(header + ph)
-    return bytes(header)
-
-(root / "amd64.elf").write_bytes(make_elf(62))
-(root / "arm64.elf").write_bytes(make_elf(183))
-(root / "interp.elf").write_bytes(make_elf(62, interp=True))
-PY
-  for pair in x86_64-unknown-linux-musl:amd64.elf aarch64-unknown-linux-musl:arm64.elf; do
-    target=${pair%%:*} file=${pair##*:}
-    cp "$deb_dir/$file" "$deb_dir/schematron"
-    tar -C "$deb_dir" -czf "$deb_dir/dist/schematron-1.2.3-$target.tar.gz" schematron
+  for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+    cp "$unix_dir/schematron-1.2.3-$target.tar.gz" "$deb_dir/dist/"
   done
 
   "$repo_root/bin/build-deb" v1.2.3 "$deb_dir/repo" "$deb_dir/dist"
@@ -497,12 +573,12 @@ PY
   refuse_deb 2 v1.2.3
   refuse_deb 2 1.2.3 "$deb_dir/out" "$deb_dir/dist"
 
-  cp "$deb_dir/arm64.elf" "$deb_dir/schematron"
+  cp "$unix_dir/aarch64-unknown-linux-musl" "$deb_dir/schematron"
   tar -C "$deb_dir" -czf "$deb_dir/bad-arch/dist/schematron-1.2.3-x86_64-unknown-linux-musl.tar.gz" schematron
   cp "$deb_dir/dist/schematron-1.2.3-aarch64-unknown-linux-musl.tar.gz" "$deb_dir/bad-arch/dist/"
   refuse_deb 1 v1.2.3 "$deb_dir/bad-arch/out" "$deb_dir/bad-arch/dist"
 
-  cp "$deb_dir/interp.elf" "$deb_dir/schematron"
+  cp "$unix_dir/interp.elf" "$deb_dir/schematron"
   tar -C "$deb_dir" -czf "$deb_dir/interp/dist/schematron-1.2.3-x86_64-unknown-linux-musl.tar.gz" schematron
   cp "$deb_dir/dist/schematron-1.2.3-aarch64-unknown-linux-musl.tar.gz" "$deb_dir/interp/dist/"
   refuse_deb 1 v1.2.3 "$deb_dir/interp/out" "$deb_dir/interp/dist"
@@ -634,14 +710,78 @@ assert_contains "$out_err" "mock save to $fresh/" "fresh bundle destination"
 [ -d "$fresh" ] || fail "bundle directory was not created"
 
 python3 "$repo_root/bin/check-crate-settings"
+# A stale minimum can still resolve against the workspace path and pass
+# every build while letting a consumer select the previous patch.
+settings="$tmpdir/manifest-fixture"
+mkdir -p "$settings/bin"
+cp "$repo_root/bin/check-crate-settings" "$settings/bin/"
+cp "$repo_root/Cargo.toml" "$settings/"
+for crate in schematron schematron-core schematron-cli schematron-fake; do
+  mkdir "$settings/$crate"
+  cp "$repo_root/$crate/Cargo.toml" "$settings/$crate/"
+done
+sed '/^schematron-fake = /s/version = "[^"]*"/version = "0.0.0"/' \
+  "$repo_root/schematron/Cargo.toml" > "$settings/schematron/Cargo.toml"
+if python3 "$settings/bin/check-crate-settings" >"$settings/result" 2>&1; then
+  fail "workspace check allowed a stale optional dependency"
+fi
+assert_contains "$(cat "$settings/result")" "schematron-fake" "stale dependency diagnostic"
+python3 -B - "$repo_root/bin" "$tmpdir" <<'PY'
+from pathlib import Path
+import runpy
+import sys
+import unittest
+
+sys.path.insert(0, sys.argv[1])
+reexports_only = runpy.run_path(sys.argv[1] + "/test-coverage")["reexports_only"]
+source = Path(sys.argv[2]) / "wrapper"
+source.mkdir()
+lib = source / "lib.rs"
+exports = "pub use schematron_core::*;\n"
+lib.write_text(exports)
+if not reexports_only(source):
+    sys.exit("coverage rejected a pure re-export")
+lib.write_text(exports + "pub fn unmeasured() {}\n")
+if reexports_only(source):
+    sys.exit("coverage ignored an executable wrapper function")
+lib.write_text(exports)
+(source / "main.rs").write_text("fn main() {}\n")
+if reexports_only(source):
+    sys.exit("coverage ignored a wrapper binary")
+
+# Cargo's file list and archive can agree on the same accidental omission.
+packages = runpy.run_path(sys.argv[1] + "/test-packaged-features")
+check_files = packages["check_wrapper_files"]
+check_features = packages["check_features"]
+case = unittest.TestCase()
+files = {"spec/streaming/index.md", "examples/parts.sch", "examples/main.rs", "examples/input.xml"}
+for name in files:
+    (source / name).parent.mkdir(parents=True, exist_ok=True)
+    (source / name).touch()
+check_files(source, files)
+for name in files:
+    with case.assertRaisesRegex(SystemExit, name):
+        check_files(source, files - {name})
+
+default = {"schematron": {"default"}, "schematron_core": set()}
+check_features("", default)
+with case.assertRaisesRegex(SystemExit, "serde"):
+    check_features("", {**default, "schematron_core": {"serde"}})
+with case.assertRaisesRegex(SystemExit, "schematron_cli"):
+    check_features("", {**default, "schematron_cli": set()})
+cli = {**default, "schematron": {"cli"}, "schematron_cli": set(), "clap": set()}
+with case.assertRaisesRegex(SystemExit, "schematron_fake"):
+    check_features("cli", cli)
+check_features("cli", {**cli, "schematron_fake": set()})
+PY
 python3 -B "$repo_root/bin/test-container"
 
-if command -v dist >/dev/null 2>&1; then
+if [ "${1:-}" != --no-cargo ] && command -v dist >/dev/null 2>&1; then
   (cd "$repo_root" && dist plan --output-format=json) > "$tmpdir/dist-plan.json"
-  python3 - "$tmpdir/dist-plan.json" <<'PY'
-import json, pathlib, sys
-plan = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-artifacts = plan.get("artifacts", {})
+fi
+python3 - "$repo_root/dist-workspace.toml" "$tmpdir/dist-plan.json" <<'PY'
+import json, pathlib, sys, tomllib
+config = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))["dist"]
 expected_targets = {
     "aarch64-apple-darwin",
     "aarch64-pc-windows-msvc",
@@ -652,6 +792,14 @@ expected_targets = {
     "x86_64-unknown-linux-gnu",
     "x86_64-unknown-linux-musl",
 }
+if not expected_targets.issubset(config["targets"]):
+    sys.exit("dist configuration is missing release targets")
+if not {"shell", "powershell"}.issubset(config["installers"]):
+    sys.exit("dist configuration is missing release installers")
+plan = pathlib.Path(sys.argv[2])
+if not plan.exists():
+    sys.exit(0)
+artifacts = json.loads(plan.read_text(encoding="utf-8")).get("artifacts", {})
 found_targets = set()
 for name, art in artifacts.items():
     if art.get("kind") == "executable-zip":
@@ -663,177 +811,10 @@ for installer in ("schematron-cli-installer.sh", "schematron-cli-installer.ps1")
     if installer not in artifacts:
         sys.exit(f"dist plan missing installer: {installer}")
 PY
-fi
 
 # bin/cargo-dist-apt CLI, preflight, and multi-version publish flow
 if command -v dpkg-scanpackages >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v gpg >/dev/null 2>&1; then
-  help_out=$("$repo_root/bin/cargo-dist-apt" --help)
-  assert_contains "$help_out" "--gpg-key-id" "cargo-dist-apt help --gpg-key-id"
-  assert_contains "$help_out" "APT_DIR" "cargo-dist-apt help APT_DIR"
-
-  refuse_cda() {
-    expected=$1
-    shift
-    status=0
-    "$repo_root/bin/cargo-dist-apt" "$@" > /dev/null 2>&1 || status=$?
-    [ "$status" = "$expected" ] || fail "cargo-dist-apt $*: expected status $expected, got $status"
-  }
-  refuse_cda 1 --unknown
-  refuse_cda 1 --gpg-key-id=
-  refuse_cda 1 extra-arg
-
-  cda_gpg=$(mktemp -d /tmp/schematron-cda-gpg.XXXXXX)
-  cda_empty_gpg=$(mktemp -d /tmp/schematron-cda-empty.XXXXXX)
-  cda_verify=$(mktemp -d /tmp/schematron-cda-ver.XXXXXX)
-  cda_home="$tmpdir/cda-home"
-  cda_work="$tmpdir/cda-work"
-  cda_bin="$tmpdir/cda-bin"
-  cda_remote="$tmpdir/cda-remote.git"
-  mkdir -p "$cda_home" "$cda_work/schematron-cli" "$cda_bin"
-  chmod 700 "$cda_gpg" "$cda_empty_gpg" "$cda_verify"
-  trap 'GNUPGHOME="$cda_gpg" gpgconf --kill gpg-agent >/dev/null 2>&1 || true; GNUPGHOME="$cda_empty_gpg" gpgconf --kill gpg-agent >/dev/null 2>&1 || true; GNUPGHOME="$cda_verify" gpgconf --kill gpg-agent >/dev/null 2>&1 || true; rm -rf "$cda_gpg" "$cda_empty_gpg" "$cda_verify" "$tmpdir"' EXIT HUP INT TERM
-
-  missing_out=$(cd "$repo_root" && GNUPGHOME="$cda_empty_gpg" "$repo_root/bin/cargo-dist-apt" --gpg-key-id DEADBEEF 2>&1) || missing_status=$?
-  [ "${missing_status:-0}" = "69" ] || fail "cargo-dist-apt missing key: expected 69, got ${missing_status:-0}"
-  assert_contains "$missing_out" "Missing dependencies:" "cargo-dist-apt missing key message"
-
-  # Build two real minimal .deb packages per version (0.1.0, then 0.2.0) and
-  # verify multi-version retention, DEB822 docs, Release metadata, and signatures.
-  GNUPGHOME="$cda_gpg" gpg --batch --quiet --pinentry-mode loopback --passphrase '' \
-    --quick-generate-key "CDA Test <cda@example.invalid>" ed25519 sign 1d
-  cda_fpr=$(GNUPGHOME="$cda_gpg" gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/ {print $10; exit}')
-
-  cat > "$cda_home/.gitconfig" <<EOF
-[user]
-	name = CDA Test
-	email = cda@example.invalid
-	signingkey = $cda_fpr
-[commit]
-	gpgsign = true
-[gpg]
-	program = gpg
-EOF
-  cat > "$cda_gpg/gpg.conf" <<EOF
-batch
-pinentry-mode loopback
-passphrase ""
-EOF
-
-  printf '[workspace]\nmembers = ["cargo:."]\n' > "$cda_work/dist-workspace.toml"
-  printf '[workspace]\nmembers = ["schematron-cli"]\n' > "$cda_work/Cargo.toml"
-  printf '[package]\nname = "schematron-cli"\nversion = "0.1.0"\n' > "$cda_work/schematron-cli/Cargo.toml"
-  printf '# lock\n' > "$cda_work/Cargo.lock"
-  git init --bare -b main "$cda_remote" >/dev/null
-
-  cat > "$cda_bin/cargo" <<'EOF'
-#!/bin/sh
-set -eu
-case "${1:-}" in
-  --list)
-    printf '    deb\n    dist\n    zigbuild\n'
-    ;;
-  dist)
-    shift
-    case "${1:-}" in
-      plan)
-        printf '{"releases":[{"app_name":"schematron-cli","app_version":"%s"}]}\n' "$MOCK_VERSION"
-        ;;
-      build)
-        exit 0
-        ;;
-    esac
-    ;;
-  metadata)
-    printf '{"packages":[{"name":"schematron-cli","repository":"https://github.com/schematron-rust/schematron-rust"}]}\n'
-    ;;
-  deb)
-    out=""
-    target=""
-    while [ "$#" -gt 0 ]; do
-      case "$1" in
-        --output) out="$2"; shift 2 ;;
-        --target) target="$2"; shift 2 ;;
-        *) shift ;;
-      esac
-    done
-    case "$target" in
-      x86_64-unknown-linux-gnu) arch="amd64" ;;
-      aarch64-unknown-linux-gnu) arch="arm64" ;;
-      *) exit 1 ;;
-    esac
-    stage=$(mktemp -d /tmp/schematron-cda-deb.XXXXXX)
-    mkdir -p "$stage/DEBIAN" "$stage/usr/bin"
-    printf 'Package: schematron\nVersion: %s\nArchitecture: %s\nMaintainer: CDA Test <cda@example.invalid>\nSection: text\nPriority: optional\nDescription: test package\n' "$MOCK_VERSION" "$arch" > "$stage/DEBIAN/control"
-    printf '#!/bin/sh\necho schematron %s\n' "$MOCK_VERSION" > "$stage/usr/bin/schematron"
-    chmod 755 "$stage/usr/bin/schematron" "$stage/DEBIAN"
-    chmod 644 "$stage/DEBIAN/control"
-    COPYFILE_DISABLE=1 dpkg-deb --root-owner-group -Zxz --build "$stage" "$out" >/dev/null
-    rm -rf "$stage"
-    ;;
-  *)
-    exit 99
-    ;;
-esac
-EOF
-  chmod +x "$cda_bin/cargo"
-  # Also provide a stub rustup so prefer_rustup_toolchain() doesn't shadow cda_bin/cargo.
-  cat > "$cda_bin/rustup" <<EOF
-#!/bin/sh
-if [ "\${1:-}" = "which" ] && [ "\${2:-}" = "cargo" ]; then
-  echo "$cda_bin/cargo"
-  exit 0
-fi
-exit 1
-EOF
-  chmod +x "$cda_bin/rustup"
-  cat > "$cda_bin/rustc" <<'EOF'
-#!/bin/sh
-if [ "${1:-}" = "--print" ] && [ "${2:-}" = "sysroot" ]; then
-  echo "/fake/toolchains/1.100.1"
-  exit 0
-fi
-exit 0
-EOF
-  chmod +x "$cda_bin/rustc"
-  cat > "$cda_bin/zig" <<'EOF'
-#!/bin/sh
-echo "0.17.1"
-EOF
-  chmod +x "$cda_bin/zig"
-
-  for mock_ver in 0.1.0 0.2.0; do
-    mkdir -p "$cda_work/target/apt-$mock_ver"
-    (
-      cd "$cda_work"
-      MOCK_VERSION="$mock_ver" \
-      HOME="$cda_home" \
-      GNUPGHOME="$cda_gpg" \
-      APT_DIR="$cda_work/target/apt-$mock_ver" \
-      REPO_URL="file://$cda_remote" \
-      PAGES_URL="https://schematron-rust.github.io/apt" \
-      PATH="$cda_bin:$PATH" \
-        "$repo_root/bin/cargo-dist-apt" --gpg-key-id "$cda_fpr" >/dev/null
-    )
-  done
-
-  cda_check="$tmpdir/cda-check"
-  git clone --quiet "file://$cda_remote" "$cda_check"
-  for expected_deb in \
-    schematron_0.1.0_amd64.deb \
-    schematron_0.1.0_arm64.deb \
-    schematron_0.2.0_amd64.deb \
-    schematron_0.2.0_arm64.deb; do
-    [ -f "$cda_check/$expected_deb" ] || fail "cargo-dist-apt dropped $expected_deb"
-    assert_contains "$(cat "$cda_check/Packages")" "Filename: ./$expected_deb" "cargo-dist-apt Packages $expected_deb"
-  done
-  assert_contains "$(cat "$cda_check/README.md")" "schematron.sources" "cargo-dist-apt README DEB822"
-  assert_contains "$(cat "$cda_check/index.html")" "schematron.sources" "cargo-dist-apt index.html DEB822"
-  assert_contains "$(cat "$cda_check/Release")" "Origin: schematron-rust" "cargo-dist-apt Release Origin"
-  assert_contains "$(cat "$cda_check/Release")" "Label: schematron-rust" "cargo-dist-apt Release Label"
-  cda_keyring="$tmpdir/cda.gpg"
-  gpg --batch --yes --dearmor -o "$cda_keyring" "$cda_check/schematron.asc"
-  gpgv --keyring "$cda_keyring" "$cda_check/InRelease"
-  gpgv --keyring "$cda_keyring" "$cda_check/Release.gpg" "$cda_check/Release"
+  sh "$repo_root/bin/test-cargo-dist-apt"
 fi
 
 echo "All ci-local self-tests passed."

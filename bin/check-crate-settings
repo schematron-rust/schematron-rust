@@ -1,16 +1,72 @@
 #!/usr/bin/env python3
-"""Detect policy drift between the workspace and its crates."""
+"""Check workspace policy, or just the release versions at a given commit."""
+import argparse
 from pathlib import Path
+import subprocess
 import tomllib
 
 root = Path(__file__).resolve().parents[1]
+crates = ["schematron-core", "schematron-fake", "schematron-cli", "schematron"]
+
+
+def read_manifest(crate, commit):
+    path = f"{crate}/Cargo.toml"
+    try:
+        if commit is not None:
+            # Use the caller's repository even when this script lives elsewhere.
+            data = subprocess.check_output(["git", "show", f"{commit}:{path}"])
+        else:
+            data = (root / path).read_bytes()
+        return tomllib.loads(data.decode("utf-8"))
+    except (subprocess.CalledProcessError, OSError, ValueError) as error:
+        raise SystemExit(f"cannot read {path} in {commit or root}: {error}") from error
+
+
+def dependencies(manifest):
+    for table in (manifest, *manifest.get("target", {}).values()):
+        for section in ("dependencies", "build-dependencies", "dev-dependencies"):
+            for alias, dependency in table.get(section, {}).items():
+                if isinstance(dependency, str):
+                    yield alias, dependency
+                else:
+                    yield dependency.get("package", alias), dependency.get("version")
+
+
+def check_versions(manifests, version):
+    for crate, manifest in manifests.items():
+        package = manifest.get("package", {})
+        if package.get("name") != crate:
+            raise SystemExit(f"{crate}/Cargo.toml: expected package name {crate}")
+        actual = package.get("version")
+        if not isinstance(actual, str) or actual != version:
+            raise SystemExit(f"{crate} is version '{actual}', not {version}")
+
+    # A path dependency can hide a stale requirement until publication.
+    allowed = (version, f"^{version}", f"={version}")
+    for crate, manifest in manifests.items():
+        for name, requirement in dependencies(manifest):
+            if name in manifests and requirement not in allowed:
+                raise SystemExit(f"{crate}: dependency {name} must specify release version {version}")
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--release", nargs=2, metavar=("COMMIT", "VERSION"))
+args = parser.parse_args()
+commit, expected_version = args.release or (None, None)
+manifests = {crate: read_manifest(crate, commit) for crate in crates}
+if expected_version is None:
+    expected_version = manifests["schematron-core"].get("package", {}).get("version")
+check_versions(manifests, expected_version)
+if args.release:
+    # Historical releases can predate the shared workspace and its policies.
+    raise SystemExit(0)
+
 release = tomllib.loads((root / "Cargo.toml").read_text())["profile"]["release"]
 if release.get("overflow-checks") is not True:
     raise SystemExit("Cargo.toml: release overflow checks must stay enabled")
 
 shared = None
-for crate in ["schematron-core", "schematron", "schematron-fake", "schematron-cli"]:
-    manifest = tomllib.loads((root / crate / "Cargo.toml").read_text())
+for crate, manifest in manifests.items():
     lints = manifest["lints"]
     # Keep each crate's narrower set of intentional lint allowances.
     local = {"assert_is_empty", "float_cmp"} if crate != "schematron-fake" else set()
@@ -32,3 +88,11 @@ for crate in ["schematron-core", "schematron", "schematron-fake", "schematron-cl
             f"{crate}: profiles belong in the workspace Cargo.toml; only schematron-cli "
             "repeats [profile.release], unchanged"
         )
+
+    if crate == "schematron-cli":
+        commands = [target for target in manifest.get("bin", []) if target["name"] == "schematron"]
+        if len(commands) != 1 or commands[0].get("doc") is not False:
+            raise SystemExit(
+                "schematron-cli: the schematron binary needs doc = false to avoid "
+                "overwriting the wrapper library's rustdoc output"
+            )

@@ -24,22 +24,25 @@ detailed step by step in
 [`schematron/agents/tasks.md`](../../schematron/agents/tasks.md#release)
 and not duplicated here:
 
-- The version in `Cargo.toml` is bumped correctly for what changed (in
-  0.x, a breaking change is a **minor** bump).
+- The four package versions and the versions they require of one another
+  agree. In 0.x, a breaking change requires a **minor** bump.
 - `CHANGELOG.md` has an entry for it, leading with what changes for
   someone who already depends on the crate.
 - `cargo package --list` shows nothing unwanted and confirms `spec/` and
   `examples/` are still included.
 - The four-command gate passes: `cargo test --all-features`, `cargo
   clippy --all-targets --all-features -- -D warnings`, `cargo doc --no-deps
-  --all-features`, `cargo +1.98 test --all-features`.
+  --all-features`, `cargo +1.99 test --all-features`.
 - The differential suite passes against the ISO reference implementation
   (`SCHEMATRON_SKELETON` set).
 - `cargo bench` shows nothing that reads as a real regression rather than
   machine noise.
-- `bin/check-release v<version>` passes on the commit pushed to `main`: all four
-  crates have the version, and the commit's CI run on `main` succeeded. The
-  release workflow runs the same check and builds nothing without it.
+- `bin/check-release v<version>` checks the four package names, versions and
+  sibling requirements in the selected commit's Cargo manifests, then
+  verifies that commit's CI run on `main` succeeded. This works for older
+  tags that predate the shared workspace. The release workflow builds that
+  checked commit on every platform and verifies the binary's version
+  against the tag before packaging.
 
 ## 2. Who may decide
 
@@ -107,6 +110,51 @@ hand, in the same order — see
 [`schematron/agents/tasks.md`](../../schematron/agents/tasks.md#release)
 for the exact sequence.
 
+## Downloading release archives
+
+`bin/homebrew-formula`, `bin/winget-manifest` and the release mode of
+`bin/build-deb` accept a directory of previously downloaded archives.
+Reuse complete files there. Download a missing archive to a temporary
+file in the same directory and rename it into place only after the
+transfer succeeds. A failed transfer must stop packaging and allow a
+retry with the same directory.
+
+Before creating the Homebrew bottle directory, verify the executable in
+each of the four source archives. The macOS archives must contain a
+64-bit Mach-O executable for the advertised CPU. The Linux archives must
+contain a 64-bit ELF executable for the advertised CPU with a loadable
+segment and no dynamic loader. Install the command with mode `0755` in
+every bottle. Apply the same Linux check to the released
+musl binaries used by `bin/build-deb`. These checks run on the packaging
+host without executing the downloaded programs.
+
+Before writing any winget manifest, check both Windows ZIPs, including
+cached copies. Each must pass the ZIP integrity check and contain one
+`schematron.exe` at its root. Its Windows executable header must identify
+the machine listed in the installer entry, x64 or ARM64. The installer
+checksum covers the entire ZIP. The Windows workflow also tests installation.
+
+## APT upgrade compatibility
+
+For a local source build, `bin/build-deb` takes the version and first
+author from the CLI's Cargo `[package]` table. It must finish
+`dpkg-shlibdeps` successfully before packaging and include the detected
+runtime dependencies in the control file. When repackaging static musl
+binaries, use the release tag for the version and omit `Depends`.
+
+The APT publisher must preserve the repository identity already served
+to users. Keep the previous `Origin`, `Label`, `Suite`, `Codename` and
+`Version` fields, including absent fields. The flat repository for
+0.27.0 has origin `schematron-rust`, label `schematron` and no suite or
+codename. An existing client must be able to refresh its signed indexes
+without accepting a change of release information.
+
+Both architectures must have the same Debian package name and the exact
+release version, matching the filenames. Start from the published
+`main` tree so that older packages retain their bytes. Reject a staging
+directory containing unpublished changes or belonging to another
+repository before building. These checks do not extend §3.
+
 ## Open work
 
 From the [2026-12-22 audit](../../tasks.md#audit-2026-12-22). Nothing here widens
@@ -117,8 +165,6 @@ the bounds in §3.
   repository, and opens a pull request to `microsoft/winget-pkgs`, none of
   which §3 names. Until that is decided, an agent needs an explicit
   instruction for those four steps.
-- **E22.** Run the gate in `schematron-core/` as well as `schematron/`: the
-  contributor documents still name only the second.
 
 ## History
 

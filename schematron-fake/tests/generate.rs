@@ -132,6 +132,264 @@ fn schema(binding: &str, rules: &[(&str, &[&str])]) -> Schema {
 }
 
 #[test]
+fn references_reuse_identifiers_from_the_candidate() {
+    let schema = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+             <ns prefix="p" uri="urn:part"/>
+             <key name="parts" match="p:part" use="@code"/>
+             <pattern>
+               <rule context="/order">
+                 <assert test="p:part/@code = 'P-777'">part</assert>
+                 <assert test="item/@xml:id = 'I-333'">item</assert>
+                 <assert test="line">line</assert>
+               </rule>
+               <rule context="line">
+                 <assert test="key('parts', @part)">part reference</assert>
+                 <assert test="id(@item)">item reference</assert>
+               </rule>
+             </pattern>
+           </schema>"#,
+    )
+    .unwrap();
+    for seed in 0..5 {
+        let xml = check(&schema, "#ALL", seed);
+        assert_eq!(xml, check(&schema, "#ALL", seed));
+    }
+}
+
+#[test]
+fn references_strip_only_matching_constant_prefixes_and_suffixes() {
+    let rules = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+          <key name="parts" match="part" use="@code"/>
+          <pattern><rule context="/part">
+            <let name="prefix" value="'SKU-'"/>
+            <let name="lookup" value="concat($prefix, @ref, '-EU')"/>
+            <assert test="@code = 'SKU-004219-EU'">code</assert>
+            <assert test="@id = 'part-82513'">id</assert>
+            <assert test="key('parts', $lookup)">part</assert>
+            <assert test="id(concat('part-', @short))">id ref</assert>
+          </rule></pattern>
+        </schema>"#,
+    )
+    .unwrap();
+    let xml = check(&rules, "#ALL", 17);
+    assert!(
+        xml.contains("ref=\"004219\"") && xml.contains("short=\"82513\""),
+        "{xml}"
+    );
+}
+
+#[test]
+fn computed_patterns_and_flags_use_the_firing_context() {
+    let rules = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+          <pattern><rule context="order">
+            <let name="format" value="concat('^ ', name(), ' - [0-9]{8} $')"/>
+            <assert test="matches(@ref, $format, substring('xyz', 1, 1))">code</assert>
+            <assert test="matches(numberText, concat('^N-', '[0-9]{9}$'))">number</assert>
+          </rule></pattern>
+        </schema>"#,
+    )
+    .unwrap();
+    for seed in 0..3 {
+        let xml = check(&rules, "#ALL", seed);
+        assert!(
+            xml.contains("ref=\"order-") && xml.contains("<numberText>N-"),
+            "{xml}"
+        );
+        assert_eq!(xml, check(&rules, "#ALL", seed));
+    }
+}
+
+#[test]
+fn keys_use_the_candidates_filtered_computed_and_sequence_values() {
+    let rules = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+          <key name="parts" match="catalog/part[@active='yes']"
+               use="(concat('SKU-', @code), alias)"/>
+          <pattern>
+            <rule context="/catalog">
+              <assert test="part/@active = 'yes'">active</assert>
+              <assert test="part/@code = '12345'">code</assert>
+              <assert test="part/alias = 'ALT-98765'">alias</assert>
+              <assert test="count(part) = 1">one part</assert>
+              <let name="index" value="'parts'"/>
+              <assert test="@copy = key($index, @ref)/@code">copy</assert>
+            </rule>
+          </pattern>
+        </schema>"#,
+    )
+    .unwrap();
+    for seed in 0..3 {
+        let xml = check(&rules, "#ALL", seed);
+        assert!(
+            xml.contains("ref=\"SKU-12345\"") || xml.contains("ref=\"ALT-98765\""),
+            "{xml}"
+        );
+        assert_eq!(xml, check(&rules, "#ALL", seed));
+    }
+}
+
+#[test]
+fn keeping_a_candidate_does_not_read_its_catalog_again() {
+    use schematron_core::schema::{Resolver, SchemaOptions};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    #[derive(Debug, Default)]
+    struct Catalog(AtomicUsize);
+
+    impl Resolver for Catalog {
+        fn resolve(&self, href: &str, _: Option<&str>) -> schematron_core::Result<String> {
+            assert_eq!(href, "catalog.xml");
+            let first = self.0.fetch_add(1, Ordering::Relaxed) == 0;
+            Ok(format!("<catalog available='{first}'/>"))
+        }
+    }
+
+    let catalog = Arc::new(Catalog::default());
+    let rules = Schema::from_str_with(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+          <pattern><rule context="order">
+            <assert test="document('catalog.xml')/catalog/@available = 'true'">unavailable</assert>
+            <report test="true()">keep searching for a quieter candidate</report>
+          </rule></pattern>
+        </schema>"#,
+        &SchemaOptions::new().with_resolver(catalog.clone()),
+    )
+    .unwrap();
+    let result = generate(&rules, &Options::new().with_attempts(1));
+    assert_eq!(catalog.0.load(Ordering::Relaxed), 1);
+    assert!(result.unwrap().xml.contains("<order"));
+}
+
+#[test]
+fn comparisons_reuse_external_documents_and_their_own_keys() {
+    use schematron_core::schema::{MemoryResolver, SchemaOptions};
+    let resolver = MemoryResolver::new().with(
+        "catalog.xml",
+        "<catalog currency='GBP-785'><part code='X-937' price='35672'/></catalog>",
+    );
+    let options = SchemaOptions::new().with_resolver(std::sync::Arc::new(resolver));
+    let rules = Schema::from_str_with(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+          <key name="parts" match="part" use="@code"/>
+          <let name="catalog" value="document('catalog.xml')/catalog"/>
+          <pattern><rule context="/order">
+            <assert test="@currency = $catalog/@currency">currency</assert>
+            <assert test="@price = document('catalog.xml')/catalog/part[key('parts', 'X-937')]/@price">price</assert>
+            <assert test="not(key('parts', @ref))">external keys stay external</assert>
+          </rule></pattern>
+        </schema>"#,
+        &options,
+    ).unwrap();
+    let xml = check(&rules, "#ALL", 7);
+    assert!(xml.contains("GBP-785") && xml.contains("35672"), "{xml}");
+}
+
+#[test]
+fn id_uses_the_document_context_and_needs_a_real_target() {
+    let linked = schema("xslt", &[("/", &["root/item/@id", "id(root/@ref)"])]);
+    check(&linked, "#ALL", 17);
+
+    let missing = schema("xslt", &[("root", &["id(@ref)"])]);
+    let error = generate(&missing, &Options::new().with_attempts(20)).unwrap_err();
+    assert!(matches!(error, Error::Unsatisfied { .. }), "{error}");
+}
+
+#[test]
+fn numbered_text_nodes_preserve_mixed_content_and_exact_escaping() {
+    let rules = schema(
+        "xslt",
+        &[(
+            "/note",
+            &[
+                "a = 'first'",
+                "b = 'second'",
+                "text()[1] = 'See '",
+                "text()[2] = ' &amp; '",
+                "text()[last()] = ' &lt;done&gt;.'",
+                "count(text()) = 3",
+                "string(.) = 'See first &amp; second &lt;done&gt;.'",
+            ],
+        )],
+    );
+    for seed in 0..5 {
+        let xml = check(&rules, "#ALL", seed);
+        assert!(
+            xml.contains(">See <a>first</a> &amp; <b>second</b> &lt;done&gt;.</note>"),
+            "{xml}"
+        );
+        assert_eq!(xml, check(&rules, "#ALL", seed));
+    }
+}
+
+#[test]
+fn sibling_text_can_start_after_a_child_and_survives_nested_markup() {
+    let rules = schema(
+        "xslt2",
+        &[(
+            "/p",
+            &[
+                "a/i = 'A'",
+                "count(a) = 1",
+                "b = 'B'",
+                "b/preceding-sibling::text()[1] = ' then '",
+                "b/following-sibling::text()[1] = '!'",
+                "count(text()) = 2",
+                "string(.) = 'A then B!'",
+            ],
+        )],
+    );
+    let xml = check(&rules, "#ALL", 70753);
+    assert!(xml.contains("><a><i>A</i></a> then <b>B</b>!</p>"), "{xml}");
+}
+
+#[test]
+fn impossible_text_positions_exhaust_the_search_budget() {
+    for test in [
+        "text()[0]",
+        "text()[1.5]",
+        "text()[999999999999]",
+        "text()[false()]",
+        "@id/text()",
+        "following-sibling::text()[1]",
+    ] {
+        let rules = schema("xslt", &[("/p", &["child", test])]);
+        let error = generate(&rules, &Options::new().with_attempts(25)).unwrap_err();
+        assert!(
+            matches!(error, Error::Unsatisfied { .. }),
+            "{test}: {error}"
+        );
+    }
+}
+
+#[test]
+fn mixed_content_preserves_the_exact_leading_text_and_child_values() {
+    let rules = schema(
+        "xslt",
+        &[(
+            "/note",
+            &[
+                "text() = 'A &amp; B: '",
+                "count(text()) = 1",
+                "strong = 'yes'",
+                "string(.) = 'A &amp; B: yes'",
+            ],
+        )],
+    );
+    for seed in 0..5 {
+        let xml = check(&rules, "#ALL", seed);
+        assert!(
+            xml.contains(">A &amp; B: <strong>yes</strong></note>"),
+            "{xml}"
+        );
+        assert_eq!(xml, check(&rules, "#ALL", seed));
+    }
+}
+
+#[test]
 fn e17_a_value_that_makes_an_expression_raise_is_replaced() {
     let schema = schema(
         "xslt2",
@@ -347,6 +605,78 @@ fn a_phase_called_all_by_name_is_every_pattern() {
 }
 
 #[test]
+fn matches_generates_seeded_identifiers_and_element_values() {
+    let digits = schema("xslt2", &[("/a", &["matches(@a, '^[0-9]{12}$')"])]);
+    let fake = generate(&digits, &Options::new().with_attempts(60)).unwrap();
+    let document = Document::from_str(&fake.xml).unwrap();
+    assert!(digits.validate(&document).unwrap().is_valid());
+
+    let rules = schema(
+        "xslt2",
+        &[(
+            "/a",
+            &[
+                "matches(@a, '^[0-9]{12}$')",
+                r"matches(code, '^(INV|ORD)-\d{4}(-[A-Z])?$')",
+                "matches(@letter, '^[a-z-[aeiou]]{2,4}$', 'i')",
+                "matches(@literal, '^ A [ ] # [0-9]+ $', 'x')",
+            ],
+        )],
+    );
+    let mut examples = std::collections::BTreeSet::new();
+    for seed in 0..10 {
+        let xml = check(&rules, "#ALL", seed);
+        assert_eq!(xml, check(&rules, "#ALL", seed));
+        examples.insert(xml);
+    }
+    assert!(examples.len() > 1);
+}
+
+#[test]
+fn matches_resolves_bindings_and_handles_unicode() {
+    let rules = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt3">
+             <let name="base" value="'^ 商品- [α-ω]{3} $'"/>
+             <pattern><let name="pattern" value="$base"/><rule context="entry">
+               <let name="code" value="@code"/>
+               <let name="flags">x</let>
+               <assert test="matches(string($code), $pattern, $flags)">code</assert>
+               <assert test="matches(., '^A&amp;B&lt;[0-9]+$')">text</assert>
+             </rule></pattern>
+           </schema>"#,
+    )
+    .unwrap();
+    let xml = check(&rules, "#ALL", 1);
+    assert!(
+        xml.contains("商品-") && xml.contains("A&amp;B&lt;"),
+        "{xml}"
+    );
+}
+
+#[test]
+fn matches_repairs_wildcard_and_child_attribute_contexts() {
+    let wildcard = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+             <pattern><rule context="/order"><assert test="line">line</assert></rule></pattern>
+             <pattern><rule context="*"><assert test="matches(@id, '^ID-[0-9]{4}$')">id</assert></rule></pattern>
+           </schema>"#,
+    )
+    .unwrap();
+    let xml = check(&wildcard, "#ALL", 1);
+    assert!(xml.contains("id=\"ID-"), "{xml}");
+
+    let child_attr = Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+             <pattern><rule context="/order"><assert test="line/@code">code</assert></rule></pattern>
+             <pattern><rule context="@code"><assert test="matches(., '^SKU-[0-9]{4}$')">sku</assert></rule></pattern>
+           </schema>"#,
+    )
+    .unwrap();
+    let xml = check(&child_attr, "#ALL", 1);
+    assert!(xml.contains("code=\"SKU-"), "{xml}");
+}
+
+#[test]
 fn tests_out_of_reach_are_unsatisfied_and_named() {
     for test in [
         "@a/@b",
@@ -354,7 +684,7 @@ fn tests_out_of_reach_are_unsatisfied_and_named() {
         "../../../@x = 'y'",
         "following::b = 'x'",
         "/other = 'x'",
-        "matches(@a, '^[0-9]{12}$')",
+        "matches(@a, '^impossible$required')",
         "namespace::q",
     ] {
         let unreachable = schema("xslt2", &[("/a", &[test])]);
@@ -438,9 +768,9 @@ fn two_kinds_of_a_root_element_get_something_to_hold_them() {
     assert!(xml.contains("<root_"), "{xml}");
 }
 
-/// The generator does not follow `key()`, but trial values can still do.
+/// These lookups return an attribute of the matched node.
 #[test]
-fn keys_and_text_variables_are_left_to_chance() {
+fn paths_after_keys_can_still_succeed_by_trial() {
     let schema = Schema::from_str(
         r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt">
              <key name="k" match="a" use="@b"/>

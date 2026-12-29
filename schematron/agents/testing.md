@@ -75,7 +75,8 @@ tests there that belong in the library.
 
 ```sh
 cargo bench
-cargo bench -- --save-baseline main     # then compare after a change
+cargo bench --locked --bench '*' -- --save-baseline main
+cargo bench --locked --bench '*' -- --baseline main
 cargo bench --bench bench_validate -- validate
 ```
 
@@ -136,7 +137,7 @@ the regression is covered by `cargo test` and not only by a nightly run.
 ## The MSRV boundary
 
 ```sh
-cargo +1.98 test --all-features
+cargo +1.99 test --all-features
 ```
 
 Must run on the boundary toolchain itself. A newer compiler accepts strictly

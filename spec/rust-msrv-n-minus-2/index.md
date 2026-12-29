@@ -16,7 +16,7 @@ repository may assume.
   MSRV MUST NOT be used.
 - Only the minor version is pinned. Any patch release of the MSRV minor
   version (`1.(N-2).x`) is acceptable, and the recorded value names the minor
-  version only (`"1.98"`, not `"1.98.0"`), matching how `cargo` itself treats
+  version only (`"1.99"`, not `"1.99.0"`), matching how `cargo` itself treats
   `rust-version`.
 - Pre-release channels (beta, nightly) are never the MSRV and MUST NOT be
   required by any target this policy covers.

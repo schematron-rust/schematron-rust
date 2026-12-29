@@ -1,0 +1,27 @@
+#!/bin/sh
+# Cache one release archive. Keep incomplete transfers out of the path
+# that the package generators reuse on a later run.
+set -eu
+
+if [ "$#" -ne 2 ]; then
+  echo "usage: bin/fetch-release-archive URL FILE" >&2
+  exit 2
+fi
+url=$1
+dest=$2
+if [ -f "$dest" ]; then
+  exit 0
+fi
+if [ -d "$dest" ]; then
+  echo "expected an archive file, found a directory: $dest" >&2
+  exit 1
+fi
+partial=$(mktemp "$dest.XXXXXX")
+trap 'rm -f "$partial"' EXIT
+trap 'exit 1' HUP INT TERM
+curl -fsSL -o "$partial" "$url"
+if [ ! -s "$partial" ]; then
+  echo "empty release archive: $url" >&2
+  exit 1
+fi
+mv "$partial" "$dest"

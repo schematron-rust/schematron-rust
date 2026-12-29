@@ -1,6 +1,6 @@
 #!/bin/sh
-# Check that a commit may be released as TAG: that all four crates have its
-# version, and that the commit passed CI on `main`.
+# Check that a commit may be released as TAG: that all four crates and
+# sibling requirements agree, and that the commit passed CI on `main`.
 #
 #   bin/check-release TAG [COMMIT]
 #
@@ -23,6 +23,7 @@ fail() {
 }
 
 tag=$1
+case "$tag" in *[!v0-9.]*) fail "not a version tag: $tag" ;; esac
 printf '%s\n' "$tag" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || fail "not a version tag: $tag"
 
 if tagged=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}"); then
@@ -36,11 +37,8 @@ if [ -n "$tagged" ] && [ "$tagged" != "$commit" ]; then
   fail "$tag is already the tag of $tagged, not of $commit"
 fi
 
-for crate in schematron-core schematron-fake schematron-cli schematron; do
-  manifest=$(git show "$commit:$crate/Cargo.toml") || fail "cannot read $crate/Cargo.toml in $commit"
-  version=$(printf '%s\n' "$manifest" | sed -n 's/^version = "\([^"]*\)".*/\1/p' | head -n 1)
-  [ "$version" = "${tag#v}" ] || fail "$crate is version '$version', not ${tag#v}"
-done
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+python3 "$script_dir/check-crate-settings" --release "$commit" "${tag#v}"
 
 repo=${REPO:-schematron-rust/schematron-rust}
 waits=0

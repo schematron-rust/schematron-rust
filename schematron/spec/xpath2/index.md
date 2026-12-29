@@ -672,11 +672,8 @@ schema-compile time. None of them silently does something else.
 
 ## Divergences: where 2.0 still behaves like 1.0
 
-**This is the part to read.** Under a 2.0 binding, expressions still evaluate
-on the XPath 1.0 engine, so constructs shared by both languages keep 1.0
-semantics. For untyped XML — which is every document Schematron validates,
-since the crate does no schema-aware processing — the two agree in almost
-every case. They do not agree here:
+Under a 2.0 binding some expressions still follow XPath 1.0 semantics.
+All XML here is untyped.
 
 | Expression | XPath 1.0, and this crate | XPath 2.0 |
 |---|---|---|
@@ -686,17 +683,18 @@ every case. They do not agree here:
 | `string(a)` where `a` selects several nodes | The first node's string value | Type error |
 | `a = b` on node-sets | Existential over string values | Existential over atomized values |
 | `'1' = 1` | Compared as numbers, because the crate does not tell a string from an atomized node such as `data(@n)` | Type error |
-| `@a = 1` where `@a` is not a number | False | Error |
+| `@a = 1` or `data(@a) = 1` where `@a` is not a number | False | Error |
 | `max(('10', '9'))`, `sum(('1', '2'))` | Strings that are numbers are read as numbers | `'9'`, and a type error |
 | `string(@a) = true()` | Casts the string to `xs:boolean`; one that is not a boolean is an error | Type error |
 
-The pattern: **where XPath 2.0 raises a type error, this crate mostly
-produces `NaN` or picks the first node.** Aggregates, comparisons with a
-boolean or a date, and arithmetic on a date or a duration are the exceptions, and
-raise an error. A schema that depends on a type
-error to fail an assertion will pass here instead.
+**A schema that relies on a type error can pass here.** The engine may
+produce `NaN` or pick the first node. Aggregates, boolean and date
+comparisons, and date or duration arithmetic can still raise errors.
 
-If that matters to you, do not declare `xslt2`.
+For `xs:date('2024-01-31') - @missing` this crate gives the empty
+sequence. Saxon-HE 12.7 reports `XPTY0004` because an untyped attribute
+would be a number. Use `xs:date(@missing)` as the second operand for
+an empty result in both engines.
 
 ## Regular expressions
 

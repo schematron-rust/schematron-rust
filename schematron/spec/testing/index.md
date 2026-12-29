@@ -13,7 +13,7 @@ The code is in [`schematron-core/`](../../../schematron-core/): paths below that
 | Document tests | `tests/documents.rs` | `document()`, cross-document node-sets, and the loading passes |
 | Corpus tests | `tests/corpus/` | `.sch` + `.xml` + expected `.svrl` triples |
 | Doc tests | rustdoc examples | Every public item's example actually runs |
-| CLI tests | `../schematron-cli/tests/cli.rs` | Arguments, exit codes, output formats |
+| CLI tests | `../schematron-cli/tests/` | Arguments, exit codes, output formats and generated documents |
 | Fuzz targets | `fuzz/` | Crash and panic freedom on hostile input |
 | Differential | `tests/differential.rs` | Agreement with the ISO reference implementation |
 | XPath reference | `tests/xpath_reference.rs`, `tests/xpath_recorded.rs` | Selected XPath 2.0 and 3.0 expression results against Saxon-HE |
@@ -28,7 +28,9 @@ Coverage is a regression gate, not a substitute for the semantic layers
 above. The all-feature suites of `schematron-core` and `schematron-cli` must cover every
 function and every merged executable Rust source region. The suites of
 `schematron-fake` and `schematron` must cover 99% of their
-own crate's lines. CI and `make test-coverage` both run `bin/test-coverage`,
+own crate's lines. LLVM can omit the wrapper entirely while its only source
+contains just re-exports and their attributes. Accept zero executable lines
+only after checking that condition. CI and `make test-coverage` both run `bin/test-coverage`,
 which measures all four. Tests added to
 preserve the threshold must assert observable behaviour or an invariant
 rather than merely execute a line.
@@ -148,8 +150,18 @@ SCHEMATRON_SAXON="$jars" cargo test --test main xpath_ -- --ignored
 item. Every test run checks this crate against them, without Java, and the
 command above checks them against Saxon.
 
+Both bindings check untyped values against booleans, atomized numbers,
+empty operands, aggregates and Unicode word characters. Include errors
+and empty results so a conversion to false, zero or an empty string cannot
+pass as the expected result. An expected evaluation error must reach
+evaluation. A failure to compile the schema fails the test. For recorded
+[differences](../xpath2/index.md#divergences-where-20-still-behaves-like-10)
+each engine has its own expected result.
+
 `tests/xpath_generated.rs` builds expressions from a typed grammar, and compares
-the type and the value of every item they give. It leaves out the
+the type and the value of every item they give. A cast that needs one
+attribute selects it from the fixture root, including inside predicates
+where the context node changes. It leaves out the
 [known divergences](../xpath2/index.md#divergences-where-20-still-behaves-like-10).
 `SCHEMATRON_FUZZ_CASES` sets how many expressions each version gets, 2000 by
 default, and `SCHEMATRON_FUZZ_SEED` the first seed. A difference is printed with
@@ -422,12 +434,22 @@ re-measure if a future change needs to ask the same question again.
 | `bench_validate` | Schema compilation, end-to-end validation, compile-once-validate-many, fired-rule recording, report rendering, and many `pattern/@documents` targets |
 | `bench_streaming` | Streaming vs. full validation throughput over a growing record count; see below for what it does *not* measure |
 
+Save a baseline before a change and compare against it afterwards. Run
+both commands in `schematron-core/` on the same machine. Select the
+Criterion targets explicitly because Cargo also runs the library test
+harness by default, and that harness rejects Criterion's baseline flags.
+
 ```sh
-cargo bench
-cargo bench -- --save-baseline main
+cargo bench --locked --bench '*' -- --save-baseline main
+cargo bench --locked --bench '*' -- --baseline main
 ```
 
-Two of these earn their keep specifically:
+From the repository root, `bin/test-benchmarks` forwards its arguments to
+Criterion. Use `bin/test-benchmarks --test` to exercise each benchmark once
+without taking measurements. For two checkouts, set `CRITERION_HOME` to
+the same absolute directory in both so the second can read the first run.
+
+Three groups are particularly useful:
 
 - **`compile_once_validate_many`** keeps the compiled-schema guarantee honest.
   Validating N documents must not re-parse each XPath expression N times, and
@@ -494,12 +516,31 @@ Linux, macOS and Windows CI run the locked all-feature suite. The CLI file
 encoding test uses a Unicode directory with spaces and checks identical
 SVRL for UTF-8 and BOM-marked UTF-16 in either byte order.
 
-From the monorepo root, `python3 bin/test-packaged-features` copies the files
-that each crate's package holds, and validates an example from a fresh
-downstream application of `schematron`. It checks no features, `serde`, `cli`,
-`fake`, and all three, and the command that `schematron` and `schematron-cli`
-install, with and without `serde`. Only `schematron-core` is archived for real:
-the archives of the others need a published version of the crates below them.
+The CLI tests run the [strict invoice example](../cli/index.md#text-output)
+and compare the command and its full output with the specification. In the
+monorepo, Playwright checks the rendered transcripts on the CLI, worked
+example and reports pages against the same text. The standalone site can
+build and run its other tests without a Rust checkout.
+
+From the monorepo root, `python3 bin/test-packaged-features` runs
+`cargo package --workspace` and checks each of the four archives against
+its file list. It verifies the license files and the release profile in
+the CLI's packaged manifest. Cargo applies the same exclusions to the list
+and the archive, so the test also checks the wrapper archive against the
+source tree for every Markdown specification page and every Rust, Schematron
+and XML example.
+Cargo patches point the packaged dependencies at the extracted archives.
+The test checks the resolved lockfiles so a registry copy cannot stand in
+for a workspace crate.
+
+A fresh downstream application of `schematron` validates a packaged
+example under all eight combinations of `serde`, `cli` and `fake`, including
+the empty default set, and under the `full` alias. It compares the SVRL
+across builds and checks Cargo's compiler artifacts for each build. JSON
+support requires `serde`. Only `cli` brings in Clap and the command library.
+Either `cli` or `fake` builds the generator, but only `fake` enables the
+wrapper's generator API. The test also checks the command installed by
+`schematron-cli` with and without `serde`.
 
 `python3 bin/test-wasm` runs a validation on `wasm32-unknown-unknown` in Node.js,
 where there is neither a clock nor threads.
@@ -517,7 +558,7 @@ cargo clippy --all-targets -- -D warnings
 cargo doc --no-deps               # must be warning-free
 cargo bench
 cargo +nightly fuzz run fuzz_validate
-cargo +1.98 test --all-features   # the MSRV boundary; see ../rust-msrv-n-minus-2/
+cargo +1.99 test --all-features   # the MSRV boundary; see ../rust-msrv-n-minus-2/
 ```
 
 The last one has to run on the boundary toolchain itself. Testing on a newer

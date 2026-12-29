@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Table, ScrollArea, Alert, InsetText, InformationCallout, WarningCallout, Separator, CallToAction, SectionHeading, TableHead, TableBody, TableRow, TableTH, TableTD } from '@lilydesignsystem/svelte-headless';
   import CodeBlock from '#lib/CodeBlock.svelte';
-  import { specUrl } from '#lib/site.js';
+  import { STRICT_INVOICE, specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -34,7 +34,7 @@
 
 <section class="section prose prose-wide">
   <CodeBlock label="Three renderings of one report"><code>{`let svrl = report.to_svrl();   // SVRL, for other Schematron tooling
-let json = report.to_json()?;  // JSON, keeping the tree structure
+let json = report.to_json()?;  // JSON (requires the serde feature)
 let text = report.to_text();   // for a person`}</code></CodeBlock>
 
   <CodeBlock label="The same, from the command line"><code>{`schematron -s rules.sch -f text data.xml   # the default
@@ -43,6 +43,7 @@ schematron -s rules.sch -f json data.xml`}</code></CodeBlock>
 
   <InsetText>
     <p>
+      Run the invoice commands from the <code>schematron/</code> directory.
       Every output on this page is the real result of running
       <code>examples/invoice.sch</code> against
       <code>examples/invoice-bad.xml</code> under the <code>strict</code> phase.
@@ -63,18 +64,7 @@ schematron -s rules.sch -f json data.xml`}</code></CodeBlock>
     are diagnostics.
   </p>
 
-  <CodeBlock label="Text output"><code>{`examples/invoice-bad.xml:
-  error    /invoice[1]
-           An invoice must have an id.
-  error    /invoice[1]/line[1]
-           Quantity must be positive, but is -2.
-           - Quantity is the number of units ordered. It must be a positive number.
-  error    /invoice[1]/line[2]
-           A discount line must have a negative amount, but line has 5.00.
-           - Amount is the line total in the invoice currency. Discounts are negative.
-  warning  /invoice[1]
-           Total is 99.00 but the lines plus tax come to 18.
-  4 findings: 4 failed asserts, 0 reports`}</code></CodeBlock>
+  <CodeBlock label="Text output"><code>{STRICT_INVOICE}</code></CodeBlock>
 </section>
 
 <Separator label="Section break" />
@@ -269,7 +259,7 @@ report.count_fired_rules();         // zero here means NO context matched`}</cod
   </p>
 
   <CodeBlock label="Parse SVRL into a report"><code>{`let report = Report::from_svrl(&svrl)?;
-assert_eq!(report.count_failures(), 2);`}</code></CodeBlock>
+assert_eq!(report.count_failures(), 4);`}</code></CodeBlock>
 
   <p>Two things that buys:</p>
   <ul>

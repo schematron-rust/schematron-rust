@@ -23,7 +23,8 @@ repo_root=$(git rev-parse --show-toplevel)
 
 # Git hands hooks GIT_DIR and friends (always in a linked worktree). Left set,
 # the self-tests' `git init`/`commit` in temp directories would act on this repo.
-unset $(git rev-parse --local-env-vars)
+local_git_vars=$(git rev-parse --local-env-vars)
+for variable in $local_git_vars; do unset "$variable"; done
 git_dir=$(git -C "$repo_root" rev-parse --absolute-git-dir)
 stamp_file="$git_dir/ci-local-pre-push.stamp"
 cd "$repo_root"
@@ -31,7 +32,7 @@ cd "$repo_root"
 head_sha=$(git rev-parse --verify --quiet HEAD || echo "unborn")
 
 # stdin is <local ref> <local sha> <remote ref> <remote sha>, one line per ref.
-# Consume it so all 4 mirror pushurl invocations compute the same signature.
+# Each mirror supplies its own remote SHAs.
 refs=$(cat)
 push_shas=""
 base=""
@@ -52,9 +53,12 @@ while read -r _ local_sha _ remote_sha; do
   [ "$(git rev-parse --verify --quiet "$local_sha^{commit}" || true)" = "$head_sha" ] ||
     tree_is_pushed=0
 
-  # What the remote already has; for a new ref, where it left the main branch.
-  since=$(git rev-parse --verify --quiet "$remote_sha^{commit}" ||
-    git merge-base "$local_sha" "refs/remotes/$remote_name/main" 2>/dev/null || true)
+  # Only an all-zero remote SHA denotes a new ref. A missing object for
+  # an existing ref means we cannot compute that mirror's change set.
+  case "$remote_sha" in
+    *[!0]*) since=$(git rev-parse --verify --quiet "$remote_sha^{commit}" || true) ;;
+    *) since=$(git merge-base "$local_sha" "refs/remotes/$remote_name/main" 2>/dev/null || true) ;;
+  esac
   if [ -z "$since" ]; then
     base_missing=1
   elif [ -z "$base" ]; then
@@ -90,7 +94,8 @@ fi
 
 # ci-local tests the working tree. A pass only speaks for the pushed commits
 # when the tree is exactly HEAD and HEAD is what is being pushed.
-[ -z "$(git status --porcelain)" ] || tree_is_pushed=0
+changes=$(git status --porcelain --untracked-files=normal)
+[ -z "$changes" ] || tree_is_pushed=0
 
 stamp_key="${ci_args}:${push_shas}"
 
@@ -109,6 +114,9 @@ fi
 
 if [ "$tree_is_pushed" -eq 0 ]; then
   echo "[pre-push] warning: the working tree differs from what is being pushed; checking the tree, not recording a pass." >&2
+else
+  # A forced check can fail. Retire the old pass before starting it.
+  rm -f "$stamp_file"
 fi
 
 echo "[pre-push] running bin/ci-local $ci_args for $remote_name${remote_url:+ ($remote_url)}"
@@ -116,5 +124,11 @@ echo "[pre-push] running bin/ci-local $ci_args for $remote_name${remote_url:+ ($
 "$repo_root/bin/ci-local" $ci_args
 
 if [ "$tree_is_pushed" -eq 1 ]; then
-  printf '%s\n' "$stamp_key" > "$stamp_file"
+  checked_head=$(git rev-parse --verify HEAD)
+  changes=$(git status --porcelain --untracked-files=normal)
+  if [ "$checked_head" = "$head_sha" ] && [ -z "$changes" ]; then
+    printf '%s\n' "$stamp_key" > "$stamp_file"
+  else
+    echo "[pre-push] warning: HEAD or the working tree changed during CI. Skipping the stamp." >&2
+  fi
 fi

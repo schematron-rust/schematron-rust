@@ -78,19 +78,73 @@ that document, the failing assertions are listed, and the exit code is 1.
 Documents already written by the same run remain. A value that makes an
 expression raise, such as text in `xs:date(@d)`, is replaced like any other bad
 value; exit code 3 is for a schema that does not compile and a phase it does not
-have. A rule that matched no node is named in a note on stderr, and so is one
+have. Phase selection precedes the search. An unknown phase still exits 3
+when a schema uses only wildcard contexts and names no element to generate.
+A rule that matched no node is named in a note on stderr, and so is one
 that never can, because an earlier rule in its pattern has the same context.
 When a context occurs in multiple patterns, the note identifies the pattern.
 The generator tracks coverage and resolves variables separately for each rule,
-even when two rules have the same context text. Constraints through `matches()`, `key()`, `id()`,
-`document()` or checksums are usually out of reach.
+even when two rules have the same context text.
+
+Each attempt validates its candidate once. If the search keeps that
+candidate, it uses the findings and rule coverage from that same pass.
+The document element can have at most 200 descendant elements in total,
+including those added by repairs or by copying a subtree. The search
+initially expands element shapes to six levels including the root.
+A repair can follow a longer explicit path, within the same element limit.
+
+The generator can place text before, between and after child elements.
+It can target numbered text nodes such as `text()[2]`, the last text node
+with `text()[last()]`, and adjacent text with `following-sibling::text()[1]`
+or `preceding-sibling::text()[1]`. It adds no formatting whitespace inside
+mixed content, including inside nested elements. Adjacent characters form
+one text node, so two distinct text nodes need a separating child.
+
+For `id(@ref)` the search can copy an existing `id` or `xml:id`. For
+`key('parts', @ref)` it samples values indexed by the validator in the
+candidate document, including keys with predicates, computed values and
+sequences. A target must already exist. A reference may also be followed
+by a path, as in `key('parts', @ref)/@price`.
+For `@price = key('parts', @ref)/@price` the search can first fill an
+unresolved reference and then copy the price from the matching part.
+When `concat()` surrounds one writable reference with constant text,
+the search removes that prefix and suffix from the indexed value. For
+example, `key('parts', concat('SKU-', @ref))` can set `@ref` to `0421`
+when the key contains `SKU-0421`.
+
+The search can copy values from a comparison such as
+`@currency = document('catalog.xml')/catalog/@currency`. It reuses the
+documents and indexes from the candidate's validation, with the same base
+URI and resolver. Repair never fetches a new URI or writes to an external
+document. An external key value cannot satisfy a local reference.
+Solving several unknown pieces of a reference or a checksum remains out
+of reach.
+
+For `matches(@id, '^INV-[0-9]{4}$')` the search can suggest values such
+as `INV-0421`. It uses the validator's XPath regular expression syntax and
+flags. Constants provide hints before the search starts. For a direct
+`matches()` assertion, the search can also evaluate a computed pattern
+or flags in the failing rule's context. It samples alternatives, character
+classes and repetitions within fixed work and output limits. A large
+minimum repetition may yield no suggestions. The validator still checks
+the whole document.
+
+Try the [parts example](../../examples/parts.sch) from the `schematron/`
+directory with the CLI built from this checkout. The part code must match
+`^SKU-[0-9]{4}$` and each order line must reference a part by that code.
+The first command writes XML to standard output. The second checks the
+same document with the validator.
+
+```sh
+schematron fake -s examples/parts.sch --seed 7 | schematron -s examples/parts.sch -
+```
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
-| 0 | Every document valid — no failed assertions; or, with `--lint`, no lints |
-| 1 | At least one failed assertion; or, with `--lint`, at least one lint; or `fake` found no valid document |
+| 0 | Every document valid, no issues from `--lint` or `--portability`, or `fake` generated every requested document |
+| 1 | At least one failed assertion, an issue from `--lint` or `--portability`, or `fake` could not satisfy the schema |
 | 2 | Usage error — bad arguments |
 | 3 | Schema error — the schema could not be compiled |
 | 4 | Document error — an input document could not be parsed |
@@ -128,16 +182,24 @@ machine-readable report each.
 The first column is the finding's `@flag` when the schema sets one, and
 otherwise `error` for a failed assertion or `report` for a successful report.
 
-```
+Run this from the `schematron/` directory. The default phase checks only
+the invoice structure. The strict phase also checks the lines and total.
+
+```console
+$ schematron -s examples/invoice.sch -p strict examples/invoice-bad.xml
+
 examples/invoice-bad.xml:
   error    /invoice[1]
            An invoice must have an id.
   error    /invoice[1]/line[1]
            Quantity must be positive, but is -2.
            - Quantity is the number of units ordered. It must be a positive number.
+  error    /invoice[1]/line[2]
+           A discount line must have a negative amount, but line has 5.00.
+           - Amount is the line total in the invoice currency. Discounts are negative.
   warning  /invoice[1]
            Total is 99.00 but the lines plus tax come to 18.
-  3 findings: 3 failed asserts, 0 reports
+  4 findings: 4 failed asserts, 0 reports
 ```
 
 Lines beginning `-` are diagnostics. `--verbose` adds the `test:` and `rule:`

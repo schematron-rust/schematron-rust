@@ -1,0 +1,289 @@
+#!/bin/sh
+# Exercise the release checks without contacting a forge or publishing anything.
+set -eu
+local_git_vars=$(git rev-parse --local-env-vars)
+for variable in $local_git_vars; do unset "$variable"; done
+repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/test-release.XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT HUP INT TERM
+
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+assert_contains() {
+  haystack="$1"
+  needle="$2"
+  label="$3"
+  case "$haystack" in
+    *"$needle"*) ;;
+    *) fail "$label: expected to find '$needle' in:\n$haystack" ;;
+  esac
+}
+
+release_repo="$tmpdir/release-repo"
+release_fake_bin="$tmpdir/release-fake-bin"
+mkdir -p "$release_repo" "$release_fake_bin"
+
+# Answers with the next line of the file, and keeps repeating the last one.
+gh_answers="$tmpdir/gh-answers"
+gh_calls="$tmpdir/gh-calls.log"
+cat > "$release_fake_bin/gh" <<EOF
+#!/bin/sh
+echo "\$*" >> "$gh_calls"
+head -n 1 "$gh_answers"
+if [ "\$(wc -l < "$gh_answers")" -gt 1 ]; then
+  sed 1d "$gh_answers" > "$gh_answers.rest" && mv "$gh_answers.rest" "$gh_answers"
+fi
+EOF
+chmod +x "$release_fake_bin/gh"
+
+# Exercise the local Debian source path with a stand-in build. Use the
+# real package writer so the assertions cover the final control fields.
+if command -v dpkg-deb >/dev/null 2>&1; then
+  (
+    source_dir="$tmpdir/deb-source"
+    mkdir -p "$source_dir/bin" "$source_dir/schematron-cli" "$source_dir/tools"
+    cd "$source_dir"
+    cp "$repo_root/bin/build-deb" bin/
+    cp "$repo_root/LICENSE.md" .
+    cp -R "$repo_root/schematron-cli/LICENSES" schematron-cli/
+    cat > schematron-cli/Cargo.toml <<'EOF'
+[package.metadata.example]
+version = "0.0.1"
+authors = ["Other <other@example.invalid>"]
+[package]
+version="1.2.3"
+authors = [
+  "Package Author <author@example.invalid>",
+  "Second Author <second@example.invalid>",
+]
+EOF
+    export PATH="$source_dir/tools:$PATH" CARGO_TARGET_DIR="$source_dir/target"
+    cat > tools/cargo <<'EOF'
+#!/bin/sh
+mkdir -p "$CARGO_TARGET_DIR/release"
+echo fixture > "$CARGO_TARGET_DIR/release/schematron"
+EOF
+    printf '#!/bin/sh\nexit 0\n' > tools/strip
+    printf '#!/bin/sh\necho amd64\n' > tools/dpkg
+    cat > tools/dpkg-shlibdeps <<'EOF'
+#!/bin/sh
+echo 'shlibs:Depends=libc6 (>= 2.34), libgcc-s1'
+exit "$DISCOVERY_STATUS"
+EOF
+    chmod +x tools/*
+    status=0
+    DISCOVERY_STATUS=42 bin/build-deb failed || status=$?
+    [ "$status" = 42 ] && [ -z "$(ls -A failed)" ] ||
+      fail "packaged a binary after dependency discovery failed"
+    DISCOVERY_STATUS=0 bin/build-deb success
+    deb=success/schematron_1.2.3_amd64.deb
+    [ "$(dpkg-deb -f "$deb" Version)" = 1.2.3 ] || fail "wrong Debian version"
+    [ "$(dpkg-deb -f "$deb" Maintainer)" = "Package Author <author@example.invalid>" ] ||
+      fail "wrong Debian maintainer"
+    [ "$(dpkg-deb -f "$deb" Depends)" = "libc6 (>= 2.34), libgcc-s1" ] ||
+      fail "missing Debian runtime dependencies"
+  )
+fi
+
+# A transfer can leave bytes behind even when curl exits unsuccessfully.
+# All three generators accept a cache that survives a failed run.
+(
+  export PATH="$release_fake_bin:$PATH"
+  cat > "$release_fake_bin/curl" <<'EOF'
+#!/bin/sh
+case "$TRANSFER" in
+  interrupted) printf 'partial' > "$3"; exit 18 ;;
+  empty) exit 0 ;;
+  complete) printf 'complete' > "$3" ;;
+  *) exit 99 ;;
+esac
+EOF
+  chmod +x "$release_fake_bin/curl"
+  cache="$tmpdir/download cache"
+  mkdir "$cache"
+  for generator in homebrew-formula build-deb winget-manifest; do
+    status=0
+    TRANSFER=interrupted "$repo_root/bin/$generator" v1.2.3 "$tmpdir/$generator" "$cache" || status=$?
+    [ "$status" = 18 ] || fail "$generator lost the download error (exit $status)"
+    [ -z "$(ls -A "$cache")" ] || fail "$generator left a partial archive"
+  done
+  archive="$cache/retry.zip"
+  fetch="$repo_root/bin/fetch-release-archive"
+  if TRANSFER=empty "$fetch" fixture "$archive" 2>/dev/null; then
+    fail "cached an empty transfer"
+  fi
+  TRANSFER=complete "$fetch" fixture "$archive"
+  TRANSFER=offline "$fetch" fixture "$archive"
+  [ "$(cat "$archive")" = complete ] || fail "retry did not retain the completed archive"
+)
+
+# Keep both installers under test even when the Windows runner can install
+# only one. Minimal PE headers suffice, and no Windows program is executed.
+PATH="$release_fake_bin:$PATH" TRANSFER=offline python3 - "$repo_root/bin/winget-manifest" "$tmpdir" <<'PY'
+import hashlib
+from pathlib import Path
+import subprocess
+import sys
+import zipfile
+
+script, root = sys.argv[1], Path(sys.argv[2])
+cache = root / "windows archives"
+cache.mkdir()
+x64 = cache / "schematron-1.2.3-x86_64-pc-windows-msvc.zip"
+arm64 = cache / "schematron-1.2.3-aarch64-pc-windows-msvc.zip"
+header = b"MZ" + bytes(58) + b"\x40\0\0\0PE\0\0"
+
+def write(path, binary, name="schematron.exe"):
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(name, binary)
+
+def reject(reason):
+    output = root / "rejected"
+    result = subprocess.run([script, "v1.2.3", output, cache], capture_output=True, text=True)
+    if result.returncode == 0 or reason not in result.stderr or output.exists():
+        sys.exit(f"expected winget rejection for {reason}, got {result}")
+
+intel = header + b"\x64\x86" + bytes(18)
+arm = header + b"\x64\xaa" + bytes(18)
+write(x64, intel)
+arm64.write_bytes(b"partial download")
+reject("cannot read ZIP")
+write(arm64, arm, "bin/schematron.exe")
+reject("ZIP root")
+write(arm64, b"not a Windows executable")
+reject("PE signature")
+write(arm64, header + b"\x64\xaa")
+reject("PE signature")
+write(arm64, intel)
+reject("expected schematron.exe for arm64")
+write(arm64, arm)
+arm64.write_bytes(arm64.read_bytes().replace(arm, intel, 1))
+reject("corrupt ZIP member")
+write(arm64, arm)
+output = root / "manifest"
+subprocess.run([script, "v1.2.3", output, cache], check=True)
+installer = (output / "schematron-rust.schematron.installer.yaml").read_text()
+for arch, path in [("x64", x64), ("arm64", arm64)]:
+    url = f"https://github.com/schematron-rust/schematron-rust/releases/download/v1.2.3/{path.name}"
+    digest = hashlib.sha256(path.read_bytes()).hexdigest().upper()
+    if f"- Architecture: {arch}\n  InstallerUrl: {url}\n  InstallerSha256: {digest}\n" not in installer:
+        sys.exit(f"incorrect winget entry for {arch}")
+PY
+
+(
+  cd "$release_repo"
+  git init -q
+  git config user.email "test@example.invalid"
+  git config user.name "CI Test"
+  git config commit.gpgsign false
+  git config tag.gpgsign false
+  for crate in schematron-core schematron-fake schematron-cli schematron; do
+    mkdir "$crate"
+    printf '[package]\nname = "%s"\nversion = "1.2.3"\n\n[dependencies]\nother = { version = "9" }\n' "$crate" > "$crate/Cargo.toml"
+  done
+  git add schematron*/Cargo.toml
+  git commit -q -m "1.2.3"
+  released=$(git rev-parse HEAD)
+
+  # check EXPECTED_STATUS EXPECTED_TEXT ANSWERS ARGUMENT...
+  check() {
+    expected=$1 text=$2
+    printf "$3" > "$gh_answers"
+    shift 3
+    status=0
+    out=$(CHECK_RELEASE_WAIT=0 PATH="$release_fake_bin:$PATH" "$repo_root/bin/check-release" "$@" 2>&1) || status=$?
+    [ "$status" = "$expected" ] || fail "check-release $*: expected status $expected, got $status: $out"
+    assert_contains "$out" "$text" "check-release $*"
+  }
+  passed='completed success url\n'
+
+  check 0 "$released may be released as v1.2.3" "$passed" v1.2.3
+  assert_contains "$(tail -n 1 "$gh_calls")" "head_sha=$released -f branch=main -f event=push" "check-release query"
+  check 0 "waiting for CI" "queued null url\nin_progress null url\n$passed" v1.2.3
+  check 1 "CI did not pass" 'completed failure url\n' v1.2.3
+  check 1 "CI did not pass" 'in_progress null url\ncompleted cancelled url\n' v1.2.3
+  check 1 "still running after an hour" 'queued null url\n' v1.2.3
+  check 1 "no CI run on main" '\n' v1.2.3
+  check 1 "schematron-core is version '1.2.3', not 1.2.4" "$passed" v1.2.4
+  check 1 "not a version tag" "$passed" 1.2.3
+  check 1 "not a version tag" "$passed" 'v1.2.3;id'
+  check 1 "not a version tag" "$passed" "v1.2.3
+v1.2.4"
+  check 1 "no such commit" "$passed" v1.2.3 no-such-commit
+  check 2 "usage" "$passed"
+
+  # The tag's commit is checked, not the one checked out, and it cannot move.
+  git tag v1.2.3
+  sed 's/1\.2\.3/1.2.4/' schematron-cli/Cargo.toml > new && mv new schematron-cli/Cargo.toml
+  git commit -q -am "one crate only"
+  check 0 "$released may be released as v1.2.3" "$passed" v1.2.3
+  check 1 "already the tag of $released" "$passed" v1.2.3 HEAD
+  check 1 "schematron-core is version '1.2.3'" "$passed" v1.2.4
+
+  # A TOML metadata version must never stand in for the package version.
+  # Use an untagged version to check HEAD, including historical layouts.
+  for crate in schematron-core schematron-fake schematron-cli schematron; do
+    printf '[package.metadata.tool]\nversion = "1.3.0"\n[package]\nname = "%s"\nversion="1.3.0"\n' "$crate" > "$crate/Cargo.toml"
+  done
+  printf '[dependencies]\nschematron-core = "^1.3.0"\n' >> schematron-cli/Cargo.toml
+  git commit -q -am "metadata before package"
+  check 0 "may be released" "$passed" v1.3.0
+  : > "$gh_calls"
+  sed 's/version="1.3.0"/version="1.2.3"/' schematron-cli/Cargo.toml > new && mv new schematron-cli/Cargo.toml
+  git commit -q -am "wrong package version"
+  check 1 "schematron-cli is version '1.2.3'" "$passed" v1.3.0
+  git show HEAD~1:schematron-cli/Cargo.toml > schematron-cli/Cargo.toml
+  printf '[target.x86_64-pc-windows-msvc.dependencies]\ngenerator = { package = "schematron-fake", optional = true, version = "1.2.3" }\n' >> schematron/Cargo.toml
+  git commit -q -am "stale renamed sibling on one platform"
+  # Fix the working copy only. The stale requirement in the commit still counts.
+  git show HEAD~1:schematron/Cargo.toml > schematron/Cargo.toml
+  check 1 "dependency schematron-fake must specify release version 1.3.0" "$passed" v1.3.0
+  sed 's/name = "schematron"/name = "another"/' schematron/Cargo.toml > new && mv new schematron/Cargo.toml
+  git commit -q -am "wrong package name"
+  check 1 "expected package name schematron" "$passed" v1.3.0
+  [ ! -s "$gh_calls" ] || fail "release with invalid manifests reached the CI check"
+)
+
+# Older tags have no root Cargo.toml. Cargo would choose schematron-cli/target
+# there, but the archive step always reads from the root target directory.
+if command -v ruby >/dev/null 2>&1; then
+  ruby -ryaml -rshellwords - "$repo_root/.github/workflows/release.yml" > "$tmpdir/package.sh" <<'RUBY'
+jobs = YAML.safe_load(File.read(ARGV.fetch(0))).fetch("jobs")
+build = jobs.fetch("build")
+steps = build.fetch("steps")
+checkout = steps.find { |step| step["uses"].to_s.start_with?("actions/checkout@") }
+unless build.fetch("needs").include?("check") &&
+       checkout.dig("with", "ref") == "${{ needs.check.outputs.commit }}" &&
+       jobs.dig("check", "outputs", "commit") == "${{ steps.verified.outputs.commit }}"
+  abort "Release builds must check out the commit that passed the release check"
+end
+args = Shellwords.split(steps.find { |step| step["name"] == "Build" }.fetch("run"))
+unless args.each_cons(2).include?(["--target-dir", "target"])
+  abort "Set the release target directory explicitly for pre-workspace tags"
+end
+puts steps.find { |step| step["name"] == "Smoke test and package" }.fetch("run")
+RUBY
+  (
+    cd "$tmpdir"
+    export TAG=v1.2.3 TARGET=x86_64-unknown-linux-musl GITHUB_ENV="$tmpdir/env" TMPDIR="$tmpdir"
+    bin="target/$TARGET/release/schematron"
+    mkdir -p "$(dirname "$bin")" schematron-cli/LICENSES
+    touch LICENSE.md schematron-cli/README.md
+    cat > "$bin" <<'EOF'
+#!/bin/sh
+if [ "$1" = --version ]; then echo "schematron $VERSION"; fi
+EOF
+    chmod +x "$bin"
+    if VERSION=1.2.2 bash -eo pipefail package.sh >version.log 2>&1; then
+      fail "release accepted a binary with the wrong version"
+    fi
+    assert_contains "$(cat version.log)" "Expected schematron 1.2.3" "binary version"
+    VERSION=1.2.3 bash -eo pipefail package.sh
+    archive="schematron-1.2.3-$TARGET.tar.gz"
+    assert_contains "$(cat "$GITHUB_ENV")" "ARCHIVE=$archive" "archive name"
+    tar -xOzf "$archive" schematron | cmp - "$bin"
+  )
+fi

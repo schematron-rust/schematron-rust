@@ -65,6 +65,7 @@ A new direct dependency fails the test until it is listed.
 | `clap` | Command line (`schematron-cli`) |
 | `schematron-core`, `schematron-fake`, `schematron-cli` | Path dependencies between this project's own crates |
 | `regex` | XPath 2.0 regular expressions |
+| `regex-syntax` | Parse the validator's translated patterns for fake XML generation |
 | `rust_decimal` | Exact decimals |
 | `assertables`, `criterion` | Tests and benchmarks |
 | `Saxon-HE`, `xmlresolver` | External XPath comparison only. The test script verifies the two Maven Central jars with SHA-256. |

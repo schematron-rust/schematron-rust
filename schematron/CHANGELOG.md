@@ -3,11 +3,8 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
-## Unreleased
+## 0.28.0 - 2026-12-29
 
-- The repository is now one Cargo workspace with a single lockfile.
-  `schematron-cli` repeats the release profile, so `cargo install` of it keeps
-  overflow checks.
 - **Breaking:** `cargo install schematron` no longer installs the command. Use
   `cargo install schematron-cli`; the command is still named `schematron`.
 - **Breaking:** no feature of `schematron` is on by default. Add
@@ -18,6 +15,23 @@ git history; this file starts where the first output-affecting change did.
   Build them with `SvrlOptions::new()`, `SvrlOptions::findings_only()`,
   `TextOptions::new()`, or `TextOptions::verbose()` and the `with_*` methods
   rather than struct literals.
+- Raised the MSRV to Rust 1.99 (current stable 1.101 minus two).
+- `--portability` now warns when `following::` starts at an attribute
+  matched by a rule, including in predicates, inline messages, and XPath
+  2.0/3.0 expression steps.
+- `schematron fake` can now place text before, between and after child
+  elements. It can generate values for `matches()` with constant or
+  computed patterns and flags. It reuses the validator's `id()` and
+  `key()` indexes to fill references, including a single path inside
+  `concat()`, and can copy values from documents loaded by `document()`.
+- Keeping the best generated document no longer reads its external
+  files a second time. Repairs and subtree copies now respect the initial
+  limit of 200 elements beneath the root.
+- `schematron fake` reports an unknown phase with exit code 3 even if
+  the schema names no element to generate.
+- The repository is now one Cargo workspace with a single lockfile.
+  `schematron-cli` repeats the release profile, so `cargo install` of it keeps
+  overflow checks.
 
 ## 0.27.0 - 2026-12-27
 

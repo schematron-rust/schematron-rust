@@ -4,7 +4,7 @@
 //! Schematron tool as SVRL, to a pipeline as JSON, or to a person as text.
 //!
 //! ```sh
-//! cargo run --example report_formats
+//! cargo run --example report_formats --features serde
 //! ```
 
 use schematron::svrl::SvrlOptions;

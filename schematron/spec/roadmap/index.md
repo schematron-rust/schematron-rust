@@ -285,18 +285,25 @@
   marks, incremental sequence limits across `tokenize()`, `data()` and
   `distinct-values()`, and checks against Saxon-HE for selected XPath
   expressions (0.21.2–0.21.3)
+- The [December 22 audit fixes](../../../tasks.md#audit-2026-12-22)
+  for incorrect validation results, crashes, resource limits and ISO
+  conformance (0.23.0–0.24.0)
+- [Saxon-HE comparisons](../testing/index.md#xpath-20-and-30) of untyped
+  values against booleans, atomized values against numbers, empty operands,
+  aggregates and XML Schema `\w` (0.24.0)
+- Decimal seconds and checked date comparisons (0.27.0)
+- Lean default `schematron` wrapper (`default = []`, `full` feature), `#[non_exhaustive]` report options, richer `schematron fake` mixed-content/regex/reference synthesis, expanded `--portability` checks, and MSRV 1.99 (0.28.0)
 
 ## Next
 
-Ordered by value, not by how the XPath 2.0 phases happened to be numbered.
+1. Follow the [release and distribution tasks](../../../tasks.md#next-in-priority-order-2026-12-28).
+2. Extend [streaming](../streaming/index.md) when a real schema and
+   document demonstrate a record-local pattern the checker refuses.
+   Compare findings, order and locations against whole-document validation.
 
-1. **The [known defects](../conformance/index.md#known-defects)** from the
-   2026-12-22 audit: wrong clean results and crashes first, then XPath 2.0
-   results and resource limits, then ISO conformance. The
-   [task list](../../../tasks.md#audit-2026-12-22) has the order.
-2. **Wider Saxon-HE comparison**: untyped values against booleans, atomized
-   values against numbers, empty operands, aggregates and `\w`.
-3. **`no_std` core** — **blocked, and the earlier reasoning here was wrong.**
+## Blocked
+
+- **`no_std` core** — **blocked, and the earlier reasoning here was wrong.**
    The claim was that only I/O and the resolver need `std`. They are not the
    obstacle: `quick-xml`, which this crate's XML parser is built on, declares
    no `no_std` support and reaches for `std::io` and `std::error` throughout.

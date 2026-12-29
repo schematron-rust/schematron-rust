@@ -290,15 +290,17 @@ impl Generator {
             return self.literal(of);
         }
 
+        // Inside a predicate the focus may be any node. For instance,
+        // b/@i has two items at the first a, but just one at /r.
         let node = self.rng.pick(&[
-            "a[1]",
-            "a[2]",
-            "a[1]/b[1]",
-            "a[1]/b[2]",
-            "a[1]/c",
-            "a[2]/c",
-            "b",
-            "b/b",
+            "/r/a[1]",
+            "/r/a[2]",
+            "/r/a[1]/b[1]",
+            "/r/a[1]/b[2]",
+            "/r/a[1]/c",
+            "/r/a[2]/c",
+            "/r/b",
+            "/r/b/b",
         ]);
         match of {
             Integer => format!("xs:integer({node}/@i)"),
@@ -510,7 +512,7 @@ impl Generator {
                 }
                 4 => format!("sum({})", self.many(Double, d)),
                 5 => {
-                    let node = self.rng.pick(&["a[1]", "a[2]/c", "b"]);
+                    let node = self.rng.pick(&["/r/a[1]", "/r/a[2]/c", "/r/b"]);
                     format!(
                         "({node}/@n {} {})",
                         self.rng.pick(&["+", "-", "*", "div"]),
@@ -614,12 +616,12 @@ impl Generator {
                 13 => format!(
                     "string({})",
                     self.rng.pick(&[
-                        "a[1]",
-                        "a[2]/c",
-                        "b",
-                        "a[1]/comment()",
-                        "processing-instruction()",
-                        "missing"
+                        "/r/a[1]",
+                        "/r/a[2]/c",
+                        "/r/b",
+                        "/r/a[1]/comment()",
+                        "/r/processing-instruction()",
+                        "/r/missing"
                     ])
                 ),
                 _ => self.cast(Text),
@@ -1112,6 +1114,17 @@ fn generate(seed: u64, three: bool) -> String {
     }
 }
 
+#[test]
+fn casts_in_generated_predicates_keep_their_single_attribute() {
+    let document = Document::from_str(DOCUMENT).unwrap();
+    let expression = generate(71102, true);
+    assert_eq!(
+        ours(&expression, "xslt3", &document).unwrap(),
+        "node r:text12tail~node a:text12~node b:",
+        "{expression}"
+    );
+}
+
 /// Evaluate every expression in one Java process. An error in one is reported
 /// as its code and does not stop the rest.
 ///
@@ -1158,7 +1171,11 @@ pub(super) fn theirs(expressions: &[String]) -> Vec<String> {
     output.lines().map(ToString::to_string).collect()
 }
 
-pub(super) fn ours(expression: &str, binding: &str, document: &Document) -> Result<String, String> {
+pub(super) fn ours(
+    expression: &str,
+    binding: &str,
+    document: &Document,
+) -> schematron_core::Result<String> {
     let schema = format!(
         r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="{binding}">
              <ns prefix="p" uri="http://example.com/p"/>
@@ -1166,10 +1183,7 @@ pub(super) fn ours(expression: &str, binding: &str, document: &Document) -> Resu
              <pattern><rule context="r"><report test="true()"><value-of select="{}"/></report></rule></pattern></schema>"#,
         escape_attribute(&describe(expression))
     );
-    let report = Schema::from_str(&schema)
-        .map_err(|e| e.to_string())?
-        .validate(document)
-        .map_err(|e| e.to_string())?;
+    let report = Schema::from_str(&schema)?.validate(document)?;
     let text = report
         .assertions()
         .next()

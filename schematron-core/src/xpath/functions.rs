@@ -2491,7 +2491,11 @@ fn translate_char_class(chars: &mut std::str::Chars<'_>, out: &mut String) -> Re
 
 /// Builds a regular expression from an XPath 2.0 pattern and flag string,
 /// reusing recently compiled patterns on the current thread.
-fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
+///
+/// # Errors
+///
+/// Returns the XPath diagnostic for invalid flags or an invalid pattern.
+pub fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
     let key = (pattern.to_string(), flags.to_string());
     if let Some(cached) = REGEX_CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
         return Ok(cached);

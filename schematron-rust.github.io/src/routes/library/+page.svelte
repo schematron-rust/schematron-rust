@@ -28,13 +28,17 @@
   <SummaryList label="Crate facts">
     <SummaryListItem term="Version">{VERSION}</SummaryListItem>
     <SummaryListItem term="MSRV">{MSRV} — policy: current stable minus two</SummaryListItem>
-    <SummaryListItem term="Default features">None</SummaryListItem>
-    <SummaryListItem term="Optional features"><code>serde</code>, <code>cli</code>, <code>fake</code>, or <code>full</code> for all three</SummaryListItem>
+    <SummaryListItem term="Features"><code>serde</code>, <code>cli</code>, <code>fake</code>, <code>full</code></SummaryListItem>
     <SummaryListItem term="Unsafe code">None</SummaryListItem>
     <SummaryListItem term="Licence">MIT, Apache-2.0, BSD-3-Clause, GPL-2.0-only, GPL-3.0-only, OGL-UK-3.0, or CC-BY-SA-4.0, at your option</SummaryListItem>
   </SummaryList>
 
   <InsetText>
+    <p>
+      No features are enabled by default; <code>full</code> enables
+      <code>serde</code>, <code>cli</code>, and <code>fake</code>. To use JSON
+      reports, run <code>cargo add schematron --features serde</code>.
+    </p>
     <p>
       The <code>serde</code> feature adds <code>serde</code>,
       <code>serde_json</code>, and <code>Report::to_json</code>; the
@@ -82,7 +86,7 @@ fn main() -> schematron::Result<()> {
   <p>One run renders three ways:</p>
 
   <CodeBlock label="Three renderings of one report"><code>{`let svrl = report.to_svrl();   // SVRL, for other Schematron tooling
-let json = report.to_json()?;  // JSON, keeping the tree structure
+let json = report.to_json()?;  // JSON (requires the serde feature)
 let text = report.to_text();   // for a person`}</code></CodeBlock>
 
   <p>And it can be queried directly, instead of scraped back out of text:</p>
@@ -189,7 +193,7 @@ let report = schema.validate_streaming(file, &ValidateOptions::new())?;`}</code>
   <p>Run these in the <code>schematron/</code> directory of a clone:</p>
 
   <CodeBlock label="Runnable examples"><code>{`cargo run --example validate_file        # the shortest useful program
-cargo run --example report_formats       # SVRL, JSON, and text from one run
+cargo run --example report_formats --features serde # include JSON
 cargo run --example embedded_schema      # includes served from memory
 cargo run --example parallel_validation  # one schema, eight threads
 cargo run --example streaming_validation # bounded memory, one record at a time

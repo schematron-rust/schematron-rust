@@ -78,6 +78,9 @@ pub use eval::{evaluate, EvalError};
 pub(crate) use eval::{evaluate_boolean, matches_node_test};
 pub(crate) use eval::{pattern_work, with_work_budget, work_for_nodes};
 pub(crate) use eval::{with_work_policy, work_policy, WorkPolicy, SHIPPED_WORK};
+// The fake generator samples the same translated pattern the validator uses.
+#[doc(hidden)]
+pub use functions::build_regex;
 pub use functions::{
     check_function, check_regex, function_names, function_names_v2, function_names_v3,
 };

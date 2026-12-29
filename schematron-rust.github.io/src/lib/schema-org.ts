@@ -167,7 +167,7 @@ export const HELP_FAQ_ITEMS: FaqItem[] = [
   {
     question: 'A large document runs out of memory, or takes too much of it.',
     answer:
-      'Try --stream (or Schema::validate_streaming): it validates one repeating record at a time — the document element\'s direct children, e.g. <order> under <orders> — instead of materialising the whole document. Only for a schema whose rules are local to one record\'s own subtree; anything else (key(), id(), document(), following::, a schema- or phase-scoped <let>, among others) is refused by name rather than silently falling back. See spec/streaming/ for exactly what qualifies.'
+      'Try --stream or Schema::validate_streaming. Each direct child of the document element is one record, including its entire subtree. The report keeps findings and any requested rule firings. Streaming allows a record-local <let> inside a rule. Bindings at schema, phase or pattern scope and functions such as key(), id() and document() prevent streaming. The command explains why it refused a schema. See spec/streaming/ for the full list.'
   },
   {
     question: 'My schema works here but behaves differently under another processor.',

@@ -293,6 +293,25 @@ impl Keys {
         self.indexes.contains_key(name)
     }
 
+    /// Stable order for seeded generation. The run's base index can also
+    /// contain nodes appended by document(), which are not local targets.
+    pub(crate) fn primary_values(&self, name: &str, document: &Document) -> Vec<&str> {
+        let mut values: Vec<_> = self
+            .indexes
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter(|(_, nodes)| {
+                nodes
+                    .iter()
+                    .any(|&n| document.root_of(n) == document.root())
+            })
+            .map(|(value, _)| value.as_str())
+            .collect();
+        values.sort_unstable();
+        values
+    }
+
     /// How many keys are declared.
     #[must_use]
     pub fn len(&self) -> usize {

@@ -120,7 +120,7 @@ cargo install schematron-cli  # the `schematron` CLI, including `schematron fake
 brew install schematron-rust/tap/schematron   # the same, with Homebrew (macOS, Linux)
 sudo apt-get install schematron               # the same, with APT (Debian, Ubuntu) from https://schematron-rust.github.io/apt
 winget install schematron    # the same, with winget (Windows), once microsoft/winget-pkgs#515173 is merged
-cargo add schematron         # the library (version 0.27.0; MSRV 1.98)
+cargo add schematron         # the library (version 0.28.0; MSRV 1.99)
 ```
 
 No feature is on by default: `serde` adds JSON reports, `cli` adds `schematron::cli`, `fake` adds

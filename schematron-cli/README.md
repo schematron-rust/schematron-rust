@@ -30,8 +30,8 @@ sudo apt update
 sudo apt install schematron
 ```
 
-Either crate installs the same `schematron` command; install one of the two. The
-winget package is waiting for [Microsoft's review](https://github.com/microsoft/winget-pkgs/pull/515173).
+The `schematron-cli` crate installs the `schematron` command.
+The winget package is waiting for [Microsoft's review](https://github.com/microsoft/winget-pkgs/pull/515173).
 
 ```sh
 schematron --schema rules.sch data.xml
@@ -61,7 +61,7 @@ Run in rootless Podman (`FROM scratch` static musl image, non-root `65532:65532`
 make container-build
 podman run --rm --network=none --read-only --cap-drop=ALL \
   --security-opt=no-new-privileges --user 65532:65532 \
-  -v "$PWD:/work:ro" localhost/schematron-rust/schematron:0.27.0 \
+  -v "$PWD:/work:ro" localhost/schematron-rust/schematron:0.28.0 \
   -s /work/rules.sch /work/data.xml
 ```
 

@@ -54,6 +54,8 @@ structure while the SVRL output stays wire-compatible.
 | `svrl:successful-report` | A `report` whose test evaluated true. |
 | `svrl:text` | The instantiated human-readable message. |
 | `svrl:diagnostic-reference` | Per `@diagnostics` reference on the assertion. |
+| `svrl:property-reference` | Per `@properties` reference on the assertion. |
+| `svrl:ns-prefix-in-attribute-values` | Once per schema `ns`, so a consumer can interpret `@location` and `@test`. |
 
 When **reading** SVRL, a `diagnostic-reference` whose message is bare
 character data rather than a nested `svrl:text` is accepted too. That is the
@@ -62,8 +64,6 @@ producer of SVRL; a reader that insisted on the nested form could not read the
 output of the tool this crate is measured against. Only the element's own text
 nodes are taken, never its descendants', so a `failed-assert` message never
 absorbs the text of the diagnostics beneath it.
-| `svrl:property-reference` | Per `@properties` reference on the assertion. |
-| `svrl:ns-prefix-in-attribute-values` | Once per schema `ns`, so a consumer can interpret `@location` and `@test`. |
 
 ## Attributes on failed-assert / successful-report
 
@@ -89,9 +89,12 @@ buys:
   can be read in and diffed against this one's, which is the strongest
   evidence available that the two agree.
 
+For the [strict invoice example](../cli/index.md#text-output) rendered
+with `-f svrl`, all four failures survive the round trip.
+
 ```rust
 let report = Report::from_svrl(&svrl)?;
-assert_eq!(report.count_failures(), 2);
+assert_eq!(report.count_failures(), 4);
 ```
 
 ### Reconstructing the tree from a flat document

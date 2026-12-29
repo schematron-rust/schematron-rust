@@ -273,9 +273,9 @@ is the policy working, not a problem. Apply them.
 
 ## Add a dependency
 
-Usually: don't. The crate depends on `quick-xml`, `thiserror`, `regex`, and
-`rust_decimal`, plus `serde`/`serde_json` behind a default feature and `clap` in
-`schematron-cli`, and that is a feature of it.
+Usually: don't. The workspace depends on `quick-xml`, `thiserror`, `regex`, and
+`rust_decimal`, plus `serde`/`serde_json` behind the `serde` feature, `clap` in
+`schematron-cli`, and `regex-syntax` in `schematron-fake`, and that is a feature of it.
 
 If you must: check the dependency's own MSRV fits ours, state the reason in
 the pull request, and confirm it does not pull in C.
@@ -291,11 +291,13 @@ checks it): `schematron-core`, `schematron-fake`, `schematron-cli`,
 2. [`CHANGELOG.md`](../CHANGELOG.md). Lead with what changes for someone who
    already depends on the crate — behaviour first, then additions, then fixes.
    A release that alters output says so plainly.
-3. `cargo package --list` in each — check nothing unwanted is included, and
-   that `schematron` still ships `spec/` and `examples/`.
+3. Review `cargo package --list` in each crate for unwanted files. The
+   [packaged feature test](../spec/testing/index.md#native-runners-and-packaged-features)
+   in the full gate also checks the wrapper's specification and examples
+   against the source tree.
 4. All four gates in `schematron-core`, `bin/ci-local --full`, the
-   differential suite with `SCHEMATRON_SKELETON` set, and `cargo bench`
-   against a saved baseline.
+   differential suite with `SCHEMATRON_SKELETON` set, and
+   [Criterion against a saved baseline](../spec/testing/index.md#benchmarks).
 5. Commit the change (on its own branch, per this repository's standing
    workflow) and merge it into `main` with `--no-ff`, then push `main` to
    `origin`. An agent working in this repository is authorized to run that
@@ -316,10 +318,13 @@ checks it): `schematron-core`, `schematron-fake`, `schematron-cli`,
    `schematron-rust/homebrew-tap` first, because the formula names them. Then
    commit the formula there as `Formula/schematron.rb` and push. Check that
    `brew install schematron-rust/tap/schematron` says `Pouring`.
-9. winget, once that run has succeeded: `bin/winget-manifest v<version> OUT`,
-   then a pull request to `microsoft/winget-pkgs` that adds only those three
-   files, under `manifests/s/schematron-rust/schematron/<version>/`. Microsoft
-   reviews it.
+9. After the Windows job succeeds, run `bin/winget-manifest v<version> OUT`.
+   The script uses Python 3 to check the ZIPs and the architecture of each
+   executable. An optional third argument names a directory of downloaded
+   archives. If a cached ZIP fails validation, replace it with the matching
+   release asset before retrying. The pull request to `microsoft/winget-pkgs`
+   adds only the three generated files under
+   `manifests/s/schematron-rust/schematron/<version>/` for Microsoft to review.
 10. Debian/Ubuntu APT, once that run has succeeded:
     `bin/cargo-dist-apt --gpg-key-id 82BF111F447042D14B08AF68D2724C1A0E3153FD`
     (or `make dist-apt`) to build `amd64` and `arm64` via `cargo dist` +

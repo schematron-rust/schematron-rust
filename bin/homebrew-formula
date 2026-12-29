@@ -6,6 +6,7 @@
 #
 # The formula installs the binaries that .github/workflows/release.yml attached
 # to TAG's GitHub release. They are downloaded, unless DIR already holds them.
+# Python 3 checks the architecture of each executable before bottling.
 #
 # BOTTLES is a new directory for the bottles: the same binaries, laid out as
 # Homebrew installs them. Without bottles Homebrew treats the formula as a build
@@ -39,12 +40,15 @@ checksum() {
   echo "${line%% *}"
 }
 
-# One `url` and `sha256` pair for the given target.
+# Validate all four inputs before creating the output directory. Keep the
+# checked files for bottle_for so it packages exactly what we inspected.
 source_for() {
   archive="schematron-$version-$1.tar.gz"
-  if [ ! -f "$dir/$archive" ]; then
-    curl -fsSL -o "$dir/$archive" "$base/$archive"
-  fi
+  "$(dirname "$0")/fetch-release-archive" "$base/$archive" "$dir/$archive" || exit $?
+  unpack="$work/unpacked/$1"
+  mkdir -p "$unpack"
+  tar -xzf "$dir/$archive" -C "$unpack" || exit $?
+  python3 "$(dirname "$0")/check-unix-binary" "$1" "$unpack/schematron" || exit $?
   sum=$(checksum "$dir/$archive")
   printf '      url "%s/%s"\n      sha256 "%s"' "$base" "$archive" "$sum"
 }
@@ -123,9 +127,11 @@ fi
 # user who built it, and a second run makes the same file.
 bottle_for() {
   keg="$work/$1/schematron/$version"
+  mkdir -p "$work/$1/schematron"
+  mv "$work/unpacked/$2" "$keg"
   mkdir -p "$keg/bin" "$keg/.brew"
-  tar -xzf "$dir/schematron-$version-$2.tar.gz" -C "$keg"
   mv "$keg/schematron" "$keg/bin/schematron"
+  chmod 755 "$keg/bin/schematron"
   cp "$work/schematron.rb" "$keg/.brew/schematron.rb"
   bottle="$bottles/schematron-$version.$1.bottle.tar.gz"
   chmod -R u=rwX,go=rX "$work/$1/schematron"

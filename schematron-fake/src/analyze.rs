@@ -120,14 +120,21 @@ impl Model {
         outer: &[Let],
         phase: &[Let],
     ) {
-        // A path in these starts somewhere else, so only constants help.
-        let constants: Bindings = outer
+        // Outer paths start at the document. Resolve constant aliases in
+        // declaration order, before a later scope can shadow their sources.
+        let mut constants = Bindings::new();
+        for (name, expression) in outer
             .iter()
             .chain(phase)
             .chain(&pattern.lets)
             .filter_map(bound)
-            .filter(|(_, expression)| literal(expression, &[]).is_some())
-            .collect();
+        {
+            if let Some(value) = literal(&expression, &constants) {
+                constants.push((name, Expr::Literal(value)));
+            } else {
+                constants.retain(|(earlier, _)| *earlier != name);
+            }
+        }
         for (rule_index, rule) in pattern.rules.iter().enumerate() {
             let Some(context) = &rule.context else {
                 continue;
@@ -437,6 +444,21 @@ impl Model {
         let read = args.first().and_then(|a| self.slot(a, context));
         let aggregate = matches!(name, "sum" | "avg" | "min" | "max");
         if let Some(slot) = &read {
+            if name == "matches" {
+                let Some(pattern) = args.get(1).and_then(|arg| literal(arg, &self.bound)) else {
+                    return;
+                };
+                let flags = match args.get(2) {
+                    Some(arg) => literal(arg, &self.bound),
+                    None => Some(String::new()),
+                };
+                if let Some(flags) = flags {
+                    for value in crate::pattern::examples(&pattern, &flags) {
+                        self.hint(slot, value);
+                    }
+                }
+                return;
+            }
             self.typed(
                 slot,
                 if aggregate {
@@ -464,12 +486,17 @@ impl Model {
     }
 }
 
-/// A `let` whose value is an expression.
+/// Plain text is a constant. Rich content needs the validator to render
+/// it, so give it no reads or hints while still hiding an outer binding.
 fn bound(binding: &Let) -> Option<(String, Expr)> {
-    match &binding.value {
-        LetValue::Expression(source) => Some((binding.name.clone(), parse(source).ok()?)),
-        LetValue::Content(_) => None,
-    }
+    let value = match &binding.value {
+        LetValue::Expression(source) => parse(source).ok()?,
+        LetValue::Content(content) => match content.as_slice() {
+            [Content::Text(text)] => Expr::Literal(text.clone()),
+            _ => Expr::Sequence(Vec::new()),
+        },
+    };
+    Some((binding.name.clone(), value))
 }
 
 /// What a variable is bound to, and the bindings that value can use.
@@ -519,8 +546,45 @@ pub(crate) fn target_path(expression: &Expr, bindings: &[(String, Expr)]) -> Opt
     }
 }
 
+/// Split a lookup argument into the one writable path and its constant
+/// surroundings. Follow aliases in the scope where each one was defined.
+pub(crate) fn reference_target<'a>(
+    mut argument: &'a Expr,
+    mut bindings: &'a [(String, Expr)],
+    mut remaining: usize,
+) -> Option<(PathExpr, String, String)> {
+    while let Expr::Variable(name) = argument {
+        (argument, bindings) = resolve(name, bindings)?;
+    }
+    let mut prefix = String::new();
+    let mut suffix = String::new();
+    if let Expr::Function { name, args } = argument {
+        if name == "concat" {
+            let mut path = None;
+            for part in args {
+                if let Some(text) = literal(part, bindings) {
+                    // Repeated aliases must not expand beyond the longest
+                    // indexed value that could possibly match.
+                    remaining = remaining.checked_sub(text.len())?;
+                    if path.is_some() {
+                        suffix.push_str(&text);
+                    } else {
+                        prefix.push_str(&text);
+                    }
+                } else if path.is_none() {
+                    path = Some(target_path(part, bindings)?);
+                } else {
+                    return None;
+                }
+            }
+            return Some((path?, prefix, suffix));
+        }
+    }
+    Some((target_path(argument, bindings)?, prefix, suffix))
+}
+
 /// The text of a literal, or of one in a cast such as `xs:date('2024-01-31')`.
-fn literal(expression: &Expr, bindings: &[(String, Expr)]) -> Option<String> {
+pub(crate) fn literal(expression: &Expr, bindings: &[(String, Expr)]) -> Option<String> {
     match expression {
         Expr::Literal(text) => Some(text.clone()),
         Expr::Number(number, _) => Some(format_number(*number)),
@@ -580,6 +644,82 @@ fn examples_of(name: &str) -> &'static [&'static str] {
             NUMBERS
         }
         _ => &[],
+    }
+}
+
+#[test]
+fn abstract_rules_and_unreadable_bindings_supply_no_hints() {
+    let mut model = Model::default();
+    let mut pattern = Pattern::default();
+    pattern.rules.push(Rule {
+        is_abstract: true,
+        ..Rule::default()
+    });
+    let invalid = Let {
+        name: "x".into(),
+        value: LetValue::Expression("(".into()),
+    };
+    assert!(bound(&invalid).is_none());
+    model.read_pattern(0, &pattern, &[], &[]);
+    assert!(model.bindings.is_empty());
+}
+
+#[test]
+fn a_pattern_alias_keeps_the_value_visible_when_it_was_bound() {
+    let schema = schematron_core::Schema::from_str(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+            <let name="format" value="'^INV-[0-9]{6}$'"/>
+            <pattern>
+              <let name="saved" value="$format"/>
+              <let name="format" value="string(/*/@format)"/>
+              <rule context="invoice">
+                <assert test="matches(@id, $saved)">identifier</assert>
+                <assert test="matches(@code, $format)">variable format</assert>
+              </rule>
+            </pattern>
+          </schema>"#,
+    )
+    .unwrap();
+    let mut model = Model::default();
+    model.read_pattern(0, &schema.patterns()[0], &schema.model().lets, &[]);
+    let slot = |attribute: &str| ("invoice".into(), Some(attribute.into()));
+    let hints = &model.hints[&slot("id")];
+    assert!(hints.len() > 1);
+    assert!(hints
+        .iter()
+        .all(|id| id.starts_with("INV-") && id.len() == 10));
+    assert!(!model.hints.contains_key(&slot("code")));
+}
+
+#[test]
+fn references_need_one_writable_input_and_room_for_the_constants() {
+    for source in [
+        "concat('A', 'B')",
+        "concat(@a, @b)",
+        "concat('SKU-', @a, '-EU')",
+        "concat('A', count(item))",
+        "$unknown",
+    ] {
+        assert!(
+            reference_target(&parse(source).unwrap(), &[], 6).is_none(),
+            "{source}"
+        );
+    }
+    let bindings = vec![("prefix".into(), Expr::Literal("Ω-".into()))];
+    let expr = parse("concat($prefix, @code, '-', 'A')").unwrap();
+    let (path, before, after) = reference_target(&expr, &bindings, 8).unwrap();
+    assert_eq!(before, "Ω-");
+    assert_eq!(after, "-A");
+    assert_eq!(path, target_path(&parse("@code").unwrap(), &[]).unwrap());
+}
+
+#[test]
+fn dynamic_regex_inputs_do_not_supply_constant_hints() {
+    let mut model = Model::new(&[]);
+    let slot = ("item".to_string(), None);
+    for source in ["matches(@id, @pattern)", "matches(@id, '^abc$', @flags)"] {
+        model.read_source(source, Some(&slot));
+        assert!(model.hints.is_empty());
     }
 }
 

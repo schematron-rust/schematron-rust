@@ -146,9 +146,17 @@ divergence in [conformance/](../conformance/index.md), established by running bo
 | `ContextSelectsANonElementKind` | A rule on `text()`, `comment()` or `processing-instruction()`: the reference visits only elements and attributes, so the rule never fires |
 | `FlagOrRoleOnTheRule` | `@flag`/`@role` on a rule, inherited by an assertion that sets neither: the reference leaves them off the finding |
 | `SubjectMovesTheLocation` | `@subject`: the reference reports the context node's location instead |
-| `FollowingFromAnAttribute` | `@x/following::…`: the reference excludes the attribute's own element's children |
+| `FollowingFromAnAttribute` | The reference excludes the owning element’s children when `following::` starts at an attribute, including a rule matched on `@x` |
 | `CollidingAttributeContexts` | Rules on both `@x` and `@p:x`: the reference's `@x` rule claims both, so the second never fires |
 | `SpaceBetweenInlineElements` | Whitespace between two inline elements in a message: the reference cannot preserve it |
+
+`FollowingFromAnAttribute` checks the rule context and the expressions in
+its body, including rule bindings, subjects, tests and inline messages. It
+reports the first occurrence per rule. In a rule matching `item/@x | other`,
+both `following::a` and `self::node()/following::a` can start at an attribute.
+Within a predicate the step being filtered supplies the context. An absolute
+path starts at the root, and `../following::a` starts at the parent. The
+check follows path steps, without inferring what variables or functions return.
 
 That is every divergence in [conformance/](../conformance/index.md) that a schema
 can be checked for on its own. The remaining four cannot be, and saying so is

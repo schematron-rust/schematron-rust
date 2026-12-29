@@ -27,11 +27,13 @@
     'A full audit in 0.19.0: bounded evaluation and schema expansion, stricter XML and Namespaces conformance, and a DirectoryResolver for untrusted input',
     'Limits in 0.20.0 on namespace nodes, collected strings and XPath work per pattern, with further XML and XPath conformance fixes',
     'Checked XML encoding declarations, XML Schema regular expression classes, and further XPath 2.0 and 3.0 conformance fixes in 0.21.0',
+    'Document identity fixes, rejection of duplicate UTF-16 byte-order marks, incremental sequence limits across tokenize(), data() and distinct-values(), and checks against Saxon-HE for selected XPath expressions in 0.21.2–0.21.3',
+    'Validation, resource limit and ISO conformance fixes in 0.23.0–0.24.0, with Saxon-HE comparisons for untyped values, empty operands and aggregates',
     'Text comparison by code point, expressions as path steps, comments, and more of the XPath 2.0 and 3.0 function library, checked against Saxon-HE with generated expressions, in 0.25.0',
     'Path steps that preserve repeated inputs, decimal duration arithmetic, linear string sequence comparisons and destination-aware validation of generated files in 0.26.0',
     'Rootless Podman FROM scratch static musl container image with reproducible online and offline builds, Trivy Cargo.lock scanning, CycloneDX SBOM, SLSA provenance, OpenSSH Ed25519 bundle signing, and loopback zot registry verification in 0.26.1',
     'Exact decimal seconds near midnight, mixed-content titles, annotation XPath checks and corrected external rule coverage in 0.27.0',
-    'Document identity fixes, rejection of duplicate UTF-16 byte-order marks, incremental sequence limits across tokenize(), data() and distinct-values(), and checks against Saxon-HE for selected XPath expressions in 0.21.2–0.21.3',
+    'Lean default schematron wrapper (no default features, new full feature), #[non_exhaustive] report options, richer schematron fake mixed-content/regex/reference synthesis, expanded --portability checks and MSRV 1.99 in 0.28.0',
     'Five more lints — unused variables, empty rules, empty patterns, duplicate assertion tests, phases that activate nothing — and rule shadowing generalised from three special cases to pairwise subsumption',
     'extends href, with fragment identifiers on both it and include',
     'A denial of service in nested ranges and for loops, found by fuzzing, closed with a budget shared across every nested construct in one expression',
@@ -89,17 +91,23 @@
   <SectionHeading
     class="section-heading-start"
     eyebrow="Next"
-    heading="Ordered by value, not by phase number"
+    heading="Release and distribution"
     level={2}
   />
 
   <p>
-    One item remains, and it is an argument for <em>not</em> doing the
-    work yet. That is deliberate: a roadmap that only lists ambitions is a wish
-    list.
+    The <a href={REPO + '/blob/main/tasks.md'}>release checklist</a> tracks
+    the next release, package repositories and container distribution.
   </p>
 
-  <Details summary="1. no_std core — blocked, and the earlier reasoning was wrong">
+  <p>
+    To help extend <a href={specUrl('streaming/index.md')}>streaming validation</a>,
+    share a schema and document where each record can be checked independently
+    but <code>--stream</code> refuses the schema. We can then compare the
+    findings, order and locations with whole-document validation.
+  </p>
+
+  <Details summary="Blocked — no_std core">
     <p>
       The claim was that only I/O and the resolver need <code>std</code>. They
       are not the obstacle: <code>quick-xml</code>, which this crate's XML

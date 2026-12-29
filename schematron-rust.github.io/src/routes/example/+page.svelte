@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Alert, InsetText, WarningCallout, Separator, CallToAction, SectionHeading } from '@lilydesignsystem/svelte-headless';
   import CodeBlock from '#lib/CodeBlock.svelte';
-  import { REPO, specUrl } from '#lib/site.js';
+  import { REPO, STRICT_INVOICE, specUrl } from '#lib/site.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -15,7 +15,8 @@
   <h1>Worked example</h1>
   <p>
     One schema, two documents, and the real output of every command on this
-    page. The files are <code>examples/invoice.sch</code>,
+    page. Run the commands from the <code>schematron/</code> directory.
+    The files are <code>examples/invoice.sch</code>,
     <code>examples/invoice-good.xml</code> and
     <code>examples/invoice-bad.xml</code> in
     <a href={REPO}>the repository</a>.
@@ -169,20 +170,7 @@ Also accepted: #ALL, #DEFAULT`}</code></CodeBlock>
 <section class="section prose prose-wide">
   <SectionHeading class="section-heading-start" eyebrow="Run it" heading="The strict phase finds all four" level={2} />
 
-  <CodeBlock label="Validate under the strict phase"><code>{`$ schematron -s examples/invoice.sch -p strict examples/invoice-bad.xml
-
-examples/invoice-bad.xml:
-  error    /invoice[1]
-           An invoice must have an id.
-  error    /invoice[1]/line[1]
-           Quantity must be positive, but is -2.
-           - Quantity is the number of units ordered. It must be a positive number.
-  error    /invoice[1]/line[2]
-           A discount line must have a negative amount, but line has 5.00.
-           - Amount is the line total in the invoice currency. Discounts are negative.
-  warning  /invoice[1]
-           Total is 99.00 but the lines plus tax come to 18.
-  4 findings: 4 failed asserts, 0 reports`}</code></CodeBlock>
+  <CodeBlock label="Validate under the strict phase"><code>{STRICT_INVOICE}</code></CodeBlock>
 
   <p>
     The first column is each finding's <code>@flag</code>. Lines beginning
