@@ -30,7 +30,7 @@ From the repository root:
 ```sh
 bin/ci-local --fast                      # all four crates: format, lints, tests, docs
 make test-coverage                       # every crate has a coverage threshold
-make ci-minimum-supported-rust-version   # the MSRV boundary, Rust 1.98
+make ci-minimum-supported-rust-version   # the MSRV boundary, Rust 1.99
 ```
 
 All three must pass before a change is done. The code is in `schematron-core`,
