@@ -25,7 +25,18 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 crate=$repo_root/schematron-cli
 
 field() {
-  sed -n "s/^$1 = \[*\"\([^\"]*\)\".*/\1/p" "$crate/Cargo.toml" | head -n 1
+  python3 - "$crate/Cargo.toml" "$1" <<'PY'
+import sys, tomllib
+
+path, name = sys.argv[1:]
+with open(path, "rb") as manifest:
+    value = tomllib.load(manifest)["package"][name]
+if name == "authors":
+    value = value[0]
+if not isinstance(value, str) or not value.strip():
+    sys.exit(f"missing package {name} in {path}")
+print(value)
+PY
 }
 
 maintainer=$(field authors)
@@ -208,6 +219,8 @@ write_docs "$pkg/usr/share/doc/schematron" "$version" "Wed, 01 Jan 2020 00:00:00
 # debian/control beside it.
 mkdir "$work/debian"
 printf 'Source: schematron\n\nPackage: schematron\nArchitecture: any\n' > "$work/debian/control"
-depends=$(cd "$work" && dpkg-shlibdeps -O pkg/usr/bin/schematron | sed -n 's/^shlibs:Depends=//p')
+# Keep dependency discovery out of the pipeline so a failure stops the build.
+variables=$(cd "$work" && dpkg-shlibdeps -O pkg/usr/bin/schematron)
+depends=$(printf '%s\n' "$variables" | sed -n 's/^shlibs:Depends=//p')
 
 write_control_and_build "$pkg" "$version" "$arch" "$depends" "$out/schematron_${version}_${arch}.deb"

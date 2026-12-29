@@ -127,6 +127,12 @@ checksum covers the entire ZIP. The Windows workflow also tests installation.
 
 ## APT upgrade compatibility
 
+For a local source build, `bin/build-deb` takes the version and first
+author from the CLI's Cargo `[package]` table. It must finish
+`dpkg-shlibdeps` successfully before packaging and include the detected
+runtime dependencies in the control file. When repackaging static musl
+binaries, use the release tag for the version and omit `Depends`.
+
 The APT publisher must preserve the repository identity already served
 to users. Keep the previous `Origin`, `Label`, `Suite`, `Codename` and
 `Version` fields, including absent fields. The flat repository for
