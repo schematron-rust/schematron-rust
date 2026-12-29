@@ -42,6 +42,10 @@ assert_contains "$out_site" "site=true" "site-only site"
 
 out_rust=$(printf 'schematron-core/src/lib.rs\nrust-toolchain.toml\n' | "$repo_root/bin/ci-changes" --stdin --format=env)
 assert_contains "$out_rust" "rust=true" "rust changes"
+for path in Cargo.toml Cargo.lock .config/nextest.toml .cargo/mutants.toml; do
+  scope=$(printf '%s\n' "$path" | "$repo_root/bin/ci-changes" --stdin --format=env)
+  assert_contains "$scope" "rust=true" "$path workspace change"
+done
 
 out_scripts_ci=$(printf 'bin/ci-local\nMakefile\n.githooks/pre-push\n.github/workflows/ci.yml\nContainerfile\n.containerignore\ndist-workspace.toml\n' | "$repo_root/bin/ci-changes" --stdin --format=env)
 assert_contains "$out_scripts_ci" "scripts=true" "scripts changes"
@@ -104,7 +108,11 @@ cat > "$docs_fake_bin/cargo" <<EOF
 echo "cargo \$*" >> "$cargo_log"
 exit 99
 EOF
-chmod +x "$docs_fake_bin/cargo"
+# dist plan runs cargo metadata even when no Rust build was requested.
+printf '#!/bin/sh\nexec cargo metadata\n' > "$docs_fake_bin/dist"
+chmod +x "$docs_fake_bin/cargo" "$docs_fake_bin/dist"
+mkdir -p "$docs_repo/schematron-cli"
+touch "$docs_repo/dist-workspace.toml" "$docs_repo/schematron-cli/Cargo.toml"
 
 (
   cd "$docs_repo"
@@ -113,7 +121,7 @@ chmod +x "$docs_fake_bin/cargo"
   git config user.email "test@example.invalid"
   git config user.name "CI Test"
   git config commit.gpgsign false
-  git add README.md spec/index.md spec/sample/index.md bin/ci-changes bin/ci-local
+  git add README.md spec/index.md spec/sample/index.md bin/ci-changes bin/ci-local dist-workspace.toml schematron-cli/Cargo.toml
   git commit -q -m "initial"
 
   printf '\nUpdated docs.\n' >> README.md
@@ -123,6 +131,20 @@ if [ -s "$cargo_log" ]; then
   fail "docs-only --changed invoked cargo unexpectedly: $(cat "$cargo_log")"
 fi
 assert_contains "$(cat "$tmpdir/docs-changed.out")" "0 Cargo invocations" "docs-only skip message"
+
+if command -v ruby >/dev/null 2>&1; then
+  (
+    cd "$docs_repo"
+    mkdir -p .github/workflows
+    printf 'run: |\n  cat <<SOURCES\nTypes: deb\nSOURCES\n' > .github/workflows/apt.yml
+    if PATH="$docs_fake_bin:$PATH" ./bin/ci-local --changed > "$tmpdir/yaml.out" 2>&1; then
+      fail "accepted an APT heredoc outside its YAML block"
+    fi
+    assert_contains "$(cat "$tmpdir/yaml.out")" "apt.yml" "workflow syntax error"
+    printf 'run: |\n  cat <<SOURCES\n  Types: deb\n  SOURCES\n' > .github/workflows/apt.yml
+    PATH="$docs_fake_bin:$PATH" ./bin/ci-local --changed >/dev/null
+  )
+fi
 
 # Also verify --base REF classification works on committed changes.
 (
@@ -610,12 +632,12 @@ if reexports_only(source):
 PY
 python3 -B "$repo_root/bin/test-container"
 
-if command -v dist >/dev/null 2>&1; then
+if [ "${1:-}" != --no-cargo ] && command -v dist >/dev/null 2>&1; then
   (cd "$repo_root" && dist plan --output-format=json) > "$tmpdir/dist-plan.json"
-  python3 - "$tmpdir/dist-plan.json" <<'PY'
-import json, pathlib, sys
-plan = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-artifacts = plan.get("artifacts", {})
+fi
+python3 - "$repo_root/dist-workspace.toml" "$tmpdir/dist-plan.json" <<'PY'
+import json, pathlib, sys, tomllib
+config = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))["dist"]
 expected_targets = {
     "aarch64-apple-darwin",
     "aarch64-pc-windows-msvc",
@@ -626,6 +648,14 @@ expected_targets = {
     "x86_64-unknown-linux-gnu",
     "x86_64-unknown-linux-musl",
 }
+if not expected_targets.issubset(config["targets"]):
+    sys.exit("dist configuration is missing release targets")
+if not {"shell", "powershell"}.issubset(config["installers"]):
+    sys.exit("dist configuration is missing release installers")
+plan = pathlib.Path(sys.argv[2])
+if not plan.exists():
+    sys.exit(0)
+artifacts = json.loads(plan.read_text(encoding="utf-8")).get("artifacts", {})
 found_targets = set()
 for name, art in artifacts.items():
     if art.get("kind") == "executable-zip":
@@ -637,7 +667,6 @@ for installer in ("schematron-cli-installer.sh", "schematron-cli-installer.ps1")
     if installer not in artifacts:
         sys.exit(f"dist plan missing installer: {installer}")
 PY
-fi
 
 # bin/cargo-dist-apt CLI, preflight, and multi-version publish flow
 if command -v dpkg-scanpackages >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v gpg >/dev/null 2>&1; then

@@ -120,6 +120,7 @@ if [ "${CI_KEEP_CACHE:-0}" != "1" ]; then
   done
 fi
 
+cargo_free=false
 use_nextest=0
 if [ "${CARGO_NEXTEST:-1}" != "0" ] && command -v cargo-nextest >/dev/null 2>&1; then
   use_nextest=1
@@ -155,6 +156,14 @@ run_step() {
 }
 
 check_scripts_syntax() {
+  # A broken reusable workflow can prevent a release even when CI itself runs.
+  if command -v ruby >/dev/null 2>&1; then
+    (cd "$repo_root" && ruby -ryaml -e '
+      Dir.glob("{.,schematron-rust.github.io}/.github/workflows/*.{yml,yaml}") do |path|
+        YAML.parse_file(path)
+      end
+    ') || return 1
+  fi
   for f in \
     "$repo_root/bin/apt-repo" \
     "$repo_root/bin/build-deb" \
@@ -198,7 +207,7 @@ check_docs_fast() {
   if [ -f "$repo_root/Containerfile" ] && [ -x "$repo_root/bin/container" ]; then
     "$repo_root/bin/container" check-policy || return 1
   fi
-  if [ -f "$repo_root/dist-workspace.toml" ] && [ -f "$repo_root/schematron-cli/Cargo.toml" ] && command -v dist >/dev/null 2>&1; then
+  if [ "$cargo_free" = false ] && [ -f "$repo_root/dist-workspace.toml" ] && [ -f "$repo_root/schematron-cli/Cargo.toml" ] && command -v dist >/dev/null 2>&1; then
     (cd "$repo_root" && dist plan >/dev/null) || return 1
   fi
   if ! command -v python3 >/dev/null 2>&1; then
@@ -365,7 +374,11 @@ run_self_tests() {
   if [ "${CI_LOCAL_IN_SELF_TEST:-0}" = "1" ]; then
     return 0
   fi
-  "$repo_root/bin/test-ci-local"
+  if [ "$cargo_free" = true ]; then
+    "$repo_root/bin/test-ci-local" --no-cargo
+  else
+    "$repo_root/bin/test-ci-local"
+  fi
 }
 
 run_cargo_fmt() {
@@ -494,6 +507,9 @@ case "$mode" in
       changes_human=$("$repo_root/bin/ci-changes" --format=human)
     fi
     eval "$changes_env"
+    if [ "$rust" = false ] && [ "$other" = false ]; then
+      cargo_free=true
+    fi
     printf '%s\n' "$changes_human"
     if [ "${changed_count:-0}" -eq 0 ]; then
       echo "No changed files detected; skipping checks (0 Cargo invocations)."
@@ -506,7 +522,7 @@ case "$mode" in
     if [ "$site" = "true" ]; then
       run_step "site check (pnpm check)" run_site_check
     fi
-    if [ "$rust" = "true" ] || [ "$other" = "true" ]; then
+    if [ "$cargo_free" = false ]; then
       run_smoke_rust_steps
     else
       echo "No Rust files changed (rust=false); skipping Cargo (0 Cargo invocations)."

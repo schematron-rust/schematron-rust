@@ -47,14 +47,18 @@ documented in `target/doc/schematron_cli/`.
 
 | Scope | Matched paths |
 |---|---|
-| `rust` | `schematron/*`, `schematron-core/*`, `schematron-cli/*`, `schematron-fake/*`, `rust-toolchain.toml` |
+| `rust` | `schematron/*`, `schematron-core/*`, `schematron-cli/*`, `schematron-fake/*`, `Cargo.toml`, `Cargo.lock`, `.cargo/*`, `.config/*`, `rust-toolchain.toml` |
 | `site` | `schematron-rust.github.io/*` |
 | `scripts` | `bin/*`, `Makefile`, `.githooks/*` |
-| `ci` | `.github/*`, `.gitignore`, `Containerfile`, `.containerignore` |
+| `ci` | `.github/*`, `.gitignore`, `Containerfile`, `.containerignore`, `dist-workspace.toml` |
 | `docs` | root `*.md`, `spec/*`, `docs/*`, `llms.txt`, `llms.json`, skill directories, `LICENSES/*` |
 | `other` | any unmatched path |
 
 Changes strictly inside `docs`, `site`, `scripts`, or `ci` yield `rust=false`, causing `bin/ci-local --changed` to execute **0 Cargo invocations**.
+This includes indirect calls from `dist plan`. Script and CI changes still
+check the configured targets and installers against `dist-workspace.toml`.
+Smoke, fast, full and standalone self-tests also check the generated plan
+when `dist` is installed.
 
 A rename counts both its old and new path, and a `--base` that names no commit is
 an error. The scopes are a speed heuristic, not proof: the documentation audit
@@ -65,6 +69,10 @@ neither `--changed` nor `--smoke` runs it. `--fast` and CI do.
 ### 3. `bin/ci-local`
 
 `bin/ci-local` (POSIX `sh`) runs cheap checks first and fails fast by default.
+
+The syntax checks also parse YAML in the root and website workflow directories
+when Ruby is installed. A malformed reusable workflow can break a release
+even when the main test workflow runs successfully.
 
 `bin/test-release` runs in local self-tests and in the hosted crate job.
 It tests the selected Git commit with temporary manifests and simulated
