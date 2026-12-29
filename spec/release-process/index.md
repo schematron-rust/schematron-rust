@@ -24,8 +24,8 @@ detailed step by step in
 [`schematron/agents/tasks.md`](../../schematron/agents/tasks.md#release)
 and not duplicated here:
 
-- The version in `Cargo.toml` is bumped correctly for what changed (in
-  0.x, a breaking change is a **minor** bump).
+- The four package versions and the versions they require of one another
+  agree. In 0.x, a breaking change requires a **minor** bump.
 - `CHANGELOG.md` has an entry for it, leading with what changes for
   someone who already depends on the crate.
 - `cargo package --list` shows nothing unwanted and confirms `spec/` and
@@ -37,9 +37,12 @@ and not duplicated here:
   (`SCHEMATRON_SKELETON` set).
 - `cargo bench` shows nothing that reads as a real regression rather than
   machine noise.
-- `bin/check-release v<version>` passes on the commit pushed to `main`: all four
-  crates have the version, and the commit's CI run on `main` succeeded. The
-  release workflow runs the same check and builds nothing without it.
+- `bin/check-release v<version>` checks the four package names, versions and
+  sibling requirements in the selected commit's Cargo manifests, then
+  verifies that commit's CI run on `main` succeeded. This works for older
+  tags that predate the shared workspace. The release workflow builds that
+  checked commit on every platform and verifies the binary's version
+  against the tag before packaging.
 
 ## 2. Who may decide
 
@@ -132,8 +135,6 @@ the bounds in §3.
   repository, and opens a pull request to `microsoft/winget-pkgs`, none of
   which §3 names. Until that is decided, an agent needs an explicit
   instruction for those four steps.
-- **E22.** Run the gate in `schematron-core/` as well as `schematron/`: the
-  contributor documents still name only the second.
 
 ## History
 

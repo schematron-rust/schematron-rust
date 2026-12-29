@@ -298,71 +298,7 @@ EOF
 )
 
 echo "[6/7] Testing bin/check-release..."
-release_repo="$tmpdir/release-repo"
-release_fake_bin="$tmpdir/release-fake-bin"
-mkdir -p "$release_repo" "$release_fake_bin"
-
-# Answers with the next line of the file, and keeps repeating the last one.
-gh_answers="$tmpdir/gh-answers"
-gh_calls="$tmpdir/gh-calls.log"
-cat > "$release_fake_bin/gh" <<EOF
-#!/bin/sh
-echo "\$*" >> "$gh_calls"
-head -n 1 "$gh_answers"
-if [ "\$(wc -l < "$gh_answers")" -gt 1 ]; then
-  sed 1d "$gh_answers" > "$gh_answers.rest" && mv "$gh_answers.rest" "$gh_answers"
-fi
-EOF
-chmod +x "$release_fake_bin/gh"
-
-(
-  cd "$release_repo"
-  git init -q
-  git config user.email "test@example.invalid"
-  git config user.name "CI Test"
-  git config commit.gpgsign false
-  git config tag.gpgsign false
-  for crate in schematron-core schematron-fake schematron-cli schematron; do
-    mkdir "$crate"
-    printf '[package]\nname = "%s"\nversion = "1.2.3"\n\n[dependencies]\nother = { version = "9" }\n' "$crate" > "$crate/Cargo.toml"
-  done
-  git add schematron*/Cargo.toml
-  git commit -q -m "1.2.3"
-  released=$(git rev-parse HEAD)
-
-  # check EXPECTED_STATUS EXPECTED_TEXT ANSWERS ARGUMENT...
-  check() {
-    expected=$1 text=$2
-    printf "$3" > "$gh_answers"
-    shift 3
-    status=0
-    out=$(CHECK_RELEASE_WAIT=0 PATH="$release_fake_bin:$PATH" "$repo_root/bin/check-release" "$@" 2>&1) || status=$?
-    [ "$status" = "$expected" ] || fail "check-release $*: expected status $expected, got $status: $out"
-    assert_contains "$out" "$text" "check-release $*"
-  }
-  passed='completed success url\n'
-
-  check 0 "$released may be released as v1.2.3" "$passed" v1.2.3
-  assert_contains "$(tail -n 1 "$gh_calls")" "head_sha=$released -f branch=main -f event=push" "check-release query"
-  check 0 "waiting for CI" "queued null url\nin_progress null url\n$passed" v1.2.3
-  check 1 "CI did not pass" 'completed failure url\n' v1.2.3
-  check 1 "CI did not pass" 'in_progress null url\ncompleted cancelled url\n' v1.2.3
-  check 1 "still running after an hour" 'queued null url\n' v1.2.3
-  check 1 "no CI run on main" '\n' v1.2.3
-  check 1 "schematron-core is version '1.2.3', not 1.2.4" "$passed" v1.2.4
-  check 1 "not a version tag" "$passed" 1.2.3
-  check 1 "not a version tag" "$passed" 'v1.2.3;id'
-  check 1 "no such commit" "$passed" v1.2.3 no-such-commit
-  check 2 "usage" "$passed"
-
-  # The tag's commit is checked, not the one checked out, and it cannot move.
-  git tag v1.2.3
-  sed 's/1\.2\.3/1.2.4/' schematron-cli/Cargo.toml > new && mv new schematron-cli/Cargo.toml
-  git commit -q -am "one crate only"
-  check 0 "$released may be released as v1.2.3" "$passed" v1.2.3
-  check 1 "already the tag of $released" "$passed" v1.2.3 HEAD
-  check 1 "schematron-core is version '1.2.3'" "$passed" v1.2.4
-)
+sh "$repo_root/bin/test-release"
 
 # bin/homebrew-formula, with stand-ins for the released archives
 (
@@ -634,6 +570,22 @@ assert_contains "$out_err" "mock save to $fresh/" "fresh bundle destination"
 [ -d "$fresh" ] || fail "bundle directory was not created"
 
 python3 "$repo_root/bin/check-crate-settings"
+# A stale minimum can still resolve against the workspace path and pass
+# every build while letting a consumer select the previous patch.
+settings="$tmpdir/manifest-fixture"
+mkdir -p "$settings/bin"
+cp "$repo_root/bin/check-crate-settings" "$settings/bin/"
+cp "$repo_root/Cargo.toml" "$settings/"
+for crate in schematron schematron-core schematron-cli schematron-fake; do
+  mkdir "$settings/$crate"
+  cp "$repo_root/$crate/Cargo.toml" "$settings/$crate/"
+done
+sed '/^schematron-fake = /s/version = "[^"]*"/version = "0.0.0"/' \
+  "$repo_root/schematron/Cargo.toml" > "$settings/schematron/Cargo.toml"
+if python3 "$settings/bin/check-crate-settings" >"$settings/result" 2>&1; then
+  fail "workspace check allowed a stale optional dependency"
+fi
+assert_contains "$(cat "$settings/result")" "schematron-fake" "stale dependency diagnostic"
 python3 -B "$repo_root/bin/test-container"
 
 if command -v dist >/dev/null 2>&1; then

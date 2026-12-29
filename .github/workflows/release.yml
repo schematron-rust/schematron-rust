@@ -33,6 +33,8 @@ jobs:
   check:
     name: Check the version and CI
     runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.verified.outputs.commit }}
     permissions:
       contents: read
       actions: read
@@ -44,10 +46,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Check the version and CI
+        id: verified
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-        run: bin/check-release "$TAG" "refs/tags/$TAG"
+        run: |
+          commit=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          bin/check-release "$TAG" "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
   release:
     name: Create the release
@@ -68,7 +74,7 @@ jobs:
 
   build:
     name: Build (${{ matrix.target }})
-    needs: release
+    needs: [check, release]
     strategy:
       fail-fast: false
       matrix:
@@ -96,22 +102,28 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: refs/tags/${{ env.TAG }}
+          ref: ${{ needs.check.outputs.commit }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
       - name: Build
-        run: cargo build --release --locked --manifest-path schematron-cli/Cargo.toml --target "$TARGET"
+        # Before the workspace migration Cargo defaulted to schematron-cli/target.
+        run: cargo build --release --locked --manifest-path schematron-cli/Cargo.toml --target "$TARGET" --target-dir target
       - name: Smoke test and package
         run: |
           case "$TARGET" in *windows*) exe=.exe ;; *) exe= ;; esac
           bin="$PWD/target/$TARGET/release/schematron$exe"
+          version=$("$bin" --version)
+          if [ "$version" != "schematron ${TAG#v}" ]; then
+            echo "Expected schematron ${TAG#v}, got '$version'" >&2
+            exit 1
+          fi
           if grep -qai vcruntime140 "$bin"; then echo "needs the Visual C++ package"; exit 1; fi
           work=$(mktemp -d)
           printf '%s' '<schema xmlns="http://purl.oclc.org/dsdl/schematron"><pattern><rule context="order"><assert test="total">total</assert></rule></pattern></schema>' > "$work/rules.sch"
-          (cd "$work" && "$bin" --version && "$bin" fake -s rules.sch -o order.xml && "$bin" -s rules.sch order.xml)
+          (cd "$work" && "$bin" fake -s rules.sch -o order.xml && "$bin" -s rules.sch order.xml)
           mkdir "$work/pkg"
           cp "$bin" LICENSE.md schematron-cli/README.md "$work/pkg/"
           cp -R schematron-cli/LICENSES "$work/pkg/LICENSES"

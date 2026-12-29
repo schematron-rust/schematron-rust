@@ -167,6 +167,7 @@ check_scripts_syntax() {
     "$repo_root/bin/test-apt-upgrade" \
     "$repo_root/bin/test-cargo-dist-apt" \
     "$repo_root/bin/test-ci-local" \
+    "$repo_root/bin/test-release" \
     "$repo_root/bin/install-hooks" \
     "$repo_root/bin/make-github-pages" \
     "$repo_root/bin/test-benchmarks" \

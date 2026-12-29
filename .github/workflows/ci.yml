@@ -48,6 +48,12 @@ jobs:
       - name: Format
         run: cargo fmt --check
 
+      - name: Check workspace settings and sibling dependency versions
+        run: python3 ../bin/check-crate-settings
+
+      - name: Test the release checks with local fixtures
+        run: sh ../bin/test-release
+
       - name: Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 

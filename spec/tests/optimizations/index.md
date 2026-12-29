@@ -7,7 +7,7 @@ This specification defines the fast local CI loop, change-aware scope skipping, 
 Local optimizations speed up developer feedback without relaxing any release, safety, or GitHub Actions CI guarantee:
 
 - `-D warnings` remains mandatory for `cargo clippy` and `cargo doc` (`RUSTDOCFLAGS="-D warnings"`).
-- `overflow-checks = true` remains enabled in each crate's `Cargo.toml` `[profile.release]`, alongside `debug = "line-tables-only"` and `split-debuginfo = "unpacked"` in `[profile.dev]`.
+- The workspace keeps `overflow-checks = true` in `[profile.release]`, alongside `debug = "line-tables-only"` and `split-debuginfo = "unpacked"` in `[profile.dev]`.
 - `retries = 0` is enforced in every `nextest` profile (`default`, `ci`, `smoke`) so flaky tests cannot pass by retry.
 - `bin/test-packaged-features`, `bin/test-coverage` (100% merged source coverage of `schematron-core` and `schematron-cli`, 99% of the lines of the other two crates), MSRV verification (`1.98`), differential tests, and Playwright site tests remain unaltered.
 
@@ -15,12 +15,21 @@ Local optimizations speed up developer feedback without relaxing any release, sa
 
 ### 1. `.config/nextest.toml`
 
-`bin/test-ci-local` checks the four crates with `bin/check-crate-settings`.
+Local and hosted CI check the four crates with `bin/check-crate-settings`.
+Each dependency on a sibling must name the release version, including
+optional dependencies. A path build can otherwise succeed with a stale
+minimum version that lets downstream users select an older patch.
 The root `Cargo.toml` holds every profile. `schematron-cli` alone repeats
 `[profile.release]`, unchanged, so that `cargo install` of the published crate
 keeps overflow checks; Cargo warns that it ignores that copy inside the
 workspace. Shared lint policy stays aligned, and crate-specific allowances are
 explicit.
+
+The four libraries have distinct rustdoc output directories. The
+`schematron` executable only calls `schematron_cli::run()`. Its
+`[[bin]]` entry sets `doc = false` so it cannot overwrite the wrapper
+library's `target/doc/schematron/index.html`. The CLI library remains
+documented in `target/doc/schematron_cli/`.
 
 `cargo nextest` reads this file from the workspace root. `bin/ci-local` uses it in `schematron-core/`, which holds the code and most tests, and tests the other three crates with `cargo test`:
 
@@ -55,7 +64,14 @@ neither `--changed` nor `--smoke` runs it. `--fast` and CI do.
 
 ### 3. `bin/ci-local`
 
-`bin/ci-local` (POSIX `sh`) runs cheap checks first and fails fast by default:
+`bin/ci-local` (POSIX `sh`) runs cheap checks first and fails fast by default.
+
+`bin/test-release` runs in local self-tests and in the hosted crate job.
+It tests the selected Git commit with temporary manifests and simulated
+CI responses. When Ruby is available, it also checks the release workflow's
+checkout and target directory and runs its packaging step against two
+stand-in binaries. Only the matching version may reach the archive. These
+checks need neither a Cargo build nor a connection to a forge.
 
 - `--smoke` (default): fast Python/shell checks on `spec/`, `schematron/spec/`, relative Markdown links, `< 40,000`-byte budgets, `llms.txt`/`llms.json` synchronization, and script syntax; `bin/test-ci-local`; `cargo fmt --check`; single-pass `cargo clippy --all-targets -- -D warnings`; and `cargo nextest run --profile smoke --lib` (falling back to `cargo test --lib` when `CARGO_NEXTEST=0` or `cargo-nextest` is absent).
 - `--changed [BASE]`: queries `bin/ci-changes` and runs only the gates required for changed scopes.
