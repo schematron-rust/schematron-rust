@@ -10,6 +10,7 @@ Usage: bin/test-coverage [CRATE ...]
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -37,10 +38,21 @@ def measure(crate: str) -> list[dict]:
     if len(data) != 1:
         raise SystemExit(f"Expected one coverage data set, found {len(data)}")
     source = repository / crate / "src"
-    files = [file for file in data[0]["files"] if Path(file["filename"]).is_relative_to(source)]
-    if not files and not (crate == "schematron" and any(source.rglob("*.rs"))):
-        raise SystemExit(f"Coverage failed: LLVM reported no source files of {crate}")
-    return files
+    return [file for file in data[0]["files"] if Path(file["filename"]).is_relative_to(source)]
+
+
+def reexports_only(source: Path) -> bool:
+    """Fail closed if the wrapper grows any code LLVM should have measured."""
+    lib = source / "lib.rs"
+    if list(source.rglob("*.rs")) != [lib]:
+        return False
+    lines = [line.strip() for line in lib.read_text(encoding="utf-8").splitlines()]
+    return "pub use schematron_core::*;" in lines and all(
+        not line or line.startswith("//") or line == "#![forbid(unsafe_code)]"
+        or re.fullmatch(r'#\[cfg\(feature = "\w+"\)\]', line)
+        or re.fullmatch(r"pub use \w+::\*;|pub use \w+ as \w+;", line)
+        for line in lines
+    )
 
 
 def total(files: list[dict], kind: str) -> tuple[int, int]:
@@ -76,8 +88,8 @@ def check(crate: str) -> str:
             raise SystemExit("Coverage failed: LLVM reported no executable source regions")
         return f"{crate}: {functions} functions and {count} merged executable regions covered (100%)"
     covered, lines = total(files, "lines")
-    if lines == 0 and crate == "schematron":
-        return "schematron: 0 of 0 executable lines (re-export crate, 100.00%)"
+    if lines == 0 and crate == "schematron" and reexports_only(repository / crate / "src"):
+        return "schematron: re-exports only (no executable lines)"
     if lines == 0:
         raise SystemExit(f"Coverage failed: LLVM reported no executable lines of {crate}")
     percent = 100 * covered / lines
@@ -86,9 +98,10 @@ def check(crate: str) -> str:
     return f"{crate}: {covered} of {lines} lines covered ({percent:.2f}%)"
 
 
-crates = sys.argv[1:] or CRATES
-for crate in crates:
-    if crate not in CRATES:
-        raise SystemExit(f"Unknown crate {crate}: expected one of {', '.join(CRATES)}")
-results = [check(crate) for crate in crates]
-print("Coverage passed.", *results, sep="\n")
+if __name__ == "__main__":
+    crates = sys.argv[1:] or CRATES
+    for crate in crates:
+        if crate not in CRATES:
+            raise SystemExit(f"Unknown crate {crate}: expected one of {', '.join(CRATES)}")
+    results = [check(crate) for crate in crates]
+    print("Coverage passed.", *results, sep="\n")

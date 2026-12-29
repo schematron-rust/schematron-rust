@@ -28,7 +28,9 @@ Coverage is a regression gate, not a substitute for the semantic layers
 above. The all-feature suites of `schematron-core` and `schematron-cli` must cover every
 function and every merged executable Rust source region. The suites of
 `schematron-fake` and `schematron` must cover 99% of their
-own crate's lines. CI and `make test-coverage` both run `bin/test-coverage`,
+own crate's lines. LLVM can omit the wrapper entirely while its only source
+contains just re-exports and their attributes. Accept zero executable lines
+only after checking that condition. CI and `make test-coverage` both run `bin/test-coverage`,
 which measures all four. Tests added to
 preserve the threshold must assert observable behaviour or an invariant
 rather than merely execute a line.
@@ -510,12 +512,18 @@ monorepo, Playwright checks the rendered transcripts on the CLI, worked
 example and reports pages against the same text. The standalone site can
 build and run its other tests without a Rust checkout.
 
-From the monorepo root, `python3 bin/test-packaged-features` copies the files
-that each crate's package holds, and validates an example from a fresh
-downstream application of `schematron`. It checks no features, `serde`, `cli`,
-`fake`, and all three, and the command that `schematron` and `schematron-cli`
-install, with and without `serde`. Only `schematron-core` is archived for real:
-the archives of the others need a published version of the crates below them.
+From the monorepo root, `python3 bin/test-packaged-features` runs
+`cargo package --workspace` and checks each of the four archives against
+its file list. It verifies the license files, the wrapper's specification
+and examples, and the release profile in the CLI's packaged manifest.
+Cargo patches point the packaged dependencies at the extracted archives.
+The test checks the resolved lockfiles so a registry copy cannot stand in
+for a workspace crate.
+
+A fresh downstream application of `schematron` validates a packaged
+example. It checks the empty default set,
+`serde`, `cli`, `fake`, all three together and the `full` alias. It also checks
+the command installed by `schematron-cli` with and without `serde`.
 
 `python3 bin/test-wasm` runs a validation on `wasm32-unknown-unknown` in Node.js,
 where there is neither a clock nor threads.

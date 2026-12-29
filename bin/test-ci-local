@@ -586,6 +586,28 @@ if python3 "$settings/bin/check-crate-settings" >"$settings/result" 2>&1; then
   fail "workspace check allowed a stale optional dependency"
 fi
 assert_contains "$(cat "$settings/result")" "schematron-fake" "stale dependency diagnostic"
+python3 -B - "$repo_root/bin" "$tmpdir" <<'PY'
+from pathlib import Path
+import runpy
+import sys
+
+sys.path.insert(0, sys.argv[1])
+reexports_only = runpy.run_path(sys.argv[1] + "/test-coverage")["reexports_only"]
+source = Path(sys.argv[2]) / "wrapper"
+source.mkdir()
+lib = source / "lib.rs"
+exports = "pub use schematron_core::*;\n"
+lib.write_text(exports)
+if not reexports_only(source):
+    sys.exit("coverage rejected a pure re-export")
+lib.write_text(exports + "pub fn unmeasured() {}\n")
+if reexports_only(source):
+    sys.exit("coverage ignored an executable wrapper function")
+lib.write_text(exports)
+(source / "main.rs").write_text("fn main() {}\n")
+if reexports_only(source):
+    sys.exit("coverage ignored a wrapper binary")
+PY
 python3 -B "$repo_root/bin/test-container"
 
 if command -v dist >/dev/null 2>&1; then
