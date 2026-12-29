@@ -148,8 +148,18 @@ SCHEMATRON_SAXON="$jars" cargo test --test main xpath_ -- --ignored
 item. Every test run checks this crate against them, without Java, and the
 command above checks them against Saxon.
 
+Both bindings check untyped values against booleans, atomized numbers,
+empty operands, aggregates and Unicode word characters. Include errors
+and empty results so a conversion to false, zero or an empty string cannot
+pass as the expected result. An expected evaluation error must reach
+evaluation. A failure to compile the schema fails the test. For recorded
+[differences](../xpath2/index.md#divergences-where-20-still-behaves-like-10)
+each engine has its own expected result.
+
 `tests/xpath_generated.rs` builds expressions from a typed grammar, and compares
-the type and the value of every item they give. It leaves out the
+the type and the value of every item they give. A cast that needs one
+attribute selects it from the fixture root, including inside predicates
+where the context node changes. It leaves out the
 [known divergences](../xpath2/index.md#divergences-where-20-still-behaves-like-10).
 `SCHEMATRON_FUZZ_CASES` sets how many expressions each version gets, 2000 by
 default, and `SCHEMATRON_FUZZ_SEED` the first seed. A difference is printed with

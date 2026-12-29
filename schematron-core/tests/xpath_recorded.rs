@@ -5,13 +5,19 @@
 //! test checks the record against Saxon. The namespace prefixes `p` and `xsd` are
 //! declared; `fn` and `xs` are not.
 
-use schematron_core::Document;
+use schematron_core::{Document, Error};
 
 use super::xpath_generated::{ours, theirs, DOCUMENT};
 
 /// An expression, and the type and value of each item it gives, or `error` and a
 /// code. This crate does not promise the same code.
 type Recorded = (&'static str, &'static str);
+
+/// Expression, Saxon-HE result and native result. See spec/xpath2/.
+const DIFFERENCES: &[(&str, &str, &str)] = &[
+    ("data(a[1]/@s) = 7", "error FORG0001", "boolean:false"),
+    ("xs:date('2024-01-31') - @missing", "error XPTY0004", ""),
+];
 
 #[rustfmt::skip]
 const XPATH2: &[Recorded] = &[
@@ -78,6 +84,37 @@ const XPATH2: &[Recorded] = &[
     ("a[1]/@d > a[1]/b/@d", "boolean:true"),
     ("a[1]/@n < 5", "boolean:true"),
     ("a[1]/b/@n < a[1]/@n", "boolean:false"),
+    ("a[2]/@b = true()", "boolean:false"),
+    ("false() = data(a[2]/@b)", "boolean:true"),
+    ("a[1]/b[2]/@b = true()", "boolean:true"),
+    ("a[1]/c/@b = false()", "boolean:true"),
+    ("a[1]/@s = true()", "error FORG0001"),
+    ("a[1]/@b eq true()", "error XPTY0004"),
+    ("data(a/b/@n) = 2.5", "boolean:true"),
+    ("1000 = data(a[2]/c/@n)", "boolean:true"),
+    ("data(a[1]/@i) eq 7", "error XPTY0004"),
+    ("xs:double(data(a[1]/@s)) = 7", "error FORG0001"),
+    ("@missing = false()", "boolean:false"),
+    ("@missing eq false()", ""),
+    ("@missing + 1", ""),
+    ("round(-@missing)", ""),
+    ("xs:date('2024-01-31') - xs:date(@missing)", ""),
+    ("sum(@missing)", "integer:0"),
+    ("avg(@missing)", ""),
+    ("min(@missing)", ""),
+    ("max(@missing)", ""),
+    ("sum(a/b/@i)", "double:-3"),
+    ("avg(data(a/@n))", "double:0.5"),
+    ("min(a/b/@n)", "double:2.5"),
+    ("max(data(a/b/@n))", "double:10"),
+    ("max(a/@s)", "error FORG0001"),
+    ("sum((true(), false()))", "error FORG0006"),
+    ("min((true(), false()))", "boolean:false"),
+    ("max(a/@d/xs:date(.))", "date:2024-01-31"),
+    (r"replace('a_β-€ ９!', '\W', '')", "text:aβ€９"),
+    (r"replace('a_β-€ ９!', '\w', '')", "text:_- !"),
+    (r"matches(codepoints-to-string(769), '^[\w]$')", "boolean:true"),
+    (r"matches(codepoints-to-string(8205), '^\w$')", "boolean:false"),
     ("compare('a', 'b')", "integer:-1"),
     ("compare('b', 'a')", "integer:1"),
     ("compare('a', 'a')", "integer:0"),
@@ -202,10 +239,19 @@ fn this_crate_gives_the_recorded_results() {
             match ours(expression, binding, &document) {
                 Ok(actual) => assert_eq!(actual, *expected, "{binding}: {expression}"),
                 Err(error) => assert!(
-                    expected.starts_with("error "),
+                    expected.starts_with("error ") && matches!(error, Error::XPathEval { .. }),
                     "{binding}: {expression}: {error}"
                 ),
             }
+        }
+    }
+    for binding in ["xslt2", "xslt3"] {
+        for &(expression, _, expected) in DIFFERENCES {
+            assert_eq!(
+                ours(expression, binding, &document).unwrap(),
+                expected,
+                "{binding}: {expression}"
+            );
         }
     }
 }
@@ -213,13 +259,17 @@ fn this_crate_gives_the_recorded_results() {
 #[test]
 #[ignore = "needs Java and Saxon-HE, see spec/testing"]
 fn saxon_gives_the_recorded_results() {
-    let recorded = || XPATH2.iter().chain(XPATH3);
-    let expressions: Vec<String> = recorded()
-        .map(|(source, _)| (*source).to_string())
-        .collect();
+    let recorded = || {
+        XPATH2.iter().chain(XPATH3).copied().chain(
+            DIFFERENCES
+                .iter()
+                .map(|&(expression, saxon, _)| (expression, saxon)),
+        )
+    };
+    let expressions: Vec<String> = recorded().map(|(source, _)| source.to_string()).collect();
     let results = theirs(&expressions);
     assert_eq!(results.len(), expressions.len());
     for ((expression, expected), actual) in recorded().zip(results) {
-        assert_eq!(actual, *expected, "{expression}");
+        assert_eq!(actual, expected, "{expression}");
     }
 }
