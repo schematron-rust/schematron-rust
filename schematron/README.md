@@ -435,7 +435,7 @@ From the root of the repository, whose code is in `schematron-core`:
 ```sh
 bin/ci-local --fast                      # all four crates: format, lints, tests, docs
 make test-coverage                       # 100% of core and CLI, 99% of lines of the rest
-make ci-minimum-supported-rust-version   # the MSRV boundary, Rust 1.98
+make ci-minimum-supported-rust-version   # the MSRV boundary, Rust 1.99
 ```
 
 Slower, run in `schematron-core` when relevant: `cargo bench`, and

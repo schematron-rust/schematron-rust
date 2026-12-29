@@ -558,7 +558,7 @@ cargo clippy --all-targets -- -D warnings
 cargo doc --no-deps               # must be warning-free
 cargo bench
 cargo +nightly fuzz run fuzz_validate
-cargo +1.98 test --all-features   # the MSRV boundary; see ../rust-msrv-n-minus-2/
+cargo +1.99 test --all-features   # the MSRV boundary; see ../rust-msrv-n-minus-2/
 ```
 
 The last one has to run on the boundary toolchain itself. Testing on a newer

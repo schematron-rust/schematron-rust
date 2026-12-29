@@ -33,7 +33,7 @@ disagree).
 
 ## Repo-level tooling
 
-The root `Cargo.toml` is one workspace with one lockfile, `target/` and set of profiles; the gates run `cargo` inside each crate directory (currently `0.27.0`, MSRV 1.98, all four alike). The code, `fuzz/` and `benches/` are in `schematron-core/`; `schematron/` is the feature-flag wrapper holding `spec/`, `examples/` and `CHANGELOG.md`; `schematron-cli/` and `schematron-fake/` sit on the core. Root `Makefile` targets: `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, `install-hooks`, `test-coverage`, `ci-minimum-supported-rust-version`,
+The root `Cargo.toml` is one workspace with one lockfile, `target/` and set of profiles; the gates run `cargo` inside each crate directory (currently `0.27.0`, MSRV 1.99, all four alike). The code, `fuzz/` and `benches/` are in `schematron-core/`; `schematron/` is the feature-flag wrapper holding `spec/`, `examples/` and `CHANGELOG.md`; `schematron-cli/` and `schematron-fake/` sit on the core. Root `Makefile` targets: `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, `install-hooks`, `test-coverage`, `ci-minimum-supported-rust-version`,
 `test-benchmarks`, `github-pages` / `publish` (push the site subtree), `dist-plan`, `dist-build` (`cargo-dist`, `dist-workspace.toml`), `dist-apt` (`bin/cargo-dist-apt`), `container-build`, `container-test`, `container-test-registry`, `container-scan`, `container-bundle`, `container-test-independence`. Scripts in `bin/`: `ci-local`, `ci-changes`, `container`, `install-hooks`, `test-ci-local`, `make-ci-minimum-supported-rust-version`,
 `make-github-pages`, `test-benchmarks`, `test-coverage`, `test-packaged-features`, `test-wasm`, `check-release` (run before `cargo publish`), `homebrew-formula`, `winget-manifest`, `build-deb`, `apt-repo`, `cargo-dist-apt`, plus `.githooks/pre-push` (3-mirror stamp deduplication). Repo-level `spec/` holds governance and policy
 (`release-process`, `trusted-publishing`, `rust-msrv-n-minus-2`, `rust-checked-arithmetic`, `dependabot`, `agent-skills`, `tests`, ...); CI is in
@@ -56,7 +56,7 @@ Run from the repository root, because the code is not in `schematron/`:
 ```sh
 bin/ci-local --fast                      # all four crates: format, lints, tests, docs
 make test-coverage                       # 100% of core and CLI, 99% of lines of the rest
-make ci-minimum-supported-rust-version   # the MSRV boundary, Rust 1.98
+make ci-minimum-supported-rust-version   # the MSRV boundary, Rust 1.99
 ```
 
 Do not report a change as done on a partial run. If a gate fails for a

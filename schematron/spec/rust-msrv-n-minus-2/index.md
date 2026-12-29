@@ -9,17 +9,17 @@ each of the four crates (`schematron`, `schematron-core`, `schematron-cli` and
 
 ```toml
 [package]
-rust-version = "1.98"
+rust-version = "1.99"
 ```
 
 ## Current value
 
 | | |
 |---|---|
-| Current stable | 1.100 |
+| Current stable | 1.101 |
 | Policy | N-2 |
-| **MSRV** | **1.98** |
-| Verified | `cargo +1.98 test --all-features`, full suite passing |
+| **MSRV** | **1.99** |
+| Verified | `cargo +1.99 test --all-features`, full suite passing |
 
 ## What N-2 means in practice
 
@@ -27,8 +27,8 @@ Rust ships a stable release every six weeks, so two releases is roughly
 **twelve weeks** — about three months. A downstream project that updates its
 toolchain even twice a year is never blocked by this crate.
 
-Counting is by release number, not by date: when stable becomes 1.101, the MSRV
-becomes 1.99, whether or not anything in the crate needed the change.
+Counting is by release number, not by date: when stable becomes 1.102, the MSRV
+becomes 1.100, whether or not anything in the crate needed the change.
 
 ## Why N-2
 
@@ -75,25 +75,25 @@ An MSRV that is written down but never exercised is a guess. Verify with the
 exact toolchain, not with a newer one:
 
 ```sh
-rustup toolchain install 1.98 --profile minimal
-cargo +1.98 test --all-features   # in schematron-core/, then in each other crate
+rustup toolchain install 1.99 --profile minimal
+cargo +1.99 test --all-features   # in schematron-core/, then in each other crate
 ```
 
 `make ci-minimum-supported-rust-version`, from the repository root, does this for
-all four crates, on 1.98 and on the release after it.
+all four crates, on 1.99 and on the release after it.
 
 Testing on a *newer* toolchain proves nothing about the MSRV, because newer
 compilers accept strictly more. The check has to run on the boundary version
 itself.
 
-Note that `cargo +1.98 clippy` needs the `clippy` component in that toolchain;
+Note that `cargo +1.99 clippy` needs the `clippy` component in that toolchain;
 the `--profile minimal` install above omits it. Day-to-day linting runs on
 current stable, where `clippy::incompatible_msrv` already catches the same
 class of problem by reading `rust-version`.
 
 ## Updating when stable moves
 
-When Rust `1.101` ships, the MSRV becomes `1.99`. Writing `NEW` for the new
+When Rust `1.102` ships, the MSRV becomes `1.100`. Writing `NEW` for the new
 value, so that nothing below can be copied as if it were a live command:
 
 1. Set `rust-version` to `NEW` in all four `Cargo.toml` files.

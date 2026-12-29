@@ -3,7 +3,7 @@
 name = "schematron-fake"
 version = "0.27.0"
 edition = "2021"
-rust-version = "1.98"  # Keep equal to schematron's; see spec/rust-msrv-n-minus-2/.
+rust-version = "1.99"  # Keep equal to schematron's; see spec/rust-msrv-n-minus-2/.
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
 description = "Fake data generation for Schematron: writes XML documents that satisfy a schema."
 homepage = "https://schematron-rust.github.io"

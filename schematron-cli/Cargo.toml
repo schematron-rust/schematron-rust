@@ -3,7 +3,7 @@
 name = "schematron-cli"
 version = "0.27.0"
 edition = "2021"
-rust-version = "1.98"  # Keep equal to schematron's; see spec/rust-msrv-n-minus-2/.
+rust-version = "1.99"  # Keep equal to schematron's; see spec/rust-msrv-n-minus-2/.
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
 description = "The schematron command line tool: validate, lint and explain Schematron schemas, and generate fake XML documents that satisfy them."
 homepage = "https://schematron-rust.github.io"

@@ -44,7 +44,7 @@ cd ../schematron-core                         # the code lives here
 cargo test --all-features                     # unit, integration, corpus, doc tests
 cargo clippy --all-targets --all-features -- -D warnings
 cargo doc --no-deps --all-features            # must be warning-free
-cargo +1.98 test --all-features               # the MSRV boundary
+cargo +1.99 test --all-features               # the MSRV boundary
 ```
 
 The documentation audit, the command and the fake data are tested in the other

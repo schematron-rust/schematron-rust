@@ -9,7 +9,7 @@ Local optimizations speed up developer feedback without relaxing any release, sa
 - `-D warnings` remains mandatory for `cargo clippy` and `cargo doc` (`RUSTDOCFLAGS="-D warnings"`).
 - The workspace keeps `overflow-checks = true` in `[profile.release]`, alongside `debug = "line-tables-only"` and `split-debuginfo = "unpacked"` in `[profile.dev]`.
 - `retries = 0` is enforced in every `nextest` profile (`default`, `ci`, `smoke`) so flaky tests cannot pass by retry.
-- `bin/test-packaged-features`, `bin/test-coverage` (100% merged source coverage of `schematron-core` and `schematron-cli`, 99% of the lines of the other two crates), MSRV verification (`1.98`), differential tests, and Playwright site tests remain unaltered.
+- `bin/test-packaged-features`, `bin/test-coverage` (100% merged source coverage of `schematron-core` and `schematron-cli`, 99% of the lines of the other two crates), MSRV verification (`1.99`), differential tests, and Playwright site tests remain unaltered.
 
 ## Configuration and scripts
 
@@ -169,4 +169,4 @@ To keep `--smoke` under a few seconds locally, the following remain in `--fast`,
 | Cross-OS (`macos-15-intel`, `windows-latest`) | CI `native` job, all four crates in one job for each system |
 | Differential (`xsltproc` ISO skeleton + Saxon-HE) | CI `differential` job |
 | Coverage of all four crates (`bin/test-coverage`) | `make test-coverage`, CI `coverage` job |
-| MSRV boundary (`1.98` / `1.99`) | `make ci-minimum-supported-rust-version`, CI `msrv` job |
+| MSRV boundary (`1.99` / `1.100`) | `make ci-minimum-supported-rust-version`, CI `msrv` job |

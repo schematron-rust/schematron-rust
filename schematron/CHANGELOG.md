@@ -5,6 +5,7 @@ git history; this file starts where the first output-affecting change did.
 
 ## Unreleased
 
+- Raised the MSRV to Rust 1.99 (current stable 1.101 minus two).
 - **Breaking:** `cargo install schematron` no longer installs the command. Use
   `cargo install schematron-cli`; the command is still named `schematron`.
 - **Breaking:** no feature of `schematron` is on by default. Add

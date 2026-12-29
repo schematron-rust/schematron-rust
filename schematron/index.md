@@ -104,5 +104,5 @@ cd ../schematron-core
 cargo test --all-features
 cargo clippy --all-targets --all-features -- -D warnings
 cargo doc --no-deps --all-features
-cargo +1.98 test --all-features
+cargo +1.99 test --all-features
 ```
