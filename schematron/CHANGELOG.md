@@ -17,6 +17,16 @@ git history; this file starts where the first output-affecting change did.
   rather than struct literals.
 - `--portability` now warns when `following::` starts at an attribute
   matched by a rule, including in predicates and inline messages.
+- `schematron fake` can now place text before, between and after child
+  elements. It can generate values for `matches()` with constant or
+  computed patterns and flags. It reuses the validator's `id()` and
+  `key()` indexes to fill references, including a single path inside
+  `concat()`, and can copy values from documents loaded by `document()`.
+- Keeping the best generated document no longer reads its external
+  files a second time. Repairs and subtree copies now respect the initial
+  limit of 200 elements beneath the root.
+- `schematron fake` reports an unknown phase with exit code 3 even if
+  the schema names no element to generate.
 - The repository is now one Cargo workspace with a single lockfile.
   `schematron-cli` repeats the release profile, so `cargo install` of it keeps
   overflow checks.

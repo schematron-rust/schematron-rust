@@ -14,6 +14,8 @@ keywords = ["schematron", "xml", "fake", "test-data", "generator"]
 categories = ["development-tools::testing", "data-structures"]
 
 [dependencies]
+# Walk the syntax tree already used by the validator's regex engine.
+regex-syntax = { version = "0.8", default-features = false, features = ["std", "unicode-perl", "unicode-case", "unicode-gencat"] }
 schematron-core = { version = "0.27.0", path = "../schematron-core", default-features = false }
 thiserror = "2"
 

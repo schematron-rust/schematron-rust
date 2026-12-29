@@ -818,6 +818,18 @@ fn every_cli_flag_is_documented_and_every_documented_flag_exists() {
 }
 
 #[test]
+fn generated_part_references_validate_when_piped_to_the_command() {
+    let path = examples().join("parts.sch");
+    let schema = path.to_str().unwrap();
+    let made = run(&["fake", "-s", schema, "--seed", "7"]);
+    assert_eq!(code(&made), 0, "{made:?}");
+    assert_contains!(stdout(&made), "<part ");
+    assert_contains!(stdout(&made), "<line ");
+    let checked = run_with_stdin(&["-s", schema, "-"], &made.stdout);
+    assert_eq!(code(&checked), 0, "{checked:?}");
+}
+
+#[test]
 fn every_documented_exit_code_is_described_consistently() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let help = stdout(&run(&["--help"]));

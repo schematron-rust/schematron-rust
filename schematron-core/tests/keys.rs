@@ -336,3 +336,61 @@ fn keys_are_built_per_document_for_a_documents_pattern() {
     assert_eq!(report.count_failures(), 1);
     assert_contains!(report.failures().next().unwrap().text, "Y");
 }
+
+#[test]
+fn generation_uses_the_final_pass_and_keeps_each_index_on_its_own_tree() {
+    use schematron_core::schema::{MemoryResolver, SchemaOptions};
+    use schematron_core::xpath::{parse, Variables};
+    use schematron_core::{PhaseSelection, ValidateOptions};
+    use std::sync::Arc;
+
+    let resolver = MemoryResolver::new().with("other.xml", "<part id='external' code='other'/>");
+    let schema = Schema::from_str_with(
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+        <key name="parts" match="part[@code]" use="(@code, @alias)"/>
+        <pattern><rule context="r">
+          <assert test="document('other.xml')/part[key('parts', 'other')]">external</assert>
+        </rule></pattern>
+        </schema>"#,
+        &SchemaOptions::new().with_resolver(Arc::new(resolver)),
+    )
+    .unwrap();
+    let input =
+        Document::from_str("<r><part id='z' code='b' alias='a'/><part xml:id='a' code='b'/></r>")
+            .unwrap();
+    let opts = ValidateOptions::new().with_current_time(0.0);
+    let (report, indices, snapshot) = schema
+        .validate_for_generation(input.clone(), &opts)
+        .unwrap();
+    assert_eq!(report, schema.validate_with(&input, &opts).unwrap());
+    assert!(report.is_valid());
+    assert_eq!(indices, [0]);
+    assert_eq!(snapshot.key_values("parts"), ["a", "b"]);
+    assert!(snapshot.key_values("unknown").is_empty());
+    assert_eq!(snapshot.id_values(), ["a", "z"]);
+    let doc = snapshot.document();
+    let evaluate = |source| {
+        snapshot.evaluate(
+            &schema,
+            doc.root(),
+            &Variables::new(),
+            &parse(source).unwrap(),
+        )
+    };
+    assert!(evaluate("document('unrequested.xml')").is_none());
+    assert!(evaluate("xs:integer('bad')").is_none());
+    assert_eq!(
+        evaluate("document('other.xml')/part/@id")
+            .unwrap()
+            .to_xpath_string(doc),
+        "external"
+    );
+    assert_eq!(
+        evaluate("year-from-date(current-date())")
+            .unwrap()
+            .to_xpath_string(doc),
+        "1970"
+    );
+    let unknown = opts.with_phase(PhaseSelection::Named("missing".into()));
+    assert!(schema.validate_for_generation(input, &unknown).is_err());
+}

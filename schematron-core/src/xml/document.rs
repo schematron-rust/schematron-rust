@@ -122,16 +122,17 @@ impl Document {
     /// Looking through the tree on every call made a rule that follows
     /// references quadratic, so the first call builds an index.
     pub(crate) fn elements_by_id(&self, node: NodeId, value: &str) -> &[NodeId] {
+        self.id_index(node).get(value).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn id_index(&self, node: NodeId) -> &IdIndex {
         let root = self.root_of(node);
         // The primary tree's index comes first, and the others in order.
         let mut trees = self.extra_roots.iter().zip(self.ids.iter().skip(1));
         let index = trees
             .find(|(&extra, _)| extra == root)
             .map_or(&self.ids[0], |(_, index)| index);
-        index
-            .get_or_init(|| self.index_ids(root))
-            .get(value)
-            .map_or(&[], Vec::as_slice)
+        index.get_or_init(|| self.index_ids(root))
     }
 
     fn index_ids(&self, root: NodeId) -> IdIndex {

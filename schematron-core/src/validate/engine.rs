@@ -17,6 +17,7 @@ use crate::xpath::{
     work_policy, Axis, BinaryOp, Documents, EvalContext, Expr, Item, Keys, NodeTest, PathExpr,
     PathStart, Step, Value, Variables, WorkPolicy, SHIPPED_WORK,
 };
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -132,12 +133,136 @@ pub(crate) fn validate(
     options: &ValidateOptions,
     indices: Option<&mut Vec<usize>>,
 ) -> Result<Report> {
+    let mut input = Cow::Borrowed(document);
+    let (report, ..) = validate_input(schema, &mut input, &mut Documents::new(), options, indices)?;
+    Ok(report)
+}
+
+/// The generator can evaluate a failed comparison against the same tree,
+/// clock and indexes, without resolving any URI a second time.
+#[doc(hidden)]
+pub struct ValidationSnapshot {
+    document: Document,
+    documents: Documents,
+    keys: Keys,
+    time: ValidationTime,
+}
+
+impl ValidationSnapshot {
+    /// The instance with any documents loaded during validation.
+    #[must_use]
+    pub fn document(&self) -> &Document {
+        &self.document
+    }
+
+    /// The values under which the primary instance has entries for `name`.
+    #[must_use]
+    pub fn key_values(&self, name: &str) -> Vec<&str> {
+        self.keys.primary_values(name, &self.document)
+    }
+
+    /// The identifiers in the instance, in a stable order for seeded sampling.
+    #[must_use]
+    pub fn id_values(&self) -> Vec<&str> {
+        let mut values: Vec<_> = self
+            .document
+            .id_index(self.document.root())
+            .keys()
+            .map(String::as_str)
+            .collect();
+        values.sort_unstable();
+        values
+    }
+
+    /// Re-evaluate a candidate expression without loading missing documents.
+    #[must_use]
+    pub fn evaluate(
+        &self,
+        schema: &Schema,
+        node: NodeId,
+        variables: &Variables,
+        expression: &Expr,
+    ) -> Option<Value> {
+        let context = self
+            .time
+            .context(schema, &self.document, node, variables)
+            .with_keys(&self.keys)
+            .with_documents(&self.documents);
+        self.documents.clear_missing();
+        let value = evaluate(expression, &context).ok()?;
+        self.documents.missing().is_empty().then_some(value)
+    }
+}
+
+impl Schema {
+    /// Select patterns and phase bindings before building a candidate. The
+    /// order must match the pattern indices returned by validation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownPhase`] for an undeclared phase.
+    #[doc(hidden)]
+    pub fn patterns_for_generation(
+        &self,
+        selection: &PhaseSelection,
+    ) -> Result<(Vec<&Pattern>, &[Let])> {
+        let model = self.model();
+        let name = resolve_phase(model, selection)?;
+        let active = active_patterns(model, name.as_deref());
+        let bindings = name
+            .as_deref()
+            .and_then(|id| model.phase(id))
+            .map_or(&[][..], |phase| phase.lets.as_slice());
+        Ok((active, bindings))
+    }
+
+    /// Keep the final validation pass for the fake data generator.
+    ///
+    /// # Errors
+    ///
+    /// As [`Schema::validate_with`].
+    #[doc(hidden)]
+    pub fn validate_for_generation(
+        &self,
+        document: Document,
+        options: &ValidateOptions,
+    ) -> Result<(Report, Vec<usize>, ValidationSnapshot)> {
+        let mut input = Cow::Owned(document);
+        let mut documents = Documents::new();
+        let mut indices = Vec::new();
+        let (report, keys, time) = validate_input(
+            self,
+            &mut input,
+            &mut documents,
+            options,
+            Some(&mut indices),
+        )?;
+        let snapshot = ValidationSnapshot {
+            document: input.into_owned(),
+            documents,
+            keys,
+            time,
+        };
+        Ok((report, indices, snapshot))
+    }
+}
+
+fn validate_input(
+    schema: &Schema,
+    input: &mut Cow<'_, Document>,
+    documents: &mut Documents,
+    options: &ValidateOptions,
+    indices: Option<&mut Vec<usize>>,
+) -> Result<(Report, Keys, ValidationTime)> {
     options.validate()?;
     let time = ValidationTime::from_options(options);
-    if !schema.uses_document_function() {
-        return validate_once(schema, document, &Documents::new(), options, time, indices);
-    }
-    validate_loading_documents(schema, document, options, time, indices)
+    let (report, keys) = if schema.uses_document_function() {
+        // Only merging documents mutates the caller's tree.
+        validate_loading_documents(schema, input.to_mut(), documents, options, time, indices)?
+    } else {
+        validate_once(schema, input, documents, options, time, indices)?
+    };
+    Ok((report, keys, time))
 }
 
 /// Validates a streamed document: one repeating record parsed, matched,
@@ -274,16 +399,12 @@ pub(crate) fn validate_streaming<R: std::io::Read>(
 /// feature. See `spec/xpath/`.
 fn validate_loading_documents(
     schema: &Schema,
-    document: &Document,
+    working: &mut Document,
+    documents: &mut Documents,
     options: &ValidateOptions,
     time: ValidationTime,
     mut indices: Option<&mut Vec<usize>>,
-) -> Result<Report> {
-    // A working copy, because merging documents in mutates the arena and the
-    // caller's document must not change under them.
-    let mut working = document.clone();
-    let mut documents = Documents::new();
-
+) -> Result<(Report, Keys)> {
     for _ in 0..MAX_DOCUMENT_PASSES {
         documents.clear_missing();
         // Discard the mapping from the previous, incomplete pass.
@@ -292,8 +413,8 @@ fn validate_loading_documents(
         }
         let outcome = validate_once(
             schema,
-            &working,
-            &documents,
+            working,
+            documents,
             options,
             time,
             indices.as_deref_mut(),
@@ -319,12 +440,12 @@ fn validate_loading_documents(
             // `document(uri)`, and the document holding the second argument's
             // first node for `document(uri, node-set)`.
             let (uri, requested) = request;
-            let base = requested.as_deref().or_else(|| document.base_uri());
+            let base = requested.as_deref().or_else(|| working.base_uri());
             let rebased = schema.resolver().rebase(uri, base);
             let origin = rebased.clone().unwrap_or_else(|| uri.clone());
             // Requesting the primary document itself reuses `working.root()`
             // rather than appending a duplicate copy into the arena.
-            if document
+            if working
                 .base_uri()
                 .zip(rebased.as_deref())
                 .is_some_and(|(primary, name)| same_location(schema.resolver(), primary, name))
@@ -385,7 +506,7 @@ fn validate_once(
     options: &ValidateOptions,
     time: ValidationTime,
     indices: Option<&mut Vec<usize>>,
-) -> Result<Report> {
+) -> Result<(Report, Keys)> {
     let keys = build_keys(schema, document, time)?;
     let run = Run {
         schema,
@@ -438,7 +559,7 @@ fn validate_once(
     } else {
         run_patterns_sequentially(run, &active, &mut variables, indices)?
     };
-    Ok(report)
+    Ok((report, keys))
 }
 
 /// Runs the active patterns one after another, honouring `max_failures`.
@@ -1484,6 +1605,35 @@ mod tests {
         assert!(matches!(rooted, Expr::Binary(BinaryOp::Union, left, right)
             if matches!(*left, Expr::Path(ref path) if path.start == PathStart::Root)
             && matches!(*right, Expr::Path(ref path) if path.start == PathStart::Root)));
+    }
+
+    #[test]
+    fn generation_selects_the_validators_patterns_and_phase_bindings() {
+        let schema = Schema::from_str(
+            r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" defaultPhase="some">
+                 <phase id="some"><let name="limit" value="3"/>
+                   <active pattern="last"/><active pattern="first"/>
+                 </phase>
+                 <pattern id="first"/><pattern id="middle"/><pattern id="last"/>
+               </schema>"#,
+        )
+        .unwrap();
+        let (active, bindings) = schema
+            .patterns_for_generation(&PhaseSelection::Default)
+            .unwrap();
+        assert_eq!(active.len(), 2);
+        assert_eq!(active[0].id.as_deref(), Some("first"));
+        assert_eq!(active[1].id.as_deref(), Some("last"));
+        assert_eq!(bindings[0].name, "limit");
+        let (all, bindings) = schema
+            .patterns_for_generation(&PhaseSelection::All)
+            .unwrap();
+        assert_eq!(all.len(), 3);
+        assert!(bindings.is_empty());
+        assert!(matches!(
+            schema.patterns_for_generation(&PhaseSelection::from("missing")),
+            Err(Error::UnknownPhase { .. })
+        ));
     }
 
     #[test]

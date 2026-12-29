@@ -27,6 +27,7 @@
 #![forbid(unsafe_code)]
 
 mod analyze;
+mod pattern;
 mod rng;
 mod search;
 mod tree;
