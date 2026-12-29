@@ -171,9 +171,7 @@ if [ "$#" -eq 2 ] || [ "$#" -eq 3 ]; then
     arch=${pair%%:*}
     target=${pair##*:}
     archive="schematron-$version-$target.tar.gz"
-    if [ ! -f "$dir/$archive" ]; then
-      curl -fsSL -o "$dir/$archive" "$base/$archive"
-    fi
+    "$repo_root/bin/fetch-release-archive" "$base/$archive" "$dir/$archive"
     unpack=$work/$arch/unpack
     mkdir -p "$unpack"
     tar -xzf "$dir/$archive" -C "$unpack"

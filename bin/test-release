@@ -38,6 +38,38 @@ fi
 EOF
 chmod +x "$release_fake_bin/gh"
 
+# A transfer can leave bytes behind even when curl exits unsuccessfully.
+# All three generators accept a cache that survives a failed run.
+(
+  export PATH="$release_fake_bin:$PATH"
+  cat > "$release_fake_bin/curl" <<'EOF'
+#!/bin/sh
+case "$TRANSFER" in
+  interrupted) printf 'partial' > "$3"; exit 18 ;;
+  empty) exit 0 ;;
+  complete) printf 'complete' > "$3" ;;
+  *) exit 99 ;;
+esac
+EOF
+  chmod +x "$release_fake_bin/curl"
+  cache="$tmpdir/download cache"
+  mkdir "$cache"
+  for generator in homebrew-formula build-deb winget-manifest; do
+    status=0
+    TRANSFER=interrupted "$repo_root/bin/$generator" v1.2.3 "$tmpdir/$generator" "$cache" || status=$?
+    [ "$status" = 18 ] || fail "$generator lost the download error (exit $status)"
+    [ -z "$(ls -A "$cache")" ] || fail "$generator left a partial archive"
+  done
+  archive="$cache/retry.zip"
+  fetch="$repo_root/bin/fetch-release-archive"
+  if TRANSFER=empty "$fetch" fixture "$archive" 2>/dev/null; then
+    fail "cached an empty transfer"
+  fi
+  TRANSFER=complete "$fetch" fixture "$archive"
+  TRANSFER=offline "$fetch" fixture "$archive"
+  [ "$(cat "$archive")" = complete ] || fail "retry did not retain the completed archive"
+)
+
 (
   cd "$release_repo"
   git init -q

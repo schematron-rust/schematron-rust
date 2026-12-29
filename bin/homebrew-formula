@@ -42,9 +42,7 @@ checksum() {
 # One `url` and `sha256` pair for the given target.
 source_for() {
   archive="schematron-$version-$1.tar.gz"
-  if [ ! -f "$dir/$archive" ]; then
-    curl -fsSL -o "$dir/$archive" "$base/$archive"
-  fi
+  "$(dirname "$0")/fetch-release-archive" "$base/$archive" "$dir/$archive" || exit $?
   sum=$(checksum "$dir/$archive")
   printf '      url "%s/%s"\n      sha256 "%s"' "$base" "$archive" "$sum"
 }

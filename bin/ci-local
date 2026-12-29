@@ -172,6 +172,7 @@ check_scripts_syntax() {
     "$repo_root/bin/ci-changes" \
     "$repo_root/bin/ci-local" \
     "$repo_root/bin/container" \
+    "$repo_root/bin/fetch-release-archive" \
     "$repo_root/bin/homebrew-formula" \
     "$repo_root/bin/test-apt-upgrade" \
     "$repo_root/bin/test-cargo-dist-apt" \

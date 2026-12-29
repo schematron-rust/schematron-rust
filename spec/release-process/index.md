@@ -110,6 +110,15 @@ hand, in the same order — see
 [`schematron/agents/tasks.md`](../../schematron/agents/tasks.md#release)
 for the exact sequence.
 
+## Downloading release archives
+
+`bin/homebrew-formula`, `bin/winget-manifest` and the release mode of
+`bin/build-deb` accept a directory of previously downloaded archives.
+Reuse complete files there. Download a missing archive to a temporary
+file in the same directory and rename it into place only after the
+transfer succeeds. A failed transfer must stop packaging and allow a
+retry with the same directory.
+
 ## APT upgrade compatibility
 
 The APT publisher must preserve the repository identity already served

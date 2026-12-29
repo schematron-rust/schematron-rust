@@ -35,9 +35,7 @@ sha256() {
 installer_for() {
   archive="schematron-$version-$2.zip"
   url="$repo/releases/download/$tag/$archive"
-  if [ ! -f "$dir/$archive" ]; then
-    curl -fsSL -o "$dir/$archive" "$url"
-  fi
+  "$(dirname "$0")/fetch-release-archive" "$url" "$dir/$archive" || exit $?
   sum=$(sha256 "$dir/$archive" | cut -d ' ' -f 1 | tr '[:lower:]' '[:upper:]')
   # The pipeline hides a failed checksum command.
   if [ "${#sum}" -ne 64 ]; then

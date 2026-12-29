@@ -83,8 +83,10 @@ even when the main test workflow runs successfully.
 It tests the selected Git commit with temporary manifests and simulated
 CI responses. When Ruby is available, it also checks the release workflow's
 checkout and target directory and runs its packaging step against two
-stand-in binaries. Only the matching version may reach the archive. These
-checks need neither a Cargo build nor a connection to a forge.
+stand-in binaries. Only the matching version may reach the archive.
+The download fixture interrupts a transfer for each package generator,
+then tests retry and cache reuse. These checks need neither a Cargo
+build nor a connection to a forge.
 
 - `--smoke` (default): fast Python/shell checks on `spec/`, `schematron/spec/`, relative Markdown links, `< 40,000`-byte budgets, `llms.txt`/`llms.json` synchronization, and script syntax; `bin/test-ci-local`; `cargo fmt --check`; single-pass `cargo clippy --all-targets -- -D warnings`; and `cargo nextest run --profile smoke --lib` (falling back to `cargo test --lib` when `CARGO_NEXTEST=0` or `cargo-nextest` is absent).
 - `--changed [BASE]`: queries `bin/ci-changes` and runs only the gates required for changed scopes.
