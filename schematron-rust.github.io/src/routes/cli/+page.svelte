@@ -87,7 +87,7 @@ choco install schematron`}</code></CodeBlock>
     embeds both <code>x64</code> and <code>ARM64</code> Windows binaries
     and is awaiting moderation, so name the version:
     <code>choco install schematron --version {VERSION}</code>. This project's Windows test of the
-    package has not yet run.
+    package passes.
   </p>
   <CodeBlock label="Install with winget on Windows"><code>{`# winget, on Windows
 winget install schematron`}</code></CodeBlock>

@@ -40,7 +40,7 @@ The `schematron-cli` crate installs the `schematron` command.
 The [Chocolatey package](https://community.chocolatey.org/packages/schematron/0.28.0)
 is submitted and awaiting moderation, so name the version:
 `choco install schematron --version 0.28.0`. This repository's Windows test
-of the package has not yet run. The winget package is not available yet:
+of the package passes. The winget package is not available yet:
 Microsoft's validation of the initial submission
 ([pull request 515173](https://github.com/microsoft/winget-pkgs/pull/515173))
 reported an executable error.

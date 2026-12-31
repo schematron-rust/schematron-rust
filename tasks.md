@@ -33,8 +33,8 @@
   self-tests in `bin/test-release`, and published
   [`schematron` `0.28.0`](https://community.chocolatey.org/packages/schematron/0.28.0)
   to `https://push.chocolatey.org/`. The package awaits moderation.
-  `.github/workflows/chocolatey.yml` has not yet run, so nothing in this
-  repository has tested the package on Windows.
+  `.github/workflows/chocolatey.yml` first ran after publication, on
+  2026-12-31, and [passed on Windows](https://github.com/schematron-rust/schematron-rust/actions/runs/52950049029).
 - [ ] **Submit winget 0.28.0.** The [Windows winget job](https://github.com/schematron-rust/schematron-rust/actions/runs/52601302346/job/162807481203)
   passed manifest validation, local installation, version checking, and
   uninstall, and `bin/winget-manifest v0.28.0` verified both `x64` and `arm64`
@@ -94,12 +94,11 @@ See the [reproductions and fix plan](docs/audits/2026-12-31.md).
 
 - [x] **B01–B05, B11–B18** Fixed with a failing test first. Not yet released.
 - [x] **B06, B07, B10, B19–B22** Fixed in the scripts, workflows and documents.
-  The new CI steps have not run on GitHub, and no image has been built on the
-  new Fedora pin.
+  The new CI steps pass on GitHub, including container builds on the new Fedora
+  pin. The weekly `Base image pins` job has not run yet.
 - [x] **B08** The `main` ruleset now requires
   `Coverage (100% of core and CLI, 99% of lines of the rest)`, the job's name.
-- [ ] **B09** The documents no longer claim a Windows test. Run
-  `chocolatey.yml` for a released tag once it is on GitHub.
+- [x] **B09** `chocolatey.yml` [passed on Windows](https://github.com/schematron-rust/schematron-rust/actions/runs/52950049029) for 0.28.0.
 
 Still open inside fixed findings:
 
@@ -493,9 +492,8 @@ fails without the change, the specification matches the code, and the
 - [x] **Chocolatey package.** `bin/chocolatey-package` embeds the released
   statically linked `x64` and `ARM64` Windows executables alongside
   `tools/LICENSE.txt` and `tools/VERIFICATION.txt` in a reproducible
-  `schematron.<version>.nupkg`. `.github/workflows/chocolatey.yml` is written
-  to test it on Windows (both direct `.nupkg` install and `choco pack`) and has
-  not yet run. Published `0.28.0` to the Chocolatey Community Repository
+  `schematron.<version>.nupkg`. `.github/workflows/chocolatey.yml` tests it on
+  Windows (both direct `.nupkg` install and `choco pack`). Published `0.28.0` to the Chocolatey Community Repository
   ([`community.chocolatey.org/packages/schematron/0.28.0`](https://community.chocolatey.org/packages/schematron/0.28.0)).
 - [ ] **winget package.** The release workflow builds Windows binaries, and
   `bin/winget-manifest` writes the manifest. `winget install` works once
