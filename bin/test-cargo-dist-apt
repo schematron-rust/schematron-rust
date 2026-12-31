@@ -13,6 +13,13 @@ fail() {
   exit 1
 }
 
+# A section that cannot run here says so. CI_SKIP_LOG collects them, so that the
+# last line of bin/test-ci-local covers the scripts it runs as well.
+skip() {
+  echo "SKIP: $*"
+  if [ -n "${CI_SKIP_LOG:-}" ]; then echo "$*" >> "$CI_SKIP_LOG"; fi
+}
+
 assert_contains() {
   case "$1" in
     *"$2"*) ;;
@@ -34,6 +41,7 @@ refuse_cda() {
 refuse_cda 1 --unknown
 refuse_cda 1 --gpg-key-id=
 refuse_cda 1 extra-arg
+refuse_cda 1 --deb-dir=
 
 cda_gpg=$(mktemp -d /tmp/schematron-cda-gpg.XXXXXX)
 cda_empty_gpg=$(mktemp -d /tmp/schematron-cda-empty.XXXXXX)
@@ -75,9 +83,22 @@ EOF
 
 printf '[workspace]\nmembers = ["cargo:."]\n' > "$cda_work/dist-workspace.toml"
 printf '[workspace]\nmembers = ["schematron-cli"]\n' > "$cda_work/Cargo.toml"
-printf '[package]\nname = "schematron-cli"\nversion = "0.1.0"\n' > "$cda_work/schematron-cli/Cargo.toml"
+printf '[package]\nname = "schematron-cli"\nversion = "0.1.0"\nrepository = "https://github.com/schematron-rust/schematron-rust"\n[package.metadata.deb]\nname = "schematron"\n' > "$cda_work/schematron-cli/Cargo.toml"
 printf '# lock\n' > "$cda_work/Cargo.lock"
 git init --bare -b main "$cda_remote" >/dev/null
+
+# A source build publishes only a clean tree at the release tag, so the
+# project is a repository that carries the tags the fixture releases.
+printf '/target/\n' > "$cda_work/.gitignore"
+(
+  cd "$cda_work"
+  git init -q -b main
+  git add .gitignore Cargo.toml Cargo.lock dist-workspace.toml schematron-cli/Cargo.toml
+  git -c user.name=Test -c user.email=test@example.invalid -c commit.gpgsign=false commit -qm release
+  for version in 0.1.0 0.2.0 0.3.0; do
+    git -c tag.gpgSign=false tag "v$version"
+  done
+)
 
 cat > "$cda_bin/cargo" <<'EOF'
 #!/bin/sh
@@ -121,10 +142,12 @@ case "${1:-}" in
     stage=$(mktemp -d /tmp/schematron-cda-deb.XXXXXX)
     mkdir -p "$stage/DEBIAN" "$stage/usr/bin"
     printf 'Package: schematron\nVersion: %s\nArchitecture: %s\nMaintainer: CDA Test <cda@example.invalid>\nSection: text\nPriority: optional\nDescription: test package\n' "$version" "$arch" > "$stage/DEBIAN/control"
-    printf '#!/bin/sh\necho schematron %s\n' "$MOCK_VERSION" > "$stage/usr/bin/schematron"
+    printf '#!/bin/sh\necho schematron %s %s\n' "$MOCK_VERSION" "${MOCK_VARIANT:-}" > "$stage/usr/bin/schematron"
     chmod 755 "$stage/usr/bin/schematron" "$stage/DEBIAN"
     chmod 644 "$stage/DEBIAN/control"
-    COPYFILE_DISABLE=1 dpkg-deb --root-owner-group -Zxz --build "$stage" "$out" >/dev/null
+    # Fixed dates, so that only MOCK_VARIANT changes the package's bytes.
+    find "$stage" -exec env TZ=UTC touch -t 202001010000 {} +
+    SOURCE_DATE_EPOCH=1577836800 COPYFILE_DISABLE=1 dpkg-deb --root-owner-group -Zxz --build "$stage" "$out" >/dev/null
     rm -rf "$stage"
     ;;
   *)
@@ -236,6 +259,8 @@ if [ -n "${CI_APT_TEST_IMAGE:-}" ]; then
       sh -ec 'cd "$(mktemp -d)"; tar -xf -; sh test-apt-upgrade old new'
 elif command -v apt-get >/dev/null 2>&1; then
   sh "$repo_root/bin/test-apt-upgrade" "$cda_old" "$cda_check"
+else
+  skip "APT client upgrade (bin/test-apt-upgrade): no apt-get and no CI_APT_TEST_IMAGE"
 fi
 for arch in amd64 arm64; do
   file="schematron_0.1.0_$arch.deb"
@@ -255,6 +280,8 @@ if MOCK_WRONG_ARCH=1 publish_fixture 0.3.0 "$tmpdir/wrong-arch" >"$tmpdir/arch.l
   fail "cargo-dist-apt accepted an amd64 package for arm64"
 fi
 assert_contains "$(cat "$tmpdir/arch.log")" "Unexpected Debian package architecture" "wrong architecture"
+# Some shells keep an assignment made before a function call.
+unset MOCK_WRONG_ARCH
 
 git -C "$cda_check" remote set-url origin "file://$tmpdir/unrelated.git"
 if publish_fixture 0.3.0 "$cda_check" >"$tmpdir/remote.log" 2>&1; then
@@ -273,3 +300,104 @@ fi
 assert_contains "$(cat "$tmpdir/dirty.log")" "unpublished changes" "dirty staging directory"
 [ ! -e "$legacy/schematron_0.3.0_arm64.deb" ] || fail "dirty checkout was modified"
 [ "$(git --git-dir="$cda_remote" rev-parse main)" = "$before" ] || fail "unexpected publication"
+
+# Publishing a version again must not replace the packages people already have.
+# The refusal comes before any write, so the checkout stays at what is public.
+unchanged() {
+  [ "$(git --git-dir="$cda_remote" rev-parse main)" = "$before" ] || fail "$1: changed the remote"
+  [ -z "$(git -C "$2" status --porcelain --ignored --untracked-files=all)" ] || fail "$1: left files in the APT checkout"
+  [ "$(git -C "$2" rev-parse HEAD)" = "$before" ] || fail "$1: committed in the APT checkout"
+}
+if (export MOCK_VARIANT=rebuilt && publish_fixture 0.1.0 "$tmpdir/republish") >"$tmpdir/republish.log" 2>&1; then
+  fail "cargo-dist-apt replaced a published version"
+fi
+assert_contains "$(cat "$tmpdir/republish.log")" "schematron 0.1.0 amd64 is already published" "republish"
+unchanged republish "$tmpdir/republish"
+
+# A source build must be the tagged release, not whatever is in the tree.
+refuse_tree() {
+  label=$1 needle=$2 version=$3
+  if publish_fixture "$version" "$tmpdir/$label" >"$tmpdir/$label.log" 2>&1; then
+    fail "cargo-dist-apt published from $label"
+  fi
+  assert_contains "$(cat "$tmpdir/$label.log")" "$needle" "$label"
+  [ ! -e "$tmpdir/$label" ] || fail "$label: created the APT directory"
+  [ "$(git --git-dir="$cda_remote" rev-parse main)" = "$before" ] || fail "$label: changed the remote"
+}
+touch "$cda_work/uncommitted.rs"
+refuse_tree dirty-tree "uncommitted changes" 0.3.0
+rm "$cda_work/uncommitted.rs"
+refuse_tree missing-tag "no tag v0.9.0" 0.9.0
+git -C "$cda_work" -c user.name=Test -c user.email=test@example.invalid -c commit.gpgsign=false \
+  commit -q --allow-empty -m "after the release"
+refuse_tree past-the-tag "HEAD is not at tag v0.3.0" 0.3.0
+
+# Prebuilt packages (bin/build-deb) are published as they are: nothing is
+# built, so the project tree does not matter and cargo is never run.
+make_debs() {
+  mkdir -p "$1"
+  for pair in x86_64-unknown-linux-gnu:amd64 aarch64-unknown-linux-gnu:arm64; do
+    MOCK_VERSION="$2" MOCK_VARIANT="${3:-}" "$cda_bin/cargo" deb --deb-version "$2" \
+      --target "${pair%:*}" --output "$1/schematron_$2_${pair#*:}.deb"
+  done
+}
+mkdir "$tmpdir/nobuild"
+cp "$cda_bin/rustup" "$cda_bin/rustc" "$tmpdir/nobuild/"
+printf '#!/bin/sh\necho "cargo was run: $*" >&2\nexit 99\n' > "$tmpdir/nobuild/cargo"
+chmod +x "$tmpdir/nobuild/cargo"
+publish_debs() (
+  cd "$cda_work"
+  HOME="$cda_home" \
+  GNUPGHOME="$cda_gpg" \
+  APT_DIR="$2" \
+  REPO_URL="file://$cda_remote" \
+  PAGES_URL="https://schematron-rust.github.io/apt" \
+  PATH="$tmpdir/nobuild:$PATH" \
+    "$repo_root/bin/cargo-dist-apt" --gpg-key-id "$cda_fpr" --deb-dir "$1"
+)
+touch "$cda_work/uncommitted.rs"
+make_debs "$tmpdir/prebuilt" 0.4.0
+publish_debs "$tmpdir/prebuilt" "$tmpdir/apt-prebuilt" >"$tmpdir/prebuilt.log" 2>&1 ||
+  fail "cargo-dist-apt --deb-dir failed: $(cat "$tmpdir/prebuilt.log")"
+rm -rf "$tmpdir/prebuilt-check"
+git clone --quiet "file://$cda_remote" "$tmpdir/prebuilt-check"
+for arch in amd64 arm64; do
+  cmp "$tmpdir/prebuilt/schematron_0.4.0_$arch.deb" "$tmpdir/prebuilt-check/schematron_0.4.0_$arch.deb" ||
+    fail "cargo-dist-apt --deb-dir did not publish the given $arch package"
+  for version in 0.1.0 0.2.0; do
+    cmp "$cda_check/schematron_${version}_$arch.deb" "$tmpdir/prebuilt-check/schematron_${version}_$arch.deb" ||
+      fail "cargo-dist-apt --deb-dir changed the published $version $arch package"
+  done
+done
+[ "$(grep -c '^Package: ' "$tmpdir/prebuilt-check/Packages")" = 6 ] ||
+  fail "cargo-dist-apt --deb-dir did not index every version"
+gpgv --keyring "$cda_keyring" "$tmpdir/prebuilt-check/InRelease"
+before=$(git --git-dir="$cda_remote" rev-parse main)
+
+refuse_debs() {
+  label=$1 needle=$2
+  if publish_debs "$tmpdir/$label" "$tmpdir/apt-$label" >"$tmpdir/$label.log" 2>&1; then
+    fail "cargo-dist-apt --deb-dir accepted $label"
+  fi
+  assert_contains "$(cat "$tmpdir/$label.log")" "$needle" "$label"
+  [ "$(git --git-dir="$cda_remote" rev-parse main)" = "$before" ] || fail "$label: changed the remote"
+}
+make_debs "$tmpdir/different-bytes" 0.4.0 rebuilt
+refuse_debs different-bytes "schematron 0.4.0 amd64 is already published"
+unchanged different-bytes "$tmpdir/apt-different-bytes"
+# One new architecture does not excuse replacing the other.
+make_debs "$tmpdir/half-new" 0.4.0
+make_debs "$tmpdir/half-new-arm" 0.4.0 rebuilt
+cp "$tmpdir/half-new-arm/schematron_0.4.0_arm64.deb" "$tmpdir/half-new/"
+refuse_debs half-new "schematron 0.4.0 arm64 is already published"
+unchanged half-new "$tmpdir/apt-half-new"
+make_debs "$tmpdir/one-arch" 0.5.0
+rm "$tmpdir/one-arch/schematron_0.5.0_arm64.deb"
+refuse_debs one-arch "expected one amd64 and one arm64 package"
+make_debs "$tmpdir/mixed-versions" 0.5.0
+rm "$tmpdir/mixed-versions/schematron_0.5.0_arm64.deb"
+make_debs "$tmpdir/mixed-other" 0.6.0
+cp "$tmpdir/mixed-other/schematron_0.6.0_arm64.deb" "$tmpdir/mixed-versions/"
+refuse_debs mixed-versions "packages differ in name or version"
+
+echo "cargo-dist-apt tests passed."

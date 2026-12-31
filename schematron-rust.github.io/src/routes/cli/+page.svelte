@@ -72,16 +72,30 @@ SOURCES
 sudo apt update
 sudo apt install schematron`}</code></CodeBlock>
   <p>
-    The <a href="https://schematron-rust.github.io/apt/">APT repository</a> serves static
+    The <a href="https://schematron-rust.github.io/apt/">APT repository</a> serves
     <code>amd64</code> and <code>arm64</code> packages signed with OpenPGP Ed25519 key
-    <code>82BF111F447042D14B08AF68D2724C1A0E3153FD</code>.
+    <code>82BF111F447042D14B08AF68D2724C1A0E3153FD</code>. The 0.28.0 packages are dynamically
+    linked and need glibc 2.30 or newer, which they do not declare. On an older system, use Cargo
+    or the static binary from the
+    <a href="https://github.com/schematron-rust/schematron-rust/releases/latest">latest release</a>.
+    Releases after 0.28.0 are published from those static binaries.
+  </p>
+  <CodeBlock label="Install with Chocolatey on Windows"><code>{`# Chocolatey, on Windows
+choco install schematron`}</code></CodeBlock>
+  <p>
+    The <a href={`https://community.chocolatey.org/packages/schematron/${VERSION}`}>Chocolatey package</a>
+    embeds both <code>x64</code> and <code>ARM64</code> Windows binaries
+    and is awaiting moderation, so name the version:
+    <code>choco install schematron --version {VERSION}</code>. This project's Windows test of the
+    package has not yet run.
   </p>
   <CodeBlock label="Install with winget on Windows"><code>{`# winget, on Windows
 winget install schematron`}</code></CodeBlock>
   <p>
-    The winget package is waiting for
-    <a href="https://github.com/microsoft/winget-pkgs/pull/515173">Microsoft's review</a>. Until that
-    is done, Windows users can use Cargo or download a zip from the
+    The winget package is not available yet: Microsoft's validation of the initial submission
+    (<a href="https://github.com/microsoft/winget-pkgs/pull/515173">pull request 515173</a>)
+    reported an executable error. Windows
+    users can also use Chocolatey, Cargo or download a zip from the
     <a href="https://github.com/schematron-rust/schematron-rust/releases/latest">latest release</a>.
   </p>
 

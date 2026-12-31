@@ -4,12 +4,14 @@ members = ["cargo:."]
 # Config for 'dist' (cargo-dist).
 # GitHub Release CI stays in .github/workflows/release.yml so bin/check-release,
 # full-SHA action pins with version comments, and the versioned archive names
-# consumed by bin/homebrew-formula, bin/winget-manifest, and bin/build-deb are
-# preserved.
+# consumed by bin/homebrew-formula, bin/winget-manifest, bin/chocolatey-package,
+# and bin/build-deb are preserved.
 [dist]
 cargo-dist-version = "0.33.1"
 hosting = "github"
-installers = ["shell", "powershell"]
+# No installers: dist's shell and PowerShell scripts download <app>-<target>
+# archives, while the releases are named schematron-<version>-<target>.
+installers = []
 targets = [
     "aarch64-apple-darwin",
     "aarch64-pc-windows-msvc",
@@ -20,8 +22,6 @@ targets = [
     "x86_64-unknown-linux-gnu",
     "x86_64-unknown-linux-musl",
 ]
-install-path = "CARGO_HOME"
-install-updater = false
 unix-archive = ".tar.gz"
 windows-archive = ".zip"
 checksum = "sha256"

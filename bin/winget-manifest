@@ -7,8 +7,9 @@
 #
 # Writes three YAML files to OUT. The package installs the Windows archives that
 # .github/workflows/release.yml attached to TAG's GitHub release. They are
-# downloaded unless DIR already holds them. Python 3 checks the contents
-# and computes the archive checksums without running either executable.
+# downloaded unless DIR already holds them, and checked against the release's
+# digests (bin/fetch-release-archive). Python 3 checks the contents and computes
+# the archive checksums without running either executable.
 set -eu
 
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then

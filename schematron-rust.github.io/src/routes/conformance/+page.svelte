@@ -143,7 +143,8 @@
     XPath 2.0 and 3.0 expressions with Saxon-HE.
   </p>
 
-  <CodeBlock label="Run the ISO reference comparison"><code>{`sh tests/differential/fetch-skeleton.sh /tmp/skeleton
+  <CodeBlock label="Run the ISO reference comparison"><code>{`cd schematron-core  # from a checkout of the repository
+sh tests/differential/fetch-skeleton.sh /tmp/skeleton
 SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test main differential -- --ignored`}</code></CodeBlock>
 
   <p>The documented divergences include:</p>

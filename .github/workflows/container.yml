@@ -22,6 +22,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Not on pushes or pull requests: an upstream tag can move at any time, and
+  # that must not block an unrelated change.
+  pins:
+    name: Base image pins
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Ensure Skopeo is available
+        run: |
+          if ! command -v skopeo >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install --yes --no-install-recommends skopeo
+          fi
+          skopeo --version
+
+      - name: Compare the pinned digests with the upstream tags
+        run: bin/container check-digests
+
   independence:
     name: Podman (${{ matrix.arch }})
     strategy:

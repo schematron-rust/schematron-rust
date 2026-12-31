@@ -5,7 +5,8 @@
 #   bin/build-deb [OUTDIR]           # build from source on Debian/Ubuntu (default: target/deb)
 #
 # In release-tag mode, archives are downloaded from the GitHub release for TAG
-# unless DIR already holds them. In source mode, build on the oldest release you
+# unless DIR already holds them, and checked against the release's digests
+# (bin/fetch-release-archive). In source mode, build on the oldest release you
 # support: the package requires at least the C library it was built against.
 set -eu
 

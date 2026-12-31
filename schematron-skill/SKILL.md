@@ -119,7 +119,8 @@ actually XPath 3.0 syntax to begin with. See `schematron/spec/xpath3/index.md`.
 cargo install schematron-cli  # the `schematron` CLI, including `schematron fake`
 brew install schematron-rust/tap/schematron   # the same, with Homebrew (macOS, Linux)
 sudo apt-get install schematron               # the same, with APT (Debian, Ubuntu) from https://schematron-rust.github.io/apt
-winget install schematron    # the same, with winget (Windows), once microsoft/winget-pkgs#515173 is merged
+choco install schematron     # the same, with Chocolatey (Windows; pass --version 0.28.0 while moderation finishes)
+winget install schematron    # not available yet: microsoft/winget-pkgs#515173 failed Microsoft's validation
 cargo add schematron         # the library (version 0.28.0; MSRV 1.99)
 ```
 

@@ -112,12 +112,23 @@ for the exact sequence.
 
 ## Downloading release archives
 
-`bin/homebrew-formula`, `bin/winget-manifest` and the release mode of
-`bin/build-deb` accept a directory of previously downloaded archives.
-Reuse complete files there. Download a missing archive to a temporary
-file in the same directory and rename it into place only after the
-transfer succeeds. A failed transfer must stop packaging and allow a
-retry with the same directory.
+`bin/homebrew-formula`, `bin/winget-manifest`, `bin/chocolatey-package` and
+the release mode of `bin/build-deb` accept a directory of previously
+downloaded archives. Reuse complete files there. Download a missing archive
+to a temporary file in the same directory and rename it into place only
+after the transfer succeeds. A failed transfer must stop packaging and
+allow a retry with the same directory.
+
+All four fetch through `bin/fetch-release-archive`, which compares the
+SHA-256 of every archive, cached or downloaded, with the digest GitHub
+records for that release asset. The generators publish what they are given
+as the official build, and a cache can hold a local build, a damaged copy or
+another release. A mismatch, a missing digest or an unreadable release
+description stops packaging. A download that fails the check is not cached;
+a cached file that fails it is left in place for inspection. Reading the
+digest needs the network, even when every archive is cached. Set `GH_TOKEN`
+or `GITHUB_TOKEN` where the unauthenticated API rate limit is shared, as on
+a hosted runner.
 
 Before creating the Homebrew bottle directory, verify the executable in
 each of the four source archives. The macOS archives must contain a
@@ -128,11 +139,40 @@ every bottle. Apply the same Linux check to the released
 musl binaries used by `bin/build-deb`. These checks run on the packaging
 host without executing the downloaded programs.
 
-Before writing any winget manifest, check both Windows ZIPs, including
-cached copies. Each must pass the ZIP integrity check and contain one
-`schematron.exe` at its root. Its Windows executable header must identify
-the machine listed in the installer entry, x64 or ARM64. The installer
-checksum covers the entire ZIP. The Windows workflow also tests installation.
+Before writing any winget manifest or Chocolatey package, check both
+Windows ZIPs, including cached copies. Each must pass the ZIP integrity
+check and contain one `schematron.exe` at its root. Its Windows executable
+header must identify the machine listed in the installer entry, x64 or
+ARM64. The winget installer checksum covers the entire ZIP. The Chocolatey
+package additionally refuses a dynamic `vcruntime140` dependency, embeds
+both executables alongside `tools/LICENSE.txt` and `tools/VERIFICATION.txt`
+(recording both archive and executable SHA-256 digests), and writes a
+reproducible `.nupkg`. The Windows workflows also test installation.
+
+## What the APT repository publishes
+
+The published packages are the ones `.github/workflows/apt.yml` installs:
+`bin/build-deb v<version>` wraps the released static musl binaries, and
+`bin/cargo-dist-apt --deb-dir` publishes those files as they are, without
+building anything. `make dist-apt TAG=v<version>` does both. The wrapper's
+own bytes are written where it is packaged, so they can differ between
+machines with different `dpkg` or `xz` versions; the command inside cannot.
+
+A published version is permanent. In both modes, `bin/cargo-dist-apt` refuses
+a package whose version and architecture are already published, under the
+package name or the older crate name, with different bytes. It compares after
+bringing `APT_DIR` up to date with the published `main`, and before it writes,
+commits or pushes anything. Publish a new version instead.
+
+Without `--deb-dir` it builds from source, which requires a Git checkout with
+no uncommitted or untracked files and `HEAD` at tag `v<version>` (or
+`--tag`). That build links against glibc, so it is not what CI tests and is
+not used by the release recipe.
+
+The 0.28.0 packages were published from such a source build: they are
+dynamically linked, need glibc 2.30 or newer and declare `Depends: libc6`
+without a version. They are published and stay as they are. The 0.27.0
+packages are statically linked.
 
 ## APT upgrade compatibility
 
@@ -161,10 +201,10 @@ From the [2026-12-22 audit](../../tasks.md#audit-2026-12-22). Nothing here widen
 the bounds in §3.
 
 - **Decision for the maintainer.** The release recipe also pushes to the
-  Homebrew tap, the APT repository (`schematron-rust/apt`), and the website
-  repository, and opens a pull request to `microsoft/winget-pkgs`, none of
-  which §3 names. Until that is decided, an agent needs an explicit
-  instruction for those four steps.
+  Homebrew tap, the APT repository (`schematron-rust/apt`), Chocolatey
+  (`https://push.chocolatey.org/`), and the website repository, and opens a
+  pull request to `microsoft/winget-pkgs`, none of which §3 names. Until that
+  is decided, an agent needs an explicit instruction for those five steps.
 
 ## History
 

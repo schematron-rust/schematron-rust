@@ -17,6 +17,7 @@ This repository is a monorepo holding the `schematron` crates and the companion 
 cargo install schematron-cli                        # Rust, any platform
 brew install schematron-rust/tap/schematron         # Homebrew: macOS and Linux
 sudo apt install schematron                         # APT: Debian and Ubuntu (after setup below)
+choco install schematron                            # Chocolatey: Windows
 winget install schematron                           # winget: Windows
 ```
 
@@ -39,8 +40,19 @@ sudo apt update
 sudo apt install schematron
 ```
 
-The winget package is waiting for [Microsoft's review](https://github.com/microsoft/winget-pkgs/pull/515173).
-Until that is done, Windows users can use Cargo or download a zip from the
+The 0.28.0 packages are dynamically linked and need glibc 2.30 or newer, which
+they do not declare. On an older system, use Cargo or the static binary from
+the [latest release](https://github.com/schematron-rust/schematron-rust/releases/latest).
+Releases after 0.28.0 are published from those static binaries.
+
+The [Chocolatey package](https://community.chocolatey.org/packages/schematron/0.28.0)
+is submitted and awaiting moderation, so name the version:
+`choco install schematron --version 0.28.0`. This repository's Windows test
+of the package has not yet run. The winget package is not available yet:
+Microsoft's validation of the initial submission
+([pull request 515173](https://github.com/microsoft/winget-pkgs/pull/515173))
+reported an executable error.
+Windows users can also use Cargo or download a zip from the
 [latest release](https://github.com/schematron-rust/schematron-rust/releases/latest).
 
 After `brew tap schematron-rust/tap` and

@@ -12,6 +12,13 @@ fail() {
   exit 1
 }
 
+# A section that cannot run here says so. CI_SKIP_LOG collects them, so that the
+# last line of bin/test-ci-local covers the scripts it runs as well.
+skip() {
+  echo "SKIP: $*"
+  if [ -n "${CI_SKIP_LOG:-}" ]; then echo "$*" >> "$CI_SKIP_LOG"; fi
+}
+
 assert_contains() {
   haystack="$1"
   needle="$2"
@@ -86,25 +93,57 @@ EOF
     [ "$(dpkg-deb -f "$deb" Depends)" = "libc6 (>= 2.34), libgcc-s1" ] ||
       fail "missing Debian runtime dependencies"
   )
+else
+  skip "bin/build-deb source packaging: dpkg-deb is not installed"
 fi
 
 # A transfer can leave bytes behind even when curl exits unsuccessfully.
-# All three generators accept a cache that survives a failed run.
+# All four generators accept a cache that survives a failed run.
 (
   export PATH="$release_fake_bin:$PATH"
+  # Stands in for GitHub: the release's description lists the files in
+  # FAKE_RELEASE with their digests, and TRANSFER says how a download goes.
   cat > "$release_fake_bin/curl" <<'EOF'
 #!/bin/sh
+for argument; do
+  case $argument in
+    *fixture-token*) echo "a token on the command line: $*" >&2; exit 97 ;;
+  esac
+done
+url= out= previous=
+for argument; do
+  if [ "$previous" = -o ]; then out=$argument; fi
+  previous=$argument
+  url=$argument
+done
+case $url in
+  https://api.github.com/repos/*/releases/tags/*)
+    exec python3 -c '
+import hashlib, json, os, pathlib, sys
+assets = [
+    {"name": path.name,
+     "digest": None if os.environ.get("FAKE_DIGEST") == "null"
+     else "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()}
+    for path in pathlib.Path(os.environ["FAKE_RELEASE"]).iterdir() if path.is_file()
+]
+pathlib.Path(sys.argv[1]).write_text(json.dumps({"assets": assets}))
+' "$out"
+    ;;
+esac
 case "$TRANSFER" in
-  interrupted) printf 'partial' > "$3"; exit 18 ;;
+  interrupted) printf 'partial' > "$out"; exit 18 ;;
   empty) exit 0 ;;
-  complete) printf 'complete' > "$3" ;;
+  complete) printf 'complete' > "$out" ;;
   *) exit 99 ;;
 esac
 EOF
   chmod +x "$release_fake_bin/curl"
   cache="$tmpdir/download cache"
-  mkdir "$cache"
-  for generator in homebrew-formula build-deb winget-manifest; do
+  published="$tmpdir/published assets"
+  mkdir "$cache" "$published"
+  printf 'complete' > "$published/retry.zip"
+  export FAKE_RELEASE="$published" GH_TOKEN=fixture-token
+  for generator in homebrew-formula build-deb winget-manifest chocolatey-package; do
     status=0
     TRANSFER=interrupted "$repo_root/bin/$generator" v1.2.3 "$tmpdir/$generator" "$cache" || status=$?
     [ "$status" = 18 ] || fail "$generator lost the download error (exit $status)"
@@ -112,17 +151,43 @@ EOF
   done
   archive="$cache/retry.zip"
   fetch="$repo_root/bin/fetch-release-archive"
-  if TRANSFER=empty "$fetch" fixture "$archive" 2>/dev/null; then
+  url="https://github.com/schematron-rust/schematron-rust/releases/download/v1.2.3/retry.zip"
+  if TRANSFER=empty "$fetch" "$url" "$archive" 2>/dev/null; then
     fail "cached an empty transfer"
   fi
-  TRANSFER=complete "$fetch" fixture "$archive"
-  TRANSFER=offline "$fetch" fixture "$archive"
+  TRANSFER=complete "$fetch" "$url" "$archive"
+  TRANSFER=offline "$fetch" "$url" "$archive"
   [ "$(cat "$archive")" = complete ] || fail "retry did not retain the completed archive"
+
+  # Neither a cached file nor a fresh download is trusted until it matches
+  # the digest the release records.
+  # refuse_fetch REASON [NAME=VALUE]...
+  refuse_fetch() {
+    reason=$1
+    shift
+    status=0
+    out=$(env "$@" "$fetch" "$url" "$archive" 2>&1) || status=$?
+    [ "$status" != 0 ] || fail "fetch-release-archive accepted: $reason"
+    assert_contains "$out" "$reason" "fetch-release-archive"
+  }
+  printf 'substitute' > "$archive"
+  refuse_fetch "does not match" TRANSFER=offline
+  [ "$(cat "$archive")" = substitute ] || fail "changed a cached file it did not write"
+  rm "$archive"
+  printf 'other bytes' > "$published/retry.zip"
+  refuse_fetch "does not match" TRANSFER=complete
+  [ -z "$(ls -A "$cache")" ] || fail "cached a download that does not match the release"
+  printf 'complete' > "$published/retry.zip"
+  refuse_fetch "no SHA-256 digest" TRANSFER=complete FAKE_DIGEST=null
+  rm "$published/retry.zip"
+  refuse_fetch "has no asset named retry.zip" TRANSFER=complete
+  [ -z "$(ls -A "$cache")" ] || fail "cached an unverified download"
 )
 
 # Keep both installers under test even when the Windows runner can install
 # only one. Minimal PE headers suffice, and no Windows program is executed.
-PATH="$release_fake_bin:$PATH" TRANSFER=offline python3 - "$repo_root/bin/winget-manifest" "$tmpdir" <<'PY'
+PATH="$release_fake_bin:$PATH" TRANSFER=offline FAKE_RELEASE="$tmpdir/windows archives" \
+  python3 - "$repo_root/bin/winget-manifest" "$tmpdir" <<'PY'
 import hashlib
 from pathlib import Path
 import subprocess
@@ -171,6 +236,164 @@ for arch, path in [("x64", x64), ("arm64", arm64)]:
     digest = hashlib.sha256(path.read_bytes()).hexdigest().upper()
     if f"- Architecture: {arch}\n  InstallerUrl: {url}\n  InstallerSha256: {digest}\n" not in installer:
         sys.exit(f"incorrect winget entry for {arch}")
+
+# A well-formed archive that is not the released one must not be listed.
+import os, shutil
+published = root / "windows published"
+shutil.copytree(cache, published)
+write(arm64, arm + b"not the released build")
+result = subprocess.run([script, "v1.2.3", root / "substituted", cache], capture_output=True, text=True,
+                        env={**os.environ, "FAKE_RELEASE": str(published)})
+if result.returncode == 0 or "does not match" not in result.stderr or (root / "substituted").exists():
+    sys.exit(f"winget accepted a substitute archive: {result}")
+PY
+
+# Exercise the Chocolatey package generator against the same PE/ZIP boundary
+# cases, plus dynamic CRT rejection, OPC .nupkg structure, and byte-for-byte
+# reproducibility across runs.
+chmod +x "$repo_root/bin/chocolatey-package"
+PATH="$release_fake_bin:$PATH" TRANSFER=offline FAKE_RELEASE="$tmpdir/chocolatey archives" \
+  python3 - "$repo_root/bin/chocolatey-package" "$tmpdir" <<'PY'
+import hashlib
+from pathlib import Path
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+import zipfile
+
+script, root = sys.argv[1], Path(sys.argv[2])
+cache = root / "chocolatey archives"
+cache.mkdir()
+x64 = cache / "schematron-1.2.3-x86_64-pc-windows-msvc.zip"
+arm64 = cache / "schematron-1.2.3-aarch64-pc-windows-msvc.zip"
+header = b"MZ" + bytes(58) + b"\x40\0\0\0PE\0\0"
+intel = header + b"\x64\x86" + bytes(18)
+arm = header + b"\x64\xaa" + bytes(18)
+
+def write(path, binary, name="schematron.exe"):
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(name, binary)
+
+def reject(args, reason, out_path):
+    result = subprocess.run([script, *args], capture_output=True, text=True)
+    if result.returncode == 0 or reason not in result.stderr or out_path.exists():
+        sys.exit(f"expected chocolatey rejection for {reason}, got {result}")
+
+rejected = root / "choco-rejected"
+reject(["1.2.3", str(rejected), str(cache)], "not a version tag", rejected)
+reject(["v1.2.3;id", str(rejected), str(cache)], "invalid characters", rejected)
+
+write(x64, intel)
+arm64.write_bytes(b"partial download")
+reject(["v1.2.3", str(rejected), str(cache)], "cannot read ZIP", rejected)
+write(arm64, arm, "bin/schematron.exe")
+reject(["v1.2.3", str(rejected), str(cache)], "ZIP root", rejected)
+write(arm64, b"not a Windows executable")
+reject(["v1.2.3", str(rejected), str(cache)], "PE signature", rejected)
+write(arm64, header + b"\x64\xaa")
+reject(["v1.2.3", str(rejected), str(cache)], "PE signature", rejected)
+write(arm64, intel)
+reject(["v1.2.3", str(rejected), str(cache)], "expected schematron.exe for arm64", rejected)
+write(arm64, arm + b"vcruntime140.dll")
+reject(["v1.2.3", str(rejected), str(cache)], "vcruntime140", rejected)
+write(arm64, arm)
+arm64.write_bytes(arm64.read_bytes().replace(arm, intel, 1))
+reject(["v1.2.3", str(rejected), str(cache)], "corrupt ZIP member", rejected)
+
+write(arm64, arm)
+out1 = root / "chocolatey-1"
+out2 = root / "chocolatey-2"
+subprocess.run([script, "v1.2.3", str(out1), str(cache)], check=True)
+subprocess.run([script, "v1.2.3", str(out2), str(cache)], check=True)
+
+existing = subprocess.run([script, "v1.2.3", str(out1), str(cache)], capture_output=True, text=True)
+if existing.returncode == 0 or "already exists" not in existing.stderr:
+    sys.exit(f"expected refusal when output exists, got {existing}")
+
+nupkg1 = (out1 / "schematron.1.2.3.nupkg").read_bytes()
+nupkg2 = (out2 / "schematron.1.2.3.nupkg").read_bytes()
+if nupkg1 != nupkg2:
+    sys.exit("Chocolatey .nupkg output is not reproducible across runs")
+
+with zipfile.ZipFile(out1 / "schematron.1.2.3.nupkg") as pkg:
+    if pkg.testzip() is not None:
+        sys.exit("corrupt .nupkg ZIP")
+    names = pkg.namelist()
+    if any("\\" in name or name.endswith("/") for name in names):
+        sys.exit(f"invalid OPC entry names in .nupkg: {names}")
+    for required in [
+        "_rels/.rels",
+        "schematron.nuspec",
+        "[Content_Types].xml",
+        "tools/LICENSE.txt",
+        "tools/VERIFICATION.txt",
+        "tools/chocolateyInstall.ps1",
+        "tools/chocolateyUninstall.ps1",
+        "tools/schematron-x64.exe",
+        "tools/schematron-x64.exe.ignore",
+        "tools/schematron-arm64.exe",
+        "tools/schematron-arm64.exe.ignore",
+    ]:
+        if required not in names:
+            sys.exit(f"missing {required} in .nupkg: {names}")
+    if pkg.read("tools/schematron-x64.exe") != intel:
+        sys.exit("embedded x64 binary mismatch")
+    if pkg.read("tools/schematron-arm64.exe") != arm:
+        sys.exit("embedded arm64 binary mismatch")
+    if pkg.read("tools/schematron-x64.exe.ignore") != b"" or pkg.read("tools/schematron-arm64.exe.ignore") != b"":
+        sys.exit(".ignore marker files must be empty")
+
+    for xml_member in ["_rels/.rels", "schematron.nuspec", "[Content_Types].xml"]:
+        ET.fromstring(pkg.read(xml_member))
+    psmdcp_members = [n for n in names if n.startswith("package/services/metadata/core-properties/") and n.endswith(".psmdcp")]
+    if len(psmdcp_members) != 1:
+        sys.exit(f"expected one .psmdcp member, got {psmdcp_members}")
+    ET.fromstring(pkg.read(psmdcp_members[0]))
+
+    nuspec_root = ET.fromstring(pkg.read("schematron.nuspec"))
+    ns = {"n": "http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd"}
+    if nuspec_root.find("n:files", ns) is not None:
+        sys.exit("packed .nuspec inside .nupkg must omit <files>")
+    meta = nuspec_root.find("n:metadata", ns)
+    if meta is None or meta.findtext("n:id", default="", namespaces=ns) != "schematron":
+        sys.exit("packed .nuspec missing metadata/id")
+    if meta.findtext("n:version", default="", namespaces=ns) != "1.2.3":
+        sys.exit("packed .nuspec version mismatch")
+    for field in ["authors", "owners"]:
+        val = meta.findtext(f"n:{field}", default="", namespaces=ns)
+        if not val or "@" in val or "<" in val:
+            sys.exit(f"invalid {field} in .nuspec: {val!r}")
+
+    verification = pkg.read("tools/VERIFICATION.txt").decode("utf-8")
+    for digest in [
+        hashlib.sha256(x64.read_bytes()).hexdigest().upper(),
+        hashlib.sha256(arm64.read_bytes()).hexdigest().upper(),
+        hashlib.sha256(intel).hexdigest().upper(),
+        hashlib.sha256(arm).hexdigest().upper(),
+    ]:
+        if digest not in verification:
+            sys.exit(f"missing digest {digest} in VERIFICATION.txt")
+
+    license_txt = pkg.read("tools/LICENSE.txt").decode("utf-8")
+    for marker in ["MIT License", "Apache License", "GNU GENERAL PUBLIC LICENSE", "Open Government Licence", "Creative Commons"]:
+        if marker not in license_txt:
+            sys.exit(f"missing license text {marker!r} in tools/LICENSE.txt")
+
+source_nuspec = ET.fromstring((out1 / "schematron.nuspec").read_bytes())
+if source_nuspec.find("{http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd}files") is None:
+    sys.exit("unpacked schematron.nuspec must include <files> for choco pack")
+
+# VERIFICATION.txt calls the embedded binaries official, so a well-formed
+# substitute in the cache must not reach the package.
+import os, shutil
+published = root / "chocolatey published"
+shutil.copytree(cache, published)
+write(arm64, arm + b"not the released build")
+substituted = root / "chocolatey substituted"
+result = subprocess.run([script, "v1.2.3", str(substituted), str(cache)], capture_output=True, text=True,
+                        env={**os.environ, "FAKE_RELEASE": str(published)})
+if result.returncode == 0 or "does not match" not in result.stderr or substituted.exists():
+    sys.exit(f"chocolatey accepted a substitute archive: {result}")
 PY
 
 (
@@ -286,4 +509,6 @@ EOF
     assert_contains "$(cat "$GITHUB_ENV")" "ARCHIVE=$archive" "archive name"
     tar -xOzf "$archive" schematron | cmp - "$bin"
   )
+else
+  skip "release workflow build and packaging steps: ruby is not installed"
 fi

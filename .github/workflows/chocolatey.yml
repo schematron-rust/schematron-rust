@@ -1,0 +1,95 @@
+name: Chocolatey package
+
+# Writes the Chocolatey package and deterministic .nupkg for a release
+# (bin/chocolatey-package), then installs, runs, repacks with choco pack, and
+# uninstalls it on Windows. Runs after each release, by hand for a tag, and
+# against the latest release when the script or this file changes.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag, such as v1.2.3
+        required: true
+  push:
+    branches: ['**']
+    paths: [bin/chocolatey-package, bin/fetch-release-archive, .github/workflows/chocolatey.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test the Chocolatey package
+    runs-on: windows-latest
+    env:
+      # Never interpolated into a script; read from the environment instead.
+      INPUT_TAG: ${{ inputs.tag }}
+    steps:
+      # Otherwise the checkout gives the shell script Windows line endings.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Write the package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          tag=${INPUT_TAG:-$(gh release view --repo "$REPO" --json tagName -q .tagName)}
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          bin/chocolatey-package "$tag" package
+          cat package/schematron.nuspec
+          cat package/tools/VERIFICATION.txt
+      - name: Validate, install, run and uninstall
+        shell: pwsh
+        run: |
+          $expectedVersion = $env:TAG.TrimStart('v')
+          choco --version
+
+          function Test-SchematronSource([string]$SourceDir) {
+            choco install schematron --source $SourceDir --version $expectedVersion -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco install from ${SourceDir}: $LASTEXITCODE" }
+
+            $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'User') + ';' + [Environment]::GetEnvironmentVariable('PATH', 'Machine')
+            $shim = (Get-Command schematron).Source
+            Write-Host "Shim: $shim"
+            foreach ($unexpected in @('schematron-x64', 'schematron-arm64')) {
+              if (Get-Command $unexpected -ErrorAction SilentlyContinue) {
+                throw "unexpected shim created for $unexpected"
+              }
+            }
+
+            $version = schematron --version
+            if ($version -ne "schematron $expectedVersion") {
+              throw "installed: $version (expected schematron $expectedVersion)"
+            }
+
+            $work = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $work | Out-Null
+            Set-Content -LiteralPath (Join-Path $work 'rules.sch') -Value '<schema xmlns="http://purl.oclc.org/dsdl/schematron"><pattern><rule context="order"><assert test="total">total</assert></rule></pattern></schema>' -Encoding UTF8
+            schematron fake -s (Join-Path $work 'rules.sch') -o (Join-Path $work 'order.xml')
+            if ($LASTEXITCODE -ne 0) { throw "schematron fake: $LASTEXITCODE" }
+            schematron -s (Join-Path $work 'rules.sch') (Join-Path $work 'order.xml')
+            if ($LASTEXITCODE -ne 0) { throw "schematron validate: $LASTEXITCODE" }
+            Remove-Item -Recurse -Force $work
+
+            choco uninstall schematron -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco uninstall: $LASTEXITCODE" }
+            if (Get-Command schematron -ErrorAction SilentlyContinue) {
+              throw "schematron shim remained on PATH after uninstall"
+            }
+          }
+
+          Test-SchematronSource (Resolve-Path 'package').Path
+
+          New-Item -ItemType Directory -Path 'repacked' | Out-Null
+          choco pack 'package\schematron.nuspec' --outputdirectory 'repacked'
+          if ($LASTEXITCODE -ne 0) { throw "choco pack: $LASTEXITCODE" }
+          Test-SchematronSource (Resolve-Path 'repacked').Path

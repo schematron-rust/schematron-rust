@@ -25,7 +25,8 @@ Usage: bin/container <command> [options]
 
 Commands:
   check-policy [--root DIR]
-      Validate Containerfile, .containerignore, and exceptions.json offline
+      Validate Containerfile, .containerignore, and exceptions.json offline,
+      including that the default OCI_VERSION is the schematron-cli version
       (requires no Podman daemon).
   build [--offline] [--tag TAG]
       Build the static FROM scratch OCI image with rootless Podman using
@@ -171,10 +172,11 @@ containerfile = root / "Containerfile"
 containerignore = root / ".containerignore"
 exceptions_path = root / "spec" / "containerization-with-podman" / "exceptions.json"
 toolchain_toml = root / "rust-toolchain.toml"
+cli_manifest = root / "schematron-cli" / "Cargo.toml"
 
 errors = []
 
-for required in (containerfile, containerignore, exceptions_path, toolchain_toml):
+for required in (containerfile, containerignore, exceptions_path, toolchain_toml, cli_manifest):
     if not required.is_file():
         errors.append(f"missing required file: {required.relative_to(root)}")
 
@@ -259,6 +261,15 @@ if expected_rust is not None and args.get("RUST_VERSION") != expected_rust:
     errors.append(
         f"Containerfile ARG RUST_VERSION={args.get('RUST_VERSION')!r} "
         f"does not match rust-toolchain.toml channel {expected_rust!r}"
+    )
+
+# bin/container passes the version; a plain `podman build` takes this default.
+m_version = re.search(r'^version\s*=\s*"([^"]+)"', cli_manifest.read_text(encoding="utf-8"), re.MULTILINE)
+cli_version = m_version.group(1) if m_version else None
+if args.get("OCI_VERSION") != cli_version:
+    errors.append(
+        f"Containerfile ARG OCI_VERSION={args.get('OCI_VERSION')!r} "
+        f"does not match the schematron-cli/Cargo.toml version {cli_version!r}"
     )
 
 if not from_refs or from_refs[-1][0] != "scratch":

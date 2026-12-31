@@ -24,7 +24,7 @@ timezone files.
 
 | Component | Source / Pinned reference | Human version | Purpose | How to replace / Docker or Google flag |
 |---|---|---|---|---|
-| Builder base OS | `registry.fedoraproject.org/fedora:45@sha256:e8f557c53f9cf21c1d1ee7a48630a1ab719ce43e3d3685b3c09ece33954eae8e` | Fedora 45 (multi-arch OCI index: `amd64`, `arm64`, `ppc64le`, `s390x`) | Build stage OS and signed RPM packages (`gcc`, `binutils`, `ca-certificates`) | Replace with a minimal Debian filesystem built via `mmdebstrap` or an Alpine minirootfs. No Docker or Google service required. |
+| Builder base OS | `registry.fedoraproject.org/fedora:45@sha256:a9fff024d83be7e39627b060c3cc7884501576eb46d6ac33357b8ebe71dba8a3` | Fedora 45 (multi-arch OCI index: `amd64`, `arm64`, `ppc64le`, `s390x`; read from the registry `2026-12-31`, no image built on it yet) | Build stage OS and signed RPM packages (`gcc`, `binutils`, `ca-certificates`) | Replace with a minimal Debian filesystem built via `mmdebstrap` or an Alpine minirootfs. No Docker or Google service required. |
 | `rustup-init` | `https://static.rust-lang.org/rustup/archive/1.29.4/<triple>/rustup-init` (SHA-256 `dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13` `x86_64`; `62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125` `aarch64`) | `1.29.4` | Installs pinned Rust compiler and musl target over TLS 1.3 | Checked `2026-12-28`: Fedora 45 ships `rust`/`cargo` `1.100.1-1.fc45` and `musl-gcc`/`musl-libc-static` `1.2.6-2.fc45`, but omits `rust-std-static-{x86_64,aarch64}-unknown-linux-musl`. Replace with a musl-native distro toolchain (Alpine signed `rust`/`cargo` APK packages matching `rust-toolchain.toml`) or build `library/std` from Fedora's `rust-src` RPM; `bin/container cache` removes network access for offline rebuilds. |
 | Rust toolchain | `rust-toolchain.toml` (`channel = "1.101.0"`) | `1.101.0` | Compiles `schematron-cli` (`overflow-checks = true`) | Pre-build and cache stage 1 via `bin/container cache` for offline rebuilds. |
 | Rust dependencies | `Cargo.lock` (`crates.io` SHA-256 checksums) | Locked per `Cargo.lock` | Pure Rust XML, XPath, Schematron, CLI, and generator crates | Mirror or vendor offline with `cargo vendor --locked` (automated by `bin/container cache`). |
@@ -59,10 +59,11 @@ When generating fake documents with `schematron fake -o`, mount either a `tmpfs`
 
 ## Drop-in Debian `mmdebstrap` Stage 1 recipe
 
-On `2026-12-28`, querying the pinned Fedora 45 image via
-`dnf -q list --available '*musl*' 'rust-std-static*' rust cargo` confirmed:
+On `2026-12-28`, querying the then-pinned Fedora 45 image
+(`sha256:e8f557c53f9cf21c1d1ee7a48630a1ab719ce43e3d3685b3c09ece33954eae8e`)
+via `dnf -q list --available '*musl*' 'rust-std-static*' rust cargo` confirmed:
 
-- Present: `rust` (`1.101.0-1.fc45`), `cargo` (`1.101.0-1.fc45`), `musl-gcc`,
+- Present: `rust` (`1.100.1-1.fc45`), `cargo` (`1.100.1-1.fc45`), `musl-gcc`,
   `musl-clang`, `musl-devel`, `musl-filesystem`, `musl-libc`, and
   `musl-libc-static` (`1.2.6-2.fc45`), plus `rust-std-static-*` subpackages for
   `wasm32-unknown-unknown`, `wasm32-wasip1`, `aarch64-unknown-none-softfloat`,
@@ -135,6 +136,10 @@ bin/container test-independence
 ```
 
 ## Measured independence verification
+
+The base image pin has moved since this measurement and the queries above. The
+image has not been built or measured on the current Fedora 45 digest; the
+Container workflow does that once the pin is pushed.
 
 Measured `2026-12-26T12:01:06Z` on Apple Silicon (`linux/arm64` via rootless Podman `6.2.1`) by running `bin/container test-independence`:
 

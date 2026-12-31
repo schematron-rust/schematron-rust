@@ -20,7 +20,21 @@
   (preserving `0.27.0` — 4 entries total) to
   [`schematron-rust/apt`](https://github.com/schematron-rust/apt) (`f0f0065`)
   via `make dist-apt`, signed with OpenPGP Ed25519 key
-  `82BF111F447042D14B08AF68D2724C1A0E3153FD`.
+  `82BF111F447042D14B08AF68D2724C1A0E3153FD`. These packages were built from
+  source: they link glibc (2.30 or newer) and are not the ones CI tested. They
+  stay published; later releases use
+  [the released static binaries](spec/release-process/index.md#what-the-apt-repository-publishes).
+- [x] **Publish Chocolatey 0.28.0.** Added `bin/chocolatey-package` (verifying
+  both Windows release ZIPs and PE/COFF headers, refusing `vcruntime140`
+  imports, embedding statically linked `x64` and `ARM64` executables alongside
+  all seven full license texts in `tools/LICENSE.txt` and SHA-256 archive and
+  executable digests in `tools/VERIFICATION.txt`, and writing a reproducible
+  `.nupkg`), `.github/workflows/chocolatey.yml` (wired into `release.yml`), and
+  self-tests in `bin/test-release`, and published
+  [`schematron` `0.28.0`](https://community.chocolatey.org/packages/schematron/0.28.0)
+  to `https://push.chocolatey.org/`. The package awaits moderation.
+  `.github/workflows/chocolatey.yml` has not yet run, so nothing in this
+  repository has tested the package on Windows.
 - [ ] **Submit winget 0.28.0.** The [Windows winget job](https://github.com/schematron-rust/schematron-rust/actions/runs/52601302346/job/162807481203)
   passed manifest validation, local installation, version checking, and
   uninstall, and `bin/winget-manifest v0.28.0` verified both `x64` and `arm64`
@@ -73,6 +87,28 @@
   passed validation, local manifest installation, version checking and uninstall.
   After Microsoft merges it, verify installation from the public catalog and
   update the installation notes listed below.
+
+## Audit 2026-12-31
+
+See the [reproductions and fix plan](docs/audits/2026-12-31.md).
+
+- [x] **B01–B05, B11–B18** Fixed with a failing test first. Not yet released.
+- [x] **B06, B07, B10, B19–B22** Fixed in the scripts, workflows and documents.
+  The new CI steps have not run on GitHub, and no image has been built on the
+  new Fedora pin.
+- [x] **B08** The `main` ruleset now requires
+  `Coverage (100% of core and CLI, 99% of lines of the rest)`, the job's name.
+- [ ] **B09** The documents no longer claim a Windows test. Run
+  `chocolatey.yml` for a released tag once it is on GitHub.
+
+Still open inside fixed findings:
+
+- A `current#0` function item kept in a variable and called from a rule context
+  is not refused.
+- Finding locations repeat the namespace URI in every step, so report size is
+  not bounded. `pattern/@documents` is evaluated outside the work limit.
+- With the `m` flag, `matches('a\n', '\n^', 'm')` is still true.
+- On a closed standard output the command can still exit 0.
 
 ## Audit 2026-12-26
 
@@ -205,7 +241,7 @@ The audit above covers the whole repository. A14 is tracked there once.
    by `bin/container cache`), and the drop-in Debian `mmdebstrap` Stage 1
    replacement recipe is documented in
    [the container supply-chain inventory](spec/containerization-with-podman/inventory.md).
-10. [ ] **Finish winget onboarding once Microsoft merges the initial package review.**
+10. [ ] **Finish winget onboarding once Microsoft merges the initial package.**
    The 0.27.0 submission is blocked as described in the release handoff above.
    Submissions are open for 0.23.0
    ([`microsoft/winget-pkgs#515173`](https://github.com/microsoft/winget-pkgs/pull/515173)),
@@ -213,8 +249,10 @@ The audit above covers the whole repository. A14 is tracked there once.
    ([`microsoft/winget-pkgs#517372`](https://github.com/microsoft/winget-pkgs/pull/517372)),
    and 0.26.1
    ([`microsoft/winget-pkgs#518228`](https://github.com/microsoft/winget-pkgs/pull/518228)).
+   On 2026-12-31 all three were open and labelled
+   `Validation-Executable-Error`; 515173 was also `Needs-Attention`.
    Once Microsoft merges the package into `winget-pkgs`, close any superseded
-   older open submissions, remove the "waiting for Microsoft's review" note from
+   older open submissions, remove the "not available yet" note from
    `README.md`, `schematron/README.md`, `schematron-cli/README.md`,
    `schematron-skill/SKILL.md`, `llms.txt` and `llms.json` (both root and
    `schematron-rust.github.io/static/` copies), and
@@ -437,7 +475,8 @@ fails without the change, the specification matches the code, and the
 - [ ] Whether to refuse a malformed `DOCTYPE` rather than skip it.
 - [ ] Whether `--max-failures 0` and an unknown `--phase` exit 2 rather than 3.
 - [ ] Whether an agent's release authorization covers the Homebrew tap, the
-  APT repository (`schematron-rust/apt`), the website repository, opening pull
+  APT repository (`schematron-rust/apt`), Chocolatey
+  (`https://push.chocolatey.org/`), the website repository, opening pull
   requests to `microsoft/winget-pkgs`, and pushing signed container images to an
   OCI registry.
 
@@ -451,14 +490,23 @@ fails without the change, the specification matches the code, and the
   release workflow attaches to each GitHub release, from bottles attached to the
   tap repository's releases, so it needs no developer tools. `0.27.0` bottles
   are published on `schematron-rust/homebrew-tap` (`schematron-0.27.0`).
+- [x] **Chocolatey package.** `bin/chocolatey-package` embeds the released
+  statically linked `x64` and `ARM64` Windows executables alongside
+  `tools/LICENSE.txt` and `tools/VERIFICATION.txt` in a reproducible
+  `schematron.<version>.nupkg`. `.github/workflows/chocolatey.yml` is written
+  to test it on Windows (both direct `.nupkg` install and `choco pack`) and has
+  not yet run. Published `0.28.0` to the Chocolatey Community Repository
+  ([`community.chocolatey.org/packages/schematron/0.28.0`](https://community.chocolatey.org/packages/schematron/0.28.0)).
 - [ ] **winget package.** The release workflow builds Windows binaries, and
   `bin/winget-manifest` writes the manifest. `winget install` works once
   Microsoft merges one of the open initial package submissions:
   [`#515173`](https://github.com/microsoft/winget-pkgs/pull/515173) (`0.23.0`),
   [`#517372`](https://github.com/microsoft/winget-pkgs/pull/517372) (`0.26.0`),
   or [`#518228`](https://github.com/microsoft/winget-pkgs/pull/518228) (`0.26.1`).
-  Then close any superseded older open submissions and remove the note that says
-  it is waiting from the install directions: the three READMEs, the skill,
+  All three failed Microsoft's validation with
+  `Validation-Executable-Error` (read 2026-12-31). Then close any superseded
+  older open submissions and remove the note that says it is not available yet
+  from the install directions: the three READMEs, the skill,
   `llms.txt` and `llms.json` (two copies each) and the website's command line
   page.
 - [x] **Debian package.** `bin/build-deb` packages the released static musl
@@ -469,12 +517,15 @@ fails without the change, the specification matches the code, and the
   `Release.gpg` with SHA-512 using OpenPGP Ed25519 key
   `82BF111F447042D14B08AF68D2724C1A0E3153FD` (recorded in the
   [cryptography inventory](spec/post-quantum-cryptography/inventory.md)), and
-  self-verifies in a clean `GNUPGHOME`. Hosted at `schematron-rust/apt`
+  self-verifies in a clean `GNUPGHOME`. `make dist-apt TAG=v<version>`
+  publishes these packages with `bin/cargo-dist-apt --deb-dir`, which refuses
+  to replace a published version. Hosted at `schematron-rust/apt`
   (`https://schematron-rust.github.io/apt`). `.github/workflows/apt.yml`
   tests installation on Ubuntu. Getting into Debian itself still needs a package
   sponsor.
 - [x] **`cargo-dist`.** Added root `dist-workspace.toml` (targeting
-  `cargo:schematron-cli`, `shell` and `powershell` installers, the 8 release
+  `cargo:schematron-cli`, no installers since `dist`'s cannot download the
+  versioned release archives, the 8 release
   target triples including `x86_64-unknown-linux-gnu` and
   `aarch64-unknown-linux-gnu`, `.tar.gz`/`.zip` archives, SHA-256 checksums,
   and `msvc-crt-static = true`), `[profile.dist]` and `[package.metadata.deb]`

@@ -98,6 +98,7 @@ reference implementation and compares the findings. It is `#[ignore]`d
 because it needs `xsltproc` and third-party stylesheets:
 
 ```sh
+cd schematron-core   # from the repository root
 sh tests/differential/fetch-skeleton.sh /tmp/skeleton
 SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test main differential -- --ignored
 ```

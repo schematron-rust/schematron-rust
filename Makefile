@@ -61,8 +61,8 @@ help:
 	@echo "make test-coverage  run all Rust tests and require enough coverage of each crate"
 	@echo "make ci-minimum-supported-rust-version  check and test on Rust N-2 (MSRV) and N-1"
 	@echo "make dist-plan     inspect the cargo-dist release plan (dist-workspace.toml)"
-	@echo "make dist-build    build cargo-dist archives, installers, and checksums"
-	@echo "make dist-apt      build, sign, and publish the multi-version APT repo (bin/cargo-dist-apt)"
+	@echo "make dist-build    build cargo-dist archives and checksums"
+	@echo "make dist-apt TAG=v1.2.3  sign and publish the released binaries to the APT repo"
 	@echo "make container-build  build the static FROM scratch OCI image with rootless Podman"
 	@echo "make container-test   run locked-down smoke checks against the container image"
 	@echo "make container-test-registry  verify push and pull-by-digest against loopback zot"
@@ -150,8 +150,18 @@ dist-plan:
 dist-build:
 	dist build
 
+# The published packages wrap the released static binaries, the same ones
+# .github/workflows/apt.yml installs. Nothing is built from the working tree.
 dist-apt:
-	bin/cargo-dist-apt --gpg-key-id '$(GPG_KEY_ID)'
+	@set -eu; \
+		if [ -z '$(TAG)' ]; then \
+		  echo "usage: make dist-apt TAG=v1.2.3" >&2; \
+		  exit 2; \
+		fi; \
+		debs="$$(mktemp -d)"; \
+		trap 'rm -rf "$$debs"' EXIT; \
+		bin/build-deb '$(TAG)' "$$debs"; \
+		bin/cargo-dist-apt --gpg-key-id '$(GPG_KEY_ID)' --tag '$(TAG)' --deb-dir "$$debs"
 
 container-build:
 	bin/container build

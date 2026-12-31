@@ -21,6 +21,15 @@ fail() {
   exit 1
 }
 
+# A section that cannot run here says so. CI_SKIP_LOG collects them, so that the
+# last line of bin/test-ci-local covers the scripts it runs as well.
+skip() {
+  echo "SKIP: $*"
+  if [ -n "${CI_SKIP_LOG:-}" ]; then echo "$*" >> "$CI_SKIP_LOG"; fi
+}
+export CI_SKIP_LOG="$tmpdir/skipped"
+: > "$CI_SKIP_LOG"
+
 assert_contains() {
   haystack="$1"
   needle="$2"
@@ -145,6 +154,8 @@ if command -v ruby >/dev/null 2>&1; then
     printf 'run: |\n  cat <<SOURCES\n  Types: deb\n  SOURCES\n' > .github/workflows/apt.yml
     PATH="$docs_fake_bin:$PATH" ./bin/ci-local --changed >/dev/null
   )
+else
+  skip "workflow YAML syntax check in bin/ci-local: ruby is not installed"
 fi
 
 # Also verify --base REF classification works on committed changes.
@@ -454,11 +465,38 @@ for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-mus
   tar -C "$unix_dir" -czf "$unix_dir/schematron-1.2.3-$target.tar.gz" schematron
 done
 
+# The generators verify each archive against the digest GitHub records for it.
+# This stands in for that description: it lists the files in FAKE_RELEASE, so
+# nothing here reaches the network.
+release_bin="$tmpdir/release-bin"
+mkdir -p "$release_bin"
+cat > "$release_bin/curl" <<'PY'
+#!/usr/bin/env python3
+import hashlib, json, os, pathlib, sys
+arguments = sys.argv[1:]
+if not arguments[-1].startswith("https://api.github.com/"):
+    sys.exit(f"unexpected download: {arguments[-1]}")
+assets = [{"name": path.name, "digest": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()}
+          for path in pathlib.Path(os.environ["FAKE_RELEASE"]).iterdir() if path.is_file()]
+pathlib.Path(arguments[arguments.index("-o") + 1]).write_text(json.dumps({"assets": assets}))
+PY
+chmod +x "$release_bin/curl"
+
+# substitute TARGET DIR: replace DIR's archive with a well-formed one that
+# holds other bytes than the release.
+substitute() {
+  mkdir -p "$tmpdir/substitute"
+  cp "$unix_dir/$1" "$tmpdir/substitute/schematron"
+  printf 'not the released build' >> "$tmpdir/substitute/schematron"
+  tar -C "$tmpdir/substitute" -czf "$2/schematron-1.2.3-$1.tar.gz" schematron
+}
+
 # bin/homebrew-formula, with stand-ins for the released archives
 (
   brew_dir="$tmpdir/homebrew"
   mkdir -p "$brew_dir/dist" "$brew_dir/broken"
   cp "$unix_dir"/*.tar.gz "$brew_dir/dist/"
+  export PATH="$release_bin:$PATH" FAKE_RELEASE="$brew_dir/dist"
   "$repo_root/bin/homebrew-formula" v1.2.3 "$brew_dir/bottles" "$brew_dir/dist" > "$brew_dir/schematron.rb"
   formula=$(cat "$brew_dir/schematron.rb")
   assert_contains "$formula" 'version "1.2.3"' "formula version"
@@ -510,6 +548,13 @@ done
     cp "$unix_dir/$archive" "$brew_dir/dist/"
   done
 
+  cp -R "$brew_dir/dist" "$brew_dir/published"
+  substitute aarch64-apple-darwin "$brew_dir/dist"
+  FAKE_RELEASE="$brew_dir/published"
+  refuse 1 v1.2.3 "$brew_dir/substituted" "$brew_dir/dist"
+  [ ! -e "$brew_dir/substituted" ] || fail "created bottles from a substitute archive"
+  cp "$unix_dir"/*.tar.gz "$brew_dir/dist/"
+
   for target in aarch64-apple-darwin x86_64-unknown-linux-musl; do
     head -c 40 "$unix_dir/$target" > "$brew_dir/truncated"
     if python3 "$repo_root/bin/check-unix-binary" "$target" "$brew_dir/truncated" 2>/dev/null; then
@@ -529,7 +574,8 @@ if command -v dpkg-deb >/dev/null 2>&1; then
     cp "$unix_dir/schematron-1.2.3-$target.tar.gz" "$deb_dir/dist/"
   done
 
-  "$repo_root/bin/build-deb" v1.2.3 "$deb_dir/repo" "$deb_dir/dist"
+  export FAKE_RELEASE="$deb_dir/dist"
+  PATH="$release_bin:$PATH" "$repo_root/bin/build-deb" v1.2.3 "$deb_dir/repo" "$deb_dir/dist"
   for arch in amd64 arm64; do
     deb="$deb_dir/repo/schematron_1.2.3_${arch}.deb"
     [ -f "$deb" ] || fail "missing $deb"
@@ -557,7 +603,7 @@ if command -v dpkg-deb >/dev/null 2>&1; then
   done
 
   sleep 1
-  "$repo_root/bin/build-deb" v1.2.3 "$deb_dir/again" "$deb_dir/dist"
+  PATH="$release_bin:$PATH" "$repo_root/bin/build-deb" v1.2.3 "$deb_dir/again" "$deb_dir/dist"
   for arch in amd64 arm64; do
     cmp "$deb_dir/repo/schematron_1.2.3_${arch}.deb" "$deb_dir/again/schematron_1.2.3_${arch}.deb" ||
       fail "deb $arch is not reproducible across runs"
@@ -567,7 +613,7 @@ if command -v dpkg-deb >/dev/null 2>&1; then
     expected=$1
     shift
     status=0
-    "$repo_root/bin/build-deb" "$@" > /dev/null 2>&1 || status=$?
+    PATH="$release_bin:$PATH" "$repo_root/bin/build-deb" "$@" > /dev/null 2>&1 || status=$?
     [ "$status" = "$expected" ] || fail "build-deb $*: expected status $expected, got $status"
   }
   refuse_deb 2 v1.2.3
@@ -576,12 +622,21 @@ if command -v dpkg-deb >/dev/null 2>&1; then
   cp "$unix_dir/aarch64-unknown-linux-musl" "$deb_dir/schematron"
   tar -C "$deb_dir" -czf "$deb_dir/bad-arch/dist/schematron-1.2.3-x86_64-unknown-linux-musl.tar.gz" schematron
   cp "$deb_dir/dist/schematron-1.2.3-aarch64-unknown-linux-musl.tar.gz" "$deb_dir/bad-arch/dist/"
+  FAKE_RELEASE="$deb_dir/bad-arch/dist"
   refuse_deb 1 v1.2.3 "$deb_dir/bad-arch/out" "$deb_dir/bad-arch/dist"
 
   cp "$unix_dir/interp.elf" "$deb_dir/schematron"
   tar -C "$deb_dir" -czf "$deb_dir/interp/dist/schematron-1.2.3-x86_64-unknown-linux-musl.tar.gz" schematron
   cp "$deb_dir/dist/schematron-1.2.3-aarch64-unknown-linux-musl.tar.gz" "$deb_dir/interp/dist/"
+  FAKE_RELEASE="$deb_dir/interp/dist"
   refuse_deb 1 v1.2.3 "$deb_dir/interp/out" "$deb_dir/interp/dist"
+
+  mkdir "$deb_dir/swapped"
+  cp "$deb_dir/dist"/*.tar.gz "$deb_dir/swapped/"
+  substitute x86_64-unknown-linux-musl "$deb_dir/swapped"
+  FAKE_RELEASE="$deb_dir/dist"
+  refuse_deb 1 v1.2.3 "$deb_dir/swapped-out" "$deb_dir/swapped"
+  [ -z "$(ls -A "$deb_dir/swapped-out")" ] || fail "packaged a substitute archive"
 
   if command -v gpg >/dev/null 2>&1; then
     gnupg_dir=$(mktemp -d /tmp/schematron-ci-gpg.XXXXXX)
@@ -617,7 +672,11 @@ if command -v dpkg-deb >/dev/null 2>&1; then
     refuse_apt 1 "$deb_dir/empty" "$fpr"
     refuse_apt 2
     refuse_apt 2 "$deb_dir/repo" "$fpr" extra
+  else
+    skip "bin/apt-repo signing: gpg is not installed"
   fi
+else
+  skip "bin/build-deb release packaging and bin/apt-repo: dpkg-deb is not installed"
 fi
 
 echo "[7/7] Testing bin/container check-policy negative cases..."
@@ -626,6 +685,8 @@ mkdir -p "$policy_dir/spec/containerization-with-podman"
 cp "$repo_root/Containerfile" "$policy_dir/Containerfile"
 cp "$repo_root/.containerignore" "$policy_dir/.containerignore"
 cp "$repo_root/rust-toolchain.toml" "$policy_dir/rust-toolchain.toml"
+mkdir -p "$policy_dir/schematron-cli"
+cp "$repo_root/schematron-cli/Cargo.toml" "$policy_dir/schematron-cli/Cargo.toml"
 cp "$repo_root/spec/containerization-with-podman/exceptions.json" "$policy_dir/spec/containerization-with-podman/exceptions.json"
 
 "$repo_root/bin/container" check-policy --root "$policy_dir" >/dev/null ||
@@ -655,7 +716,11 @@ expect_policy_fail "forbidden googleapis.com in RUN" "googleapis.com"
 sed 's/ARG RUST_VERSION=1.101.0/ARG RUST_VERSION=1.99.0/' "$repo_root/Containerfile" > "$policy_dir/Containerfile"
 expect_policy_fail "RUST_VERSION mismatch" "rust-toolchain.toml"
 
-sed 's/^FROM scratch AS runtime$/FROM registry.fedoraproject.org\/fedora:45@sha256:e8f557c53f9cf21c1d1ee7a48630a1ab719ce43e3d3685b3c09ece33954eae8e AS runtime/' "$repo_root/Containerfile" > "$policy_dir/Containerfile"
+# A build without --build-arg must not label the image with an older release.
+sed 's/^ARG OCI_VERSION=.*/ARG OCI_VERSION=0.0.1/' "$repo_root/Containerfile" > "$policy_dir/Containerfile"
+expect_policy_fail "stale OCI_VERSION" "OCI_VERSION"
+
+sed 's/^FROM scratch AS runtime$/FROM registry.fedoraproject.org\/fedora:45@sha256:a9fff024d83be7e39627b060c3cc7884501576eb46d6ac33357b8ebe71dba8a3 AS runtime/' "$repo_root/Containerfile" > "$policy_dir/Containerfile"
 expect_policy_fail "non-scratch runtime" "FROM scratch"
 
 sed 's/^USER 65532:65532$/USER 0:0/' "$repo_root/Containerfile" > "$policy_dir/Containerfile"
@@ -776,8 +841,12 @@ check_features("cli", {**cli, "schematron_fake": set()})
 PY
 python3 -B "$repo_root/bin/test-container"
 
-if [ "${1:-}" != --no-cargo ] && command -v dist >/dev/null 2>&1; then
+if [ "${1:-}" = --no-cargo ]; then
+  skip "dist plan artifacts: --no-cargo was given"
+elif command -v dist >/dev/null 2>&1; then
   (cd "$repo_root" && dist plan --output-format=json) > "$tmpdir/dist-plan.json"
+else
+  skip "dist plan artifacts: dist is not installed"
 fi
 python3 - "$repo_root/dist-workspace.toml" "$tmpdir/dist-plan.json" <<'PY'
 import json, pathlib, sys, tomllib
@@ -794,8 +863,10 @@ expected_targets = {
 }
 if not expected_targets.issubset(config["targets"]):
     sys.exit("dist configuration is missing release targets")
-if not {"shell", "powershell"}.issubset(config["installers"]):
-    sys.exit("dist configuration is missing release installers")
+# dist's installers download <app>-<target> archives. Releases are named
+# schematron-<version>-<target>, so the installers could only ever fail.
+if config.get("installers"):
+    sys.exit("dist installers cannot download the versioned release archives")
 plan = pathlib.Path(sys.argv[2])
 if not plan.exists():
     sys.exit(0)
@@ -807,14 +878,21 @@ for name, art in artifacts.items():
 missing_targets = sorted(expected_targets - found_targets)
 if missing_targets:
     sys.exit(f"dist plan missing targets: {missing_targets}")
-for installer in ("schematron-cli-installer.sh", "schematron-cli-installer.ps1"):
-    if installer not in artifacts:
-        sys.exit(f"dist plan missing installer: {installer}")
+installers = sorted(name for name, art in artifacts.items() if art.get("kind") == "installer")
+if installers:
+    sys.exit(f"dist plan builds installers that cannot work: {installers}")
 PY
 
 # bin/cargo-dist-apt CLI, preflight, and multi-version publish flow
 if command -v dpkg-scanpackages >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v gpg >/dev/null 2>&1; then
   sh "$repo_root/bin/test-cargo-dist-apt"
+else
+  skip "bin/test-cargo-dist-apt: needs dpkg-scanpackages, jq and gpg"
 fi
 
-echo "All ci-local self-tests passed."
+if [ -s "$CI_SKIP_LOG" ]; then
+  echo "ci-local self-tests passed, except these, which were SKIPPED:"
+  sed 's/^/  - /' "$CI_SKIP_LOG"
+else
+  echo "All ci-local self-tests passed."
+fi

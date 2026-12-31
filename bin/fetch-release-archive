@@ -1,6 +1,16 @@
 #!/bin/sh
-# Cache one release archive. Keep incomplete transfers out of the path
-# that the package generators reuse on a later run.
+# Cache one release archive, and check it against the release before a package
+# generator uses it.
+#
+#   bin/fetch-release-archive URL FILE
+#
+# URL is a GitHub release asset. FILE is downloaded unless it exists. Either
+# way, its SHA-256 must be the digest GitHub records for the asset: the
+# generators publish what they are given as the official build, and a cache can
+# hold a local build, a damaged copy or another release. Reading the digest
+# needs the network; GH_TOKEN or GITHUB_TOKEN, when set, raises the API's rate
+# limit. Keep incomplete and unverified transfers out of the path that the
+# package generators reuse on a later run.
 set -eu
 
 if [ "$#" -ne 2 ]; then
@@ -9,19 +19,75 @@ if [ "$#" -ne 2 ]; then
 fi
 url=$1
 dest=$2
-if [ -f "$dest" ]; then
-  exit 0
-fi
+case $url in
+  https://github.com/*/*/releases/download/*/*) ;;
+  *)
+    echo "fetch-release-archive: not a GitHub release asset: $url" >&2
+    exit 2
+    ;;
+esac
+path=${url#https://github.com/}
+asset=${path#*/releases/download/}
+api="https://api.github.com/repos/${path%%/releases/download/*}/releases/tags/${asset%%/*}"
+
 if [ -d "$dest" ]; then
   echo "expected an archive file, found a directory: $dest" >&2
   exit 1
 fi
-partial=$(mktemp "$dest.XXXXXX")
-trap 'rm -f "$partial"' EXIT
+
+# As in bin/winget-manifest: Windows installs Python as python.
+python=python3
+if [ "${OS:-}" = Windows_NT ]; then python=python; fi
+
+release=
+partial=
+trap 'rm -f "$release" "$partial"' EXIT
 trap 'exit 1' HUP INT TERM
+release=$(mktemp)
+
+# verify FILE: compare FILE with the digest of the release asset.
+verify() {
+  token=${GH_TOKEN:-${GITHUB_TOKEN:-}}
+  if [ -n "$token" ]; then
+    # On standard input, so that the token is not in the process list.
+    printf 'Authorization: Bearer %s\n' "$token" | curl -fsSL -H @- -o "$release" "$api"
+  else
+    curl -fsSL -o "$release" "$api"
+  fi
+  "$python" - "$release" "$api" "${asset#*/}" "$1" "$dest" <<'PY'
+import hashlib
+import json
+import sys
+
+release, api, name, path, dest = sys.argv[1:]
+try:
+    with open(release, encoding="utf-8") as description:
+        assets = {asset["name"]: asset.get("digest") for asset in json.load(description)["assets"]}
+except (ValueError, KeyError, TypeError) as error:
+    sys.exit(f"fetch-release-archive: {api}: not a release description: {error!r}")
+if name not in assets:
+    sys.exit(f"fetch-release-archive: {api}: the release has no asset named {name}")
+expected = assets[name]
+if not expected or not expected.startswith("sha256:"):
+    sys.exit(f"fetch-release-archive: {api}: GitHub records no SHA-256 digest for {name}")
+with open(path, "rb") as archive:
+    actual = "sha256:" + hashlib.sha256(archive.read()).hexdigest()
+if actual != expected:
+    advice = "; delete it to download the released file" if path == dest else ""
+    sys.exit(f"fetch-release-archive: {dest}: {actual} does not match {expected}, "
+             f"the digest of {name} in the GitHub release{advice}")
+PY
+}
+
+if [ -f "$dest" ]; then
+  verify "$dest"
+  exit 0
+fi
+partial=$(mktemp "$dest.XXXXXX")
 curl -fsSL -o "$partial" "$url"
 if [ ! -s "$partial" ]; then
   echo "empty release archive: $url" >&2
   exit 1
 fi
+verify "$partial"
 mv "$partial" "$dest"

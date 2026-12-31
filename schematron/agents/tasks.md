@@ -287,7 +287,9 @@ checks it): `schematron-core`, `schematron-fake`, `schematron-cli`,
 `schematron`. Each depends on those before it, so publish in that order.
 
 1. Version in all four `Cargo.toml` files, including the requirements they
-   place on each other. In 0.x, a breaking change is a **minor** bump.
+   place on each other, and in the `Containerfile`'s default `OCI_VERSION`
+   (`bin/container check-policy` rejects a stale one). In 0.x, a breaking
+   change is a **minor** bump.
 2. [`CHANGELOG.md`](../CHANGELOG.md). Lead with what changes for someone who
    already depends on the crate — behaviour first, then additions, then fixes.
    A release that alters output says so plainly.
@@ -310,8 +312,8 @@ checks it): `schematron-core`, `schematron-fake`, `schematron-cli`,
    (crates.io allows yanking, not deletion).
 7. Tag `v<version>` and push the tag to `origin`. That runs
    [`release.yml`](../../.github/workflows/release.yml), which attaches macOS,
-   Linux and Windows binaries to the GitHub release, then installs the Windows
-   one with winget as a test.
+   Linux and Windows binaries to the GitHub release, then tests the Windows
+   ones with winget and Chocolatey and the Linux ones with APT.
 8. Homebrew, once that run has succeeded:
    `bin/homebrew-formula v<version> BOTTLES > schematron.rb`. Attach the files in
    `BOTTLES` to a new release `schematron-<version>` of
@@ -321,15 +323,27 @@ checks it): `schematron-core`, `schematron-fake`, `schematron-cli`,
 9. After the Windows job succeeds, run `bin/winget-manifest v<version> OUT`.
    The script uses Python 3 to check the ZIPs and the architecture of each
    executable. An optional third argument names a directory of downloaded
-   archives. If a cached ZIP fails validation, replace it with the matching
-   release asset before retrying. The pull request to `microsoft/winget-pkgs`
+   archives. Every archive, cached or downloaded, must match the digest
+   GitHub records for the release asset (this applies to steps 8 to 11 alike).
+   If a cached ZIP fails validation, replace it with the matching release
+   asset before retrying. The pull request to `microsoft/winget-pkgs`
    adds only the three generated files under
    `manifests/s/schematron-rust/schematron/<version>/` for Microsoft to review.
-10. Debian/Ubuntu APT, once that run has succeeded:
-    `bin/cargo-dist-apt --gpg-key-id 82BF111F447042D14B08AF68D2724C1A0E3153FD`
-    (or `make dist-apt`) to build `amd64` and `arm64` via `cargo dist` +
-    `cargo deb`, preserve older `.deb` versions from `schematron-rust/apt`,
-    write DEB822 `.sources` docs, sign `Release.gpg` and `InRelease`, and push
-    a signed commit to `main`. (`bin/build-deb` and `bin/apt-repo` remain
-    available for packaging released static musl archives.)
-11. Website: `make publish`.
+10. Chocolatey, once the Windows job succeeds:
+    `bin/chocolatey-package v<version> OUT` checks both Windows ZIPs, embeds the
+    statically linked `x64` and `ARM64` executables alongside `tools/LICENSE.txt`
+    and `tools/VERIFICATION.txt`, and writes a reproducible
+    `OUT/schematron.<version>.nupkg`. Push it to the Chocolatey Community
+    Repository with
+    `NUGET_API_KEY="$CHOCOLATEY_API_KEY" dotnet nuget push OUT/schematron.<version>.nupkg --source https://push.chocolatey.org/`
+    (or `choco push` on Windows).
+11. Debian/Ubuntu APT, once that run has succeeded:
+    `make dist-apt TAG=v<version>`, from a checkout of the tag. It packages the
+    released static binaries with `bin/build-deb`, the packages the APT
+    workflow installed, and publishes them with
+    `bin/cargo-dist-apt --deb-dir`: older `.deb` versions from
+    `schematron-rust/apt` are kept, DEB822 `.sources` docs written,
+    `Release.gpg` and `InRelease` signed, and a signed commit pushed to
+    `main`. A version that is already published cannot be replaced; see
+    [what the APT repository publishes](../../spec/release-process/index.md#what-the-apt-repository-publishes).
+12. Website: `make publish`.

@@ -56,9 +56,11 @@ documented in `target/doc/schematron_cli/`.
 
 Changes strictly inside `docs`, `site`, `scripts`, or `ci` yield `rust=false`, causing `bin/ci-local --changed` to execute **0 Cargo invocations**.
 This includes indirect calls from `dist plan`. Script and CI changes still
-check the configured targets and installers against `dist-workspace.toml`.
-Smoke, fast, full and standalone self-tests also check the generated plan
-when `dist` is installed.
+check the configured targets against `dist-workspace.toml`, and that it
+configures no installers: `dist`'s installers download `<app>-<target>`
+archives, which the versioned release names never match. Smoke, fast, full
+and standalone self-tests also check the generated plan when `dist` is
+installed.
 
 A rename counts both its old and new path. Git can quote a whole path
 because of one character in the filename. The directory still selects the
@@ -79,16 +81,28 @@ The syntax checks also parse YAML in the root and website workflow directories
 when Ruby is installed. A malformed reusable workflow can break a release
 even when the main test workflow runs successfully.
 
-`bin/test-release` runs in local self-tests and in the hosted crate job.
+The hosted crate job runs `bin/test-ci-local --no-cargo`, which includes
+`bin/test-release` and `bin/test-container`, so the script tests are not only
+local. A section that cannot run prints `SKIP:` with the reason, and the
+script's last line lists every skipped section instead of saying that all
+passed. With `--no-cargo` the generated `dist` plan is one of them.
+
+`bin/test-release` runs in those self-tests.
 It tests the selected Git commit with temporary manifests and simulated
 CI responses. When Ruby is available, it also checks the release workflow's
 checkout and target directory and runs its packaging step against two
 stand-in binaries. Only the matching version may reach the archive.
 The download fixture interrupts a transfer for each package generator,
-then tests retry and cache reuse. Windows fixtures pair each installer URL
-with its archive checksum and exercise failures for corrupt ZIPs, missing
-executables and mismatched architectures. These checks need neither a
-Cargo build nor a connection to a forge.
+then tests retry and cache reuse. A stand-in describes the release's assets:
+a cached or downloaded file that differs from its digest, an asset without
+one and a missing asset must be refused, and the winget, Chocolatey,
+Homebrew and Debian generators must each reject a well-formed substitute
+archive. Windows fixtures pair each installer URL
+with its archive checksum, verify the reproducible Chocolatey `.nupkg`
+archive and embedded license/verification digests, and exercise failures for
+corrupt ZIPs, missing executables, dynamic `vcruntime140` imports and
+mismatched architectures. These checks need neither a Cargo build nor a
+connection to a forge.
 
 - `--smoke` (default): fast Python/shell checks on `spec/`, `schematron/spec/`, relative Markdown links, `< 40,000`-byte budgets, `llms.txt`/`llms.json` synchronization, and script syntax; `bin/test-ci-local`; `cargo fmt --check`; single-pass `cargo clippy --all-targets -- -D warnings`; and `cargo nextest run --profile smoke --lib` (falling back to `cargo test --lib` when `CARGO_NEXTEST=0` or `cargo-nextest` is absent).
 - `--changed [BASE]`: queries `bin/ci-changes` and runs only the gates required for changed scopes.
@@ -107,7 +121,10 @@ and the APT workflow. It uses a temporary key and a local Git remote.
 It upgrades a repository made by `bin/apt-repo` with
 `bin/cargo-dist-apt`. When APT is installed, it refreshes both repositories
 at the same file URL with an isolated client cache and verifies both
-versions. To run that client on macOS, set `CI_APT_TEST_IMAGE` to a
+versions. It also requires that republishing a version with different bytes,
+and a source build from a dirty tree, a missing tag or past the tag, leave
+the remote and the APT checkout untouched, and that `--deb-dir` publishes the
+given packages without running `cargo`. To run that client on macOS, set `CI_APT_TEST_IMAGE` to a
 local Debian or Ubuntu Podman image. The container runs offline.
 
 ### 4. `.githooks/pre-push` and `bin/install-hooks`

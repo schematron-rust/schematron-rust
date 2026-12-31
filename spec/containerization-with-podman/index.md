@@ -85,7 +85,14 @@ The image records the full revision. Export checks the OCI platform, version,
 revision, blob digests and embedded lockfile before producing metadata.
 `check-digests` requires Skopeo and compares the raw manifest or index bytes
 for each upstream tag with its pin. The loopback registry must return a
-matching `Docker-Content-Digest` header.
+matching `Docker-Content-Digest` header. `check-policy` also requires the
+`Containerfile`'s default `OCI_VERSION` to be the CLI's version, so that a
+manual `podman build` cannot label an image with an older release.
+
+The Container workflow runs `check-digests` weekly, and when started by hand,
+so that a pin an upstream tag has moved past is reported as a failed run. It is
+a separate job that pushes and pull requests skip: a tag can move at any time
+and must not block an unrelated change.
 
 The weekly scan covers the final scratch image. Its lockfile includes dev
 and platform dependencies. Check every name and version against the

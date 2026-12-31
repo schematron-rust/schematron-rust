@@ -2,8 +2,9 @@ name: Release binaries
 
 # Builds the `schematron` command for each platform from a release tag and
 # attaches the archives to that tag's GitHub release. The Homebrew formula
-# (bin/homebrew-formula), the winget package (bin/winget-manifest), and the
-# Debian/Ubuntu APT packages (bin/build-deb, bin/apt-repo) install these. Runs
+# (bin/homebrew-formula), the winget package (bin/winget-manifest), the
+# Chocolatey package (bin/chocolatey-package), and the Debian/Ubuntu APT
+# packages (bin/build-deb, bin/apt-repo) install these. Runs
 # when a version tag is pushed, or by hand for a tag that already exists. A file
 # on a published release is never replaced, because downstream manifests record
 # its checksum. Nothing is built unless the tag matches the crates' version and
@@ -170,6 +171,14 @@ jobs:
     name: winget
     needs: publish
     uses: ./.github/workflows/winget.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+
+  # The package embeds the published Windows release binaries, so this needs publish.
+  chocolatey:
+    name: Chocolatey
+    needs: publish
+    uses: ./.github/workflows/chocolatey.yml
     with:
       tag: ${{ inputs.tag || github.ref_name }}
 

@@ -1253,3 +1253,104 @@ fn containerfile_and_podman_spec_follow_supply_chain_policy() {
         "bin/container must pin Trivy and zot images by @sha256 digest"
     );
 }
+
+/// The blocks a reader can paste: fenced blocks in Markdown, and the code
+/// blocks of the website's pages.
+fn command_blocks(path: &Path) -> Vec<String> {
+    let source = fs::read_to_string(path).expect("documentation should be readable");
+    if path.extension().is_some_and(|e| e == "svelte") {
+        source
+            .split("{`")
+            .skip(1)
+            .filter_map(|rest| rest.split_once("`}"))
+            .map(|(block, _)| block.to_string())
+            .collect()
+    } else {
+        source
+            .split("\n```")
+            .skip(1)
+            .step_by(2)
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+fn collect_pages(directory: &Path, found: &mut Vec<PathBuf>) {
+    let entries = fs::read_dir(directory).expect("the website's routes should be readable");
+    for path in entries.filter_map(|entry| entry.ok().map(|e| e.path())) {
+        if path.is_dir() {
+            collect_pages(&path, found);
+        } else if path.extension().is_some_and(|e| e == "svelte") {
+            found.push(path);
+        }
+    }
+}
+
+/// A script that is not where the reader stands fails, and the `cargo test`
+/// after it then runs no test at all and exits 0. So a published block that
+/// runs a test script must `cd`, from the repository root, to where it is.
+#[test]
+fn published_test_commands_run_where_their_scripts_are() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    if !root.join("spec/index.md").is_file() {
+        return; // Published crate archives hold one crate.
+    }
+    let mut files = vec![
+        root.join("README.md"),
+        root.join("schematron/README.md"),
+        root.join("schematron-cli/README.md"),
+    ];
+    collect_pages(
+        &root.join("schematron-rust.github.io/src/routes"),
+        &mut files,
+    );
+
+    let mut checked = 0;
+    let mut wrong = Vec::new();
+    for file in files {
+        for block in command_blocks(&file) {
+            let mut directory = root.to_path_buf();
+            for line in block.lines().map(str::trim) {
+                if let Some(rest) = line.strip_prefix("cd ") {
+                    // The first word; a comment may follow it.
+                    directory.push(rest.split_whitespace().next().unwrap_or_default());
+                } else if let Some(rest) = line.strip_prefix("sh tests/") {
+                    checked += 1;
+                    let script = rest.split_whitespace().next().unwrap_or_default();
+                    if !directory.join("tests").join(script).is_file() {
+                        wrong.push(format!("{}: {line}", file.display()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 0, "found no published test command to check");
+    assert!(
+        wrong.is_empty(),
+        "command(s) without a `cd` to where the script is:\n  {}",
+        wrong.join("\n  ")
+    );
+}
+
+/// A check that no workflow runs reports nothing when it starts to fail.
+#[test]
+fn workflows_run_the_repository_checks() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    if !root.join("spec/index.md").is_file() {
+        return; // Published crate archives hold one crate.
+    }
+    for (workflow, command) in [
+        // The container and packaging script tests.
+        ("ci.yml", "run: sh ../bin/test-ci-local --no-cargo"),
+        // The base image pins going stale.
+        ("container.yml", "run: bin/container check-digests"),
+    ] {
+        let path = root.join(".github/workflows").join(workflow);
+        let source = fs::read_to_string(&path).expect("the workflow should be readable");
+        assert!(
+            source.lines().any(|line| line.trim() == command),
+            "{}: no step has `{command}`",
+            path.display()
+        );
+    }
+}

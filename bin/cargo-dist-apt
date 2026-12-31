@@ -1,7 +1,12 @@
 #!/bin/sh
 # ==============================================================================
-# cargo-dist-apt - Build a Rust project with `cargo dist`, then sign and publish
-# a multi-version Debian APT repository to a static Git host.
+# cargo-dist-apt - Sign and publish a multi-version Debian APT repository to a
+# static Git host, from prebuilt `.deb` files (--deb-dir) or from a source build
+# with `cargo dist`.
+#
+# A published version is permanent: in both modes, packages whose version and
+# architecture are already published with different bytes are refused before
+# any file in the APT repository is written.
 #
 # USAGE:
 #   cargo dist-apt [OPTIONS]        (when cargo-dist-apt is on your PATH)
@@ -12,6 +17,13 @@
 #
 # OPTIONS:
 #   -h, --help          Show this help message, then exit.
+#   --deb-dir DIR       Publish the packages in DIR as they are, without
+#                       building anything. DIR must hold exactly one amd64 and
+#                       one arm64 package of one version, named
+#                       <package>_<version>_<arch>.deb, as written by
+#                       `bin/build-deb TAG DIR`. Without this option the
+#                       packages are built from source, which needs a clean
+#                       tree with HEAD at tag v<version> (or --tag).
 #   --gpg-key-id ID     (Required) GPG key ID, fingerprint, or email used to
 #                       sign the APT Release metadata and export <deb>.asc
 #                       (default: $GPG_KEY_ID).
@@ -21,9 +33,10 @@
 #   --pkg-name NAME     Package to publish (default: $PKG_NAME, then the only
 #                       app that `cargo dist plan` reports). Required when the
 #                       plan reports several apps.
-#   --tag TAG           Release tag passed to `cargo dist`, such as v1.2.0 or
-#                       my-app-v1.2.0 (default: $DIST_TAG, then inferred by
-#                       dist from the package versions).
+#   --tag TAG           Release tag, such as v1.2.0 or my-app-v1.2.0
+#                       (default: $DIST_TAG). A source build passes it to
+#                       `cargo dist`. With --deb-dir it is optional, and the
+#                       packages must have its version.
 #   --                  End of options.
 #
 #   Each option that takes a value accepts `--name value` or `--name=value`.
@@ -46,25 +59,27 @@
 #
 # PREREQUISITES:
 #   - Linux, or macOS with GNU dpkg
-#   - cargo, rustc, cargo-dist, cargo-deb, jq
-#   - cargo-zigbuild and zig, to cross-compile
+#   - cargo, rustc, cargo-dist, cargo-deb, jq (source builds only)
+#   - cargo-zigbuild and zig, to cross-compile (source builds only)
 #   - dpkg-deb (dpkg), dpkg-scanpackages (dpkg-dev)
 #   - sha256sum or shasum
 #   - gpg (with the private key for $GPG_KEY_ID)
 #   - git 2.28 or later, with commit signing configured
 #   - a Git repository at $REPO_URL that you can push to (it may be empty)
-#   - gzip, plus the usual awk, grep, and sed
+#   - gzip, cmp, plus the usual awk, grep, and sed
 #
 # WHAT IT DOES:
 #   1. Checks that every prerequisite is installed, and that the GPG secret key
 #      exists, then lists everything missing before doing any work.
-#   2. Reads the package name and version from `cargo dist plan`.
+#   2. Reads the package name and version from the packages in --deb-dir, or
+#      from `cargo dist plan`, which also requires the clean tree at the tag.
 #   3. Restores the published tree from origin/main, including older releases.
-#   4. Runs `cargo dist build` for amd64 and arm64 Linux, then packages those
-#      same binaries into `.deb` files in `$APT_DIR` with `cargo deb --no-build`.
-#      Library dependencies are detected only where dpkg-shlibdeps can find
-#      the target's libraries, so check `Depends` for cross-compiled packages,
-#      and for every package built on macOS.
+#   4. Takes the packages from --deb-dir, or runs `cargo dist build` for amd64
+#      and arm64 Linux and packages those same binaries with
+#      `cargo deb --no-build`. Library dependencies are detected only where
+#      dpkg-shlibdeps can find the target's libraries, so check `Depends` for
+#      cross-compiled packages, and for every package built on macOS. Then
+#      compares them with what is published, before writing to `$APT_DIR`.
 #   5. Exports `<deb>.asc` and generates `README.md` and `index.html` with
 #      DEB822 `.sources` install instructions and a list of all `.deb` files.
 #      <deb> is the Debian package name, which also names the `.deb` files: it
@@ -81,7 +96,11 @@
 #   error.
 #
 # EXAMPLES:
-#   # Auto-detects org, package name, and version:
+#   # Publish the binaries of a GitHub release (what `make dist-apt` does):
+#   bin/build-deb v1.2.0 debs
+#   cargo dist-apt --gpg-key-id 0E3153FD --tag v1.2.0 --deb-dir debs
+#
+#   # Build from source; auto-detects org, package name, and version:
 #   cargo dist-apt --gpg-key-id 0E3153FD
 #
 #   # One app in a workspace:
@@ -154,6 +173,7 @@ parse_options() {
     GIT_ORG="${GIT_ORG:-}"
     PKG_NAME="${PKG_NAME:-}"
     DIST_TAG="${DIST_TAG:-}"
+    DEB_DIR=
 
     # `cargo dist-apt` passes the subcommand name as the first argument
     if [ "${1:-}" = "dist-apt" ]; then
@@ -180,6 +200,17 @@ parse_options() {
                 ;;
             --gpg-key-id=)
                 die "The command option --gpg-key-id requires a value"
+                ;;
+            --deb-dir)
+                [ -n "${2:-}" ] || die "The command option --deb-dir requires a value"
+                DEB_DIR=$2
+                shift
+                ;;
+            --deb-dir=?*)
+                DEB_DIR=${1#*=}
+                ;;
+            --deb-dir=)
+                die "The command option --deb-dir requires a value"
                 ;;
             --git-org)
                 [ -n "${2:-}" ] || die "The command option --git-org requires a value"
@@ -255,20 +286,42 @@ resolve_manifest_paths() {
 
 # Check every dependency before building, and report all that are missing
 preflight() {
+    # Programs
+    require_command git "apt install git"
+    require_command gzip "apt install gzip"
+    require_command gpg "apt install gnupg"
+    require_command cmp "apt install diffutils"
+    require_command dpkg-deb "apt install dpkg"
+    require_command dpkg-scanpackages "apt install dpkg-dev"
+    command_exists sha256sum || require_command shasum "apt install coreutils"
+
+    # An empty key ID is reported later, by resolve_config()
+    if [ -n "$GPG_KEY_ID" ] && command_exists gpg; then
+        gpg --list-secret-keys "$GPG_KEY_ID" >/dev/null 2>&1 ||
+            missing "GPG secret key $GPG_KEY_ID" "see gpg --list-secret-keys"
+    fi
+
+    if [ -n "$DEB_DIR" ]; then
+        [ -d "$DEB_DIR" ] || missing "$DEB_DIR" "write the packages with bin/build-deb"
+    else
+        preflight_build
+    fi
+
+    if [ -n "$MISSING" ]; then
+        err "Missing dependencies:${NL}${MISSING%"$NL"}"
+        exit "$EXIT_UNAVAILABLE"
+    fi
+}
+
+# What only a source build needs
+preflight_build() {
     # Project files
     [ -f "$MANIFEST_PATH" ] || missing "$MANIFEST_PATH" "run from the root of a Rust project"
     [ -f "$LOCK_PATH" ] || missing "$LOCK_PATH" "run cargo generate-lockfile"
 
-    # Programs
     require_command cargo "see https://rustup.rs"
     require_command rustc "see https://rustup.rs"
-    require_command git "apt install git"
     require_command jq "apt install jq"
-    require_command gzip "apt install gzip"
-    require_command gpg "apt install gnupg"
-    require_command dpkg-deb "apt install dpkg"
-    require_command dpkg-scanpackages "apt install dpkg-dev"
-    command_exists sha256sum || require_command shasum "apt install coreutils"
 
     # Cargo subcommands
     if command_exists cargo; then
@@ -297,17 +350,6 @@ preflight() {
                 done
                 ;;
         esac
-    fi
-
-    # An empty key ID is reported later, by resolve_config()
-    if [ -n "$GPG_KEY_ID" ] && command_exists gpg; then
-        gpg --list-secret-keys "$GPG_KEY_ID" >/dev/null 2>&1 ||
-            missing "GPG secret key $GPG_KEY_ID" "see gpg --list-secret-keys"
-    fi
-
-    if [ -n "$MISSING" ]; then
-        err "Missing dependencies:${NL}${MISSING%"$NL"}"
-        exit "$EXIT_UNAVAILABLE"
     fi
 }
 
@@ -338,19 +380,121 @@ detect_dist_metadata() {
     PKG_VERSION="$(printf '%s\n' "$PLAN" | jq -r --arg name "$PKG_NAME" '.releases[] | select(.app_name == $name) | .app_version')"
     [ -n "$PKG_VERSION" ] || die "cargo dist plan has no release for: $PKG_NAME"
 
-    # Split a repository URL such as https://github.com/org/repo or
-    # git@github.com:org/repo.git into its host and organization
     METADATA="$(cargo metadata --manifest-path "$MANIFEST_PATH" --no-deps --format-version 1)"
     CARGO_REPO="$(printf '%s\n' "$METADATA" | jq -r --arg name "$PKG_NAME" '.packages[] | select(.name == $name) | .repository // empty')"
+    parse_repository
+}
+
+# Split a repository URL such as https://github.com/org/repo or
+# git@github.com:org/repo.git into its host and organization
+parse_repository() {
     DEFAULT_HOST="$(printf '%s\n' "$CARGO_REPO" | sed -nE 's#^(https?://|ssh://git@|git@)([^/:]+)[:/].*#\2#p')"
     DEFAULT_ORG="$(printf '%s\n' "$CARGO_REPO" | sed -nE 's#^(https?://|ssh://git@|git@)[^/:]+[:/]([^/]+)/.*#\2#p')"
+}
+
+# Print a string value from a table of a manifest, if it has one
+manifest_field() {
+    awk -v table="[$2]" -v key="$3" '
+        /^\[/ { found = ($0 == table) }
+        found && $0 ~ "^" key "[ \t]*=" {
+            sub(/^[^=]*=[ \t]*"/, "")
+            sub(/".*/, "")
+            print
+            exit
+        }' "$1"
+}
+
+# Print the manifest of the crate whose package is DEB_NAME, if one is here.
+# A name set for cargo-deb wins: a library crate may share the command's name.
+find_crate_manifest() {
+    for table in package.metadata.deb package; do
+        for manifest in "$MANIFEST_PATH" */Cargo.toml; do
+            [ -f "$manifest" ] || continue
+            if [ "$(manifest_field "$manifest" "$table" name)" = "$DEB_NAME" ]; then
+                printf '%s\n' "$manifest"
+                return 0
+            fi
+        done
+    done
+}
+
+# The prebuilt counterpart of detect_dist_metadata(): the packages themselves
+# say what is being published. Also sets DEB_NAME and CRATE_NAME.
+read_prebuilt_metadata() {
+    DEB_DIR=$(CDPATH='' cd -- "$DEB_DIR" && pwd)
+    set -- "$DEB_DIR"/*.deb
+    [ "$#" -eq 2 ] && [ -f "$1" ] ||
+        die "--deb-dir: expected one amd64 and one arm64 package in $DEB_DIR"
+
+    DEB_NAME=
+    PKG_VERSION=
+    archs=
+    for deb in "$@"; do
+        name=$(dpkg-deb --field "$deb" Package)
+        version=$(dpkg-deb --field "$deb" Version)
+        arch=$(dpkg-deb --field "$deb" Architecture)
+        [ -n "$name" ] && [ -n "$version" ] ||
+            die "Missing Debian package name or version in $deb"
+        DEB_NAME=${DEB_NAME:-$name}
+        PKG_VERSION=${PKG_VERSION:-$version}
+        [ "$name" = "$DEB_NAME" ] && [ "$version" = "$PKG_VERSION" ] ||
+            die "--deb-dir: packages differ in name or version: $deb"
+        [ "$deb" = "$DEB_DIR/${name}_${version}_${arch}.deb" ] ||
+            die "--deb-dir: $deb should be named ${name}_${version}_${arch}.deb"
+        archs="$archs $arch"
+    done
+    case $archs in
+        " amd64 arm64" | " arm64 amd64") ;;
+        *) die "--deb-dir: expected one amd64 and one arm64 package, found:$archs" ;;
+    esac
+
+    [ -z "$PKG_NAME" ] || [ "$PKG_NAME" = "$DEB_NAME" ] ||
+        die "--deb-dir: the packages are $DEB_NAME, not $PKG_NAME"
+    PKG_NAME=$DEB_NAME
+    case $DIST_TAG in
+        "" | "v$PKG_VERSION" | *-v"$PKG_VERSION" | */v"$PKG_VERSION") ;;
+        *) die "--deb-dir: the packages are version $PKG_VERSION, not the version of tag $DIST_TAG" ;;
+    esac
+
+    # Earlier releases may have been published under the crate name
+    CRATE_NAME=$PKG_NAME
+    CARGO_REPO=
+    manifest=$(find_crate_manifest)
+    if [ -n "$manifest" ]; then
+        CRATE_NAME=$(manifest_field "$manifest" package name)
+        CARGO_REPO=$(manifest_field "$manifest" package repository)
+    fi
+    parse_repository
+}
+
+# A source build publishes bytes nobody else has seen, so at least they must be
+# the tagged release and nothing else.
+require_release_tree() {
+    git rev-parse --git-dir >/dev/null 2>&1 ||
+        die "A source build needs a Git checkout of the release; --deb-dir publishes prebuilt packages"
+    tag=${DIST_TAG:-v$PKG_VERSION}
+    case $tag in
+        "v$PKG_VERSION" | *-v"$PKG_VERSION" | */v"$PKG_VERSION") ;;
+        *) die "Tag $tag does not name version $PKG_VERSION" ;;
+    esac
+    changes=$(git status --porcelain --untracked-files=all)
+    [ -z "$changes" ] ||
+        die "The project has uncommitted changes; a source build publishes only a clean tree at tag $tag:${NL}$changes"
+    tagged=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}") ||
+        die "There is no tag $tag; a source build publishes only the tagged release"
+    [ "$tagged" = "$(git rev-parse HEAD)" ] ||
+        die "HEAD is not at tag $tag; check the tag out before a source build"
 }
 
 # Validate and resolve all CLI, environment, and default parameters
 resolve_config() {
     [ -n "$GPG_KEY_ID" ] || die "Missing GPG key ID; pass --gpg-key-id or set GPG_KEY_ID"
 
-    detect_dist_metadata
+    if [ -n "$DEB_DIR" ]; then
+        read_prebuilt_metadata
+    else
+        detect_dist_metadata
+    fi
 
     GIT_HOST="${GIT_HOST:-${DEFAULT_HOST:-github.com}}"
 
@@ -371,8 +515,8 @@ resolve_config() {
         die "APT_DIR must not be a Rust project directory: $APT_DIR"
 }
 
-# Build Linux binaries with `cargo dist`, then package those exact binaries.
-# Sets DEB_NAME, the name that `apt install` expects.
+# Build Linux binaries with `cargo dist`, then package those exact binaries
+# into STAGE. Sets DEB_NAME, the name that `apt install` expects.
 build_packages() {
     cargo_dist build \
         --artifacts=local \
@@ -382,7 +526,7 @@ build_packages() {
     # Each pair is <Rust target triple>:<Debian architecture>
     DEB_NAME=
     for pair in x86_64-unknown-linux-gnu:amd64 aarch64-unknown-linux-gnu:arm64; do
-        deb="$APT_DIR/${PKG_NAME}_${PKG_VERSION}_${pair#*:}.deb"
+        deb="$STAGE/${PKG_NAME}_${PKG_VERSION}_${pair#*:}.deb"
 
         # cargo-deb otherwise appends a Debian revision to the version.
         cargo deb \
@@ -410,11 +554,33 @@ build_packages() {
     CRATE_NAME=$PKG_NAME
     if [ "$DEB_NAME" != "$CRATE_NAME" ]; then
         for arch in amd64 arm64; do
-            mv "$APT_DIR/${CRATE_NAME}_${PKG_VERSION}_${arch}.deb" \
-                "$APT_DIR/${DEB_NAME}_${PKG_VERSION}_${arch}.deb"
+            mv "$STAGE/${CRATE_NAME}_${PKG_VERSION}_${arch}.deb" \
+                "$STAGE/${DEB_NAME}_${PKG_VERSION}_${arch}.deb"
         done
         PKG_NAME=$DEB_NAME
     fi
+}
+
+# Clients and checksums already refer to the published bytes of a version, so
+# nothing may replace them. Runs in the APT checkout, before anything is
+# written there. The published package may carry the older crate name.
+refuse_replacement() {
+    for new in "$STAGE"/*.deb; do
+        arch=$(dpkg-deb --field "$new" Architecture)
+        for old in ./*.deb; do
+            [ -e "$old" ] || continue
+            if [ "${old#./}" != "${new##*/}" ]; then
+                [ "$(dpkg-deb --field "$old" Version)" = "$PKG_VERSION" ] &&
+                    [ "$(dpkg-deb --field "$old" Architecture)" = "$arch" ] || continue
+                case $(dpkg-deb --field "$old" Package) in
+                    "$DEB_NAME" | "$CRATE_NAME") ;;
+                    *) continue ;;
+                esac
+            fi
+            cmp -s "$old" "$new" ||
+                die "$DEB_NAME $PKG_VERSION $arch is already published as ${old#./} with different bytes; publish a new version instead"
+        done
+    done
 }
 
 # A version published earlier under the crate name must not be listed twice
@@ -633,19 +799,33 @@ publish_git_repo() {
 # Main execution pipeline
 main() {
     parse_options "$@"
-    prefer_rustup_toolchain
+    [ -n "$DEB_DIR" ] || prefer_rustup_toolchain
     resolve_manifest_paths
     preflight
-    resolve_config
-    mkdir -p "$APT_DIR"
     # A caller running from a Git hook may have exported GIT_DIR and friends.
     local_git_vars=$(git rev-parse --local-env-vars)
     for variable in $local_git_vars; do unset "$variable"; done
+    resolve_config
+    [ -n "$DEB_DIR" ] || require_release_tree
+    mkdir -p "$APT_DIR"
     (cd "$APT_DIR" && restore_git_history)
-    build_packages
+
+    # Packages wait here until they are known not to replace published ones
+    STAGE=$(mktemp -d)
+    trap 'rm -rf "$STAGE"' EXIT
+    trap 'exit 1' HUP INT TERM
+    if [ -n "$DEB_DIR" ]; then
+        cp "$DEB_DIR"/*.deb "$STAGE/"
+    else
+        build_packages
+        # The build itself can touch the tree, for example the lockfile
+        require_release_tree
+    fi
 
     # Everything from here on works inside the APT repository
     cd "$APT_DIR"
+    refuse_replacement
+    cp "$STAGE"/*.deb .
     previous_release=
     if [ -f Release ]; then
         previous_release=$(cat Release)
