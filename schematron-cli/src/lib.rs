@@ -642,6 +642,10 @@ fn standard_output() -> std::io::Result<impl Write> {
 /// Standard output. Only the standard library's handle writes Unicode to a
 /// Windows console correctly.
 #[cfg(not(unix))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the signature of the Unix version, which can fail"
+)]
 fn standard_output() -> std::io::Result<impl Write> {
     Ok(std::io::stdout())
 }
