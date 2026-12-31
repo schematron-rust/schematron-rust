@@ -173,7 +173,7 @@ impl Document {
         // every node to number the next one.
         let ends = self.roots().into_iter().map(|root| self.data(root));
         let mut order = ends.map(|root| root.subtree_end).max().unwrap_or(0);
-        let root = self.copy_from(other, other.root(), None, &mut order);
+        let root = self.copy_from(other, other.root(), &mut order);
         self.extra_roots.push(root);
         self.ids.push(OnceLock::new());
         // The copied tree needs its own subtree ranges and sibling positions.
@@ -181,8 +181,39 @@ impl Document {
         root
     }
 
-    /// Deep-copies one node and its subtree out of `source` into this arena.
-    fn copy_from(
+    /// Deep-copies the subtree at `node` out of `source` into this arena.
+    ///
+    /// A loop, not a recursion: a document may be nested
+    /// [`MAX_DEPTH`](super::MAX_DEPTH) deep, and is copied on worker threads,
+    /// whose stacks are small.
+    fn copy_from(&mut self, source: &Document, node: NodeId, order: &mut usize) -> NodeId {
+        let root = NodeId(self.nodes.len());
+        let mut pending: Vec<(NodeId, Option<NodeId>)> = vec![(node, None)];
+        while let Some((node, parent)) = pending.pop() {
+            let id = self.push_copy(source, node, parent, order);
+            if let Some(parent) = parent {
+                self.nodes[parent.0].children.push(id);
+            }
+            // Namespace and attribute nodes are numbered before children,
+            // which is the document order XPath specifies.
+            for &namespace in source.namespaces(node) {
+                let copy = self.push_copy(source, namespace, Some(id), order);
+                self.nodes[id.0].namespaces.push(copy);
+            }
+            for &attribute in source.attributes(node) {
+                let copy = self.push_copy(source, attribute, Some(id), order);
+                self.nodes[id.0].attributes.push(copy);
+            }
+            // Last child first, so that the first is copied next, with all
+            // under it before its sibling.
+            let children = source.children(node).iter().rev();
+            pending.extend(children.map(|&child| (child, Some(id))));
+        }
+        root
+    }
+
+    /// Appends a copy of one node to the arena, not yet listed by its parent.
+    fn push_copy(
         &mut self,
         source: &Document,
         node: NodeId,
@@ -193,35 +224,8 @@ impl Document {
         let id = NodeId(self.nodes.len());
         let mut data = NodeData::new(source.kind(node), parent, *order);
         data.name = source.name(node).cloned();
-        data.value = source.value(node).to_string();
+        data.value = source.data(node).value.clone();
         self.nodes.push(data);
-        if let Some(parent) = parent {
-            self.nodes[parent.0].children.push(id);
-        }
-
-        // Namespace and attribute nodes are numbered before children, which
-        // is the document order XPath specifies.
-        for &namespace in source.namespaces(node) {
-            *order += 1;
-            let copy = NodeId(self.nodes.len());
-            let mut data = NodeData::new(NodeKind::Namespace, Some(id), *order);
-            data.name = source.name(namespace).cloned();
-            data.value = source.value(namespace).to_string();
-            self.nodes.push(data);
-            self.nodes[id.0].namespaces.push(copy);
-        }
-        for &attribute in source.attributes(node) {
-            *order += 1;
-            let copy = NodeId(self.nodes.len());
-            let mut data = NodeData::new(NodeKind::Attribute, Some(id), *order);
-            data.name = source.name(attribute).cloned();
-            data.value = source.value(attribute).to_string();
-            self.nodes.push(data);
-            self.nodes[id.0].attributes.push(copy);
-        }
-        for &child in source.children(node) {
-            self.copy_from(source, child, Some(id), order);
-        }
         id
     }
 
@@ -386,7 +390,7 @@ impl Document {
                 self.collect_text(id, &mut out);
                 out
             }
-            _ => self.data(id).value.clone(),
+            _ => self.value(id).to_string(),
         }
     }
 

@@ -9,12 +9,14 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use super::document::Document;
 use super::lexical::{
-    check_declaration, check_declared_encoding, is_name, is_ncname, is_xml_char, ExpectedEncoding,
+    check_declaration, check_declared_encoding, check_doctype, check_doctype_keyword, is_name,
+    is_ncname, is_xml_char, ExpectedEncoding,
 };
-use super::node::{NodeData, NodeId, NodeKind, QName, XMLNS_NAMESPACE, XML_NAMESPACE};
+use super::node::{NodeData, NodeId, NodeKind, NodeValue, QName, XMLNS_NAMESPACE, XML_NAMESPACE};
 use crate::error::{Error, Result};
 
 /// How many names are compared one by one before a set is built.
@@ -70,12 +72,29 @@ pub const MAX_DEPTH: usize = 1024;
 /// the length, holds at most this many at once.
 pub const MAX_NAMESPACE_NODES: usize = 1_000_000;
 
+/// The bytes of namespace names every document may copy, before its length is
+/// taken into account.
+///
+/// Each element and attribute name holds its own copy of its namespace URI, and
+/// each namespace node its own copy of its prefix, so a short document with a
+/// long URI or prefix would otherwise ask for memory in proportion to its length
+/// times the number of elements. A whole document may copy this many plus
+/// [`NAMESPACE_BYTES_PER_SOURCE_BYTE`] for each byte of its source; streaming
+/// holds at most this many at once. A namespace node's URI is shared, and does
+/// not count.
+const MAX_NAMESPACE_NAME_BYTES: usize = 64 * 1024 * 1024;
+
+/// Far above what ordinary markup copies: a URI of 100 bytes on every element
+/// of a document of nothing but `<a/>` is 25.
+const NAMESPACE_BYTES_PER_SOURCE_BYTE: usize = 32;
+
 /// One namespace declaration.
 struct NsFrame {
     /// Prefix, or the empty string for the default namespace.
     prefix: String,
     /// URI, or the empty string for an undeclaration such as `xmlns=""`.
-    uri: String,
+    /// Shared with the namespace node of every element it is in scope on.
+    uri: Arc<str>,
 }
 
 /// The declarations visible at one point of the document.
@@ -125,12 +144,12 @@ impl Scope {
         self.by_prefix
             .get(prefix)
             .and_then(|key| self.visible.get(key))
-            .map(|frame| frame.uri.as_str())
+            .map(|frame| &*frame.uri)
             .filter(|uri| !uri.is_empty())
     }
 
     /// Each prefix and URI in scope, oldest declaration first.
-    fn bindings(&self) -> Vec<(String, String)> {
+    fn bindings(&self) -> Vec<(String, Arc<str>)> {
         self.visible
             .values()
             .filter(|frame| !frame.uri.is_empty())
@@ -227,6 +246,10 @@ pub(crate) struct Builder<'a> {
     /// Namespace nodes now in the arena, against `namespace_limit`.
     pub(crate) namespace_nodes: usize,
     namespace_limit: usize,
+    /// Bytes of namespace names now in the arena, against
+    /// `namespace_byte_limit`.
+    pub(crate) namespace_bytes: usize,
+    namespace_byte_limit: usize,
 }
 
 impl<'a> Builder<'a> {
@@ -236,10 +259,12 @@ impl<'a> Builder<'a> {
             Input::Streaming => 0,
         };
         let namespace_limit = MAX_NAMESPACE_NODES.saturating_add(length);
+        let namespace_byte_limit = MAX_NAMESPACE_NAME_BYTES
+            .saturating_add(length.saturating_mul(NAMESPACE_BYTES_PER_SOURCE_BYTE));
         let mut scope = Scope::default();
         scope.declare(NsFrame {
             prefix: "xml".to_string(),
-            uri: XML_NAMESPACE.to_string(),
+            uri: XML_NAMESPACE.into(),
         });
         Self {
             doc: Document::empty(),
@@ -251,6 +276,8 @@ impl<'a> Builder<'a> {
             saw_doctype: false,
             namespace_nodes: 0,
             namespace_limit,
+            namespace_bytes: 0,
+            namespace_byte_limit,
         }
     }
 
@@ -310,6 +337,32 @@ impl<'a> Builder<'a> {
                 raw,
                 self.lookup("").map(ToString::to_string),
             )),
+        }
+    }
+
+    /// Counts `bytes` of namespace names about to be held, and refuses past
+    /// the limit.
+    fn take_namespace_bytes(&mut self, bytes: usize, position: Place<'_>) -> Result<()> {
+        self.namespace_bytes = self.namespace_bytes.saturating_add(bytes);
+        if self.namespace_bytes <= self.namespace_byte_limit {
+            return Ok(());
+        }
+        Err(self.error(
+            position,
+            format!(
+                "more than {} bytes of namespace names: each element and attribute \
+                 name holds its own copy of its namespace URI, and each element \
+                 its own copy of every prefix in scope on it",
+                self.namespace_byte_limit
+            ),
+        ))
+    }
+
+    /// The source from `place` on; `None` when there is no source to read.
+    fn markup_at(&self, place: Place<'_>) -> Option<&'a str> {
+        match (place.start, self.input) {
+            (Start::Offset(offset), Input::WholeDocument(source)) => source.get(offset..),
+            _ => None,
         }
     }
 
@@ -373,7 +426,7 @@ impl<'a> Builder<'a> {
                 .map_err(|message| self.error(position, message))?;
             self.scope.declare(NsFrame {
                 prefix: prefix.to_string(),
-                uri,
+                uri: uri.into(),
             });
         }
         Ok(())
@@ -397,12 +450,14 @@ impl<'a> Builder<'a> {
                 ),
             ));
         }
+        let prefixes = visible.iter().map(|(prefix, _)| prefix.len());
+        self.take_namespace_bytes(prefixes.fold(0, usize::saturating_add), position)?;
         for (prefix, uri) in visible {
             let order = self.next_order();
             let id = NodeId(self.doc.nodes.len());
             let mut data = NodeData::new(NodeKind::Namespace, Some(element), order);
             data.name = Some(QName::local(prefix));
-            data.value = uri;
+            data.value = NodeValue::Shared(uri);
             self.doc.nodes.push(data);
             self.doc.nodes[element.0].namespaces.push(id);
         }
@@ -427,6 +482,7 @@ impl<'a> Builder<'a> {
             }
             let position = position.in_tag(start, attribute.key.0);
             let name = self.qname(&key, true, position)?;
+            self.take_namespace_bytes(name.uri.as_ref().map_or(0, String::len), position)?;
             // Namespaces in XML 1.0 section 6.3: two attributes with
             // different prefixes bound to the same URI are the same
             // attribute.
@@ -464,7 +520,7 @@ impl<'a> Builder<'a> {
             let id = NodeId(self.doc.nodes.len());
             let mut data = NodeData::new(NodeKind::Attribute, Some(element), order);
             data.name = Some(name);
-            data.value = value;
+            data.value = value.into();
             self.doc.nodes.push(data);
             self.doc.nodes[element.0].attributes.push(id);
         }
@@ -484,7 +540,7 @@ impl<'a> Builder<'a> {
             }
         }
         let id = self.push_node(NodeKind::Text, parent);
-        self.doc.nodes[id.0].value = text.to_string();
+        self.doc.nodes[id.0].value = text.to_string().into();
     }
 }
 
@@ -858,6 +914,7 @@ fn start_element(
 
     let element = builder.push_node(NodeKind::Element, parent);
     let name = builder.qname(&raw, false, position)?;
+    builder.take_namespace_bytes(name.uri.as_ref().map_or(0, String::len), position)?;
     builder.doc.nodes[element.0].name = Some(name);
 
     builder.attach_namespace_nodes(element, position)?;
@@ -946,9 +1003,9 @@ pub(crate) fn handle_event(
             return Err(builder.error(position, "duplicate or misplaced DOCTYPE declaration"));
         }
 
-        // The XML declaration carries no node. A DOCTYPE is skipped: the
-        // crate does no DTD processing, and says so plainly rather than
-        // half-honouring it. See spec/conformance/.
+        // The XML declaration carries no node. A DOCTYPE is checked for form
+        // and then skipped: the crate does no DTD processing, and says so
+        // plainly rather than half-honouring it. See spec/conformance/.
         Event::Decl(declaration) => {
             let declared =
                 check_declaration(&declaration).map_err(|m| builder.error(position, m))?;
@@ -959,7 +1016,13 @@ pub(crate) fn handle_event(
             check_declared_encoding(declared, expected).map_err(|m| builder.error(position, m))?;
             builder.prolog_started = true;
         }
-        Event::DocType(_) => {
+        Event::DocType(declaration) => {
+            // Streaming checks the keyword itself, having no source to point
+            // into.
+            if let Some(markup) = builder.markup_at(position) {
+                check_doctype_keyword(markup.as_bytes()).map_err(|m| builder.error(position, m))?;
+            }
+            check_doctype(&declaration).map_err(|m| builder.error(position, m))?;
             builder.saw_doctype = true;
             builder.prolog_started = true;
         }
@@ -1015,7 +1078,7 @@ pub(crate) fn handle_event(
             builder.prolog_started = true;
             let raw = normalize_line_ends(comment.as_ref()).into_owned();
             let id = builder.push_node(NodeKind::Comment, parent);
-            builder.doc.nodes[id.0].value = raw;
+            builder.doc.nodes[id.0].value = raw.into();
         }
 
         Event::PI(pi) => {
@@ -1066,7 +1129,7 @@ fn push_processing_instruction(
     }
     let id = builder.push_node(NodeKind::ProcessingInstruction, parent);
     builder.doc.nodes[id.0].name = Some(QName::local(target));
-    builder.doc.nodes[id.0].value = content;
+    builder.doc.nodes[id.0].value = content.into();
     Ok(())
 }
 

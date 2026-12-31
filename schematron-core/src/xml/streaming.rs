@@ -18,9 +18,11 @@ use std::cell::Cell;
 use std::io::{BufRead, BufReader, Cursor, Read};
 use std::rc::Rc;
 
+use quick_xml::events::Event;
 use quick_xml::Reader;
 
 use super::document::Document;
+use super::lexical::check_doctype_keyword;
 use super::node::NodeId;
 use super::parser::{
     advance, handle_event, Builder, EventOutcome, Input, LineColumn, Place, FIRST,
@@ -158,6 +160,8 @@ pub(crate) struct StreamingReader<R: Read> {
     skeleton_len: usize,
     /// The namespace nodes among those, restored along with the length.
     skeleton_namespace_nodes: usize,
+    /// The bytes of namespace names among those, restored likewise.
+    skeleton_namespace_bytes: usize,
     /// The document element: every record is one of its direct children.
     record_parent: NodeId,
     /// One running count per (kind, expanded name), matching how
@@ -197,6 +201,17 @@ impl<R: Read> StreamingReader<R> {
                 Ok(event) => event,
                 Err(error) => return Err(read_error(&builder, start, &buf, error)),
             };
+            // A DOCTYPE after the document element is refused as misplaced,
+            // so only here does the keyword need checking. The event does not
+            // keep it as written; the buffer does.
+            let event = match event {
+                Event::DocType(declaration) => {
+                    let declaration = declaration.into_owned();
+                    check_doctype_keyword(&buf).map_err(|m| builder.error(start, m))?;
+                    Event::DocType(declaration)
+                }
+                other => other,
+            };
             match handle_event(&mut builder, &mut open, &mut saw_element, start, event)? {
                 EventOutcome::Eof => {
                     return Err(builder.error(Place::offset(0), "document has no element"));
@@ -217,6 +232,7 @@ impl<R: Read> StreamingReader<R> {
         builder.doc.finalize();
         let skeleton_len = builder.doc.nodes.len();
         let skeleton_namespace_nodes = builder.namespace_nodes;
+        let skeleton_namespace_bytes = builder.namespace_bytes;
 
         Ok(Self {
             reader,
@@ -227,6 +243,7 @@ impl<R: Read> StreamingReader<R> {
             saw_element,
             skeleton_len,
             skeleton_namespace_nodes,
+            skeleton_namespace_bytes,
             record_parent,
             sibling_counters: std::collections::HashMap::new(),
         })
@@ -250,6 +267,7 @@ impl<R: Read> StreamingReader<R> {
             return Ok(None);
         }
         self.builder.namespace_nodes = self.skeleton_namespace_nodes;
+        self.builder.namespace_bytes = self.skeleton_namespace_bytes;
         self.builder.doc.nodes.truncate(self.skeleton_len);
         self.builder.doc.nodes[self.record_parent.0]
             .children

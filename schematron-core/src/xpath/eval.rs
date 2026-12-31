@@ -2574,13 +2574,36 @@ enum RangeEndpoint {
     AboveMax,
 }
 
+/// XPath 2.0 types both bounds `xs:integer?`, so a fraction raises rather than
+/// being cut to a range the schema did not ask for.
+fn require_whole_bound(value: &Value, document: &Document) -> Result<(), EvalError> {
+    if value_is_empty(value) {
+        return Ok(());
+    }
+    let (fraction, shown) = if let Some(exact) = Exact::of_value(value) {
+        (!exact.value.fract().is_zero(), exact.value.to_string())
+    } else {
+        // NaN and infinity are left for `range_endpoint`.
+        let number = value.to_number_in(document, XPathVersion::V2);
+        (
+            number.is_finite() && number.fract() != 0.0,
+            number.to_string(),
+        )
+    };
+    if fraction {
+        return Err(EvalError::new(format!(
+            "XPTY0004: the bounds of a `to` range must be integers, but one is {shown}"
+        )));
+    }
+    Ok(())
+}
+
 /// Reached only under XPath 2.0 and later, which have `to`.
 fn range_endpoint(value: &Value, document: &Document) -> Result<RangeEndpoint, EvalError> {
     if let Some(exact) = Exact::of_value(value) {
-        let truncated = exact.value.trunc();
-        return Ok(if let Ok(integer) = i64::try_from(truncated) {
+        return Ok(if let Ok(integer) = i64::try_from(exact.value) {
             RangeEndpoint::InRange(integer)
-        } else if truncated.is_sign_negative() {
+        } else if exact.value.is_sign_negative() {
             RangeEndpoint::BelowMin
         } else {
             RangeEndpoint::AboveMax
@@ -2590,10 +2613,9 @@ fn range_endpoint(value: &Value, document: &Document) -> Result<RangeEndpoint, E
     if number.is_nan() {
         return Err(EvalError::new("the bounds of a `to` range must be numbers"));
     }
-    let truncated = number.trunc();
-    Ok(if let Some(integer) = numeric::f64_to_i64(truncated) {
+    Ok(if let Some(integer) = numeric::f64_to_i64(number) {
         RangeEndpoint::InRange(integer)
-    } else if truncated.is_sign_negative() {
+    } else if number.is_sign_negative() {
         RangeEndpoint::BelowMin
     } else {
         RangeEndpoint::AboveMax
@@ -2606,6 +2628,8 @@ fn evaluate_range(from: &Expr, to: &Expr, context: &EvalContext<'_>) -> Result<V
     let to_value = evaluate(to, context)?;
     from_value.reject_function_item("to")?;
     to_value.reject_function_item("to")?;
+    require_whole_bound(&from_value, context.document)?;
+    require_whole_bound(&to_value, context.document)?;
     if value_is_empty(&from_value) || value_is_empty(&to_value) {
         return Ok(Value::Sequence(Vec::new()));
     }
@@ -2613,8 +2637,7 @@ fn evaluate_range(from: &Expr, to: &Expr, context: &EvalContext<'_>) -> Result<V
     // so an out-of-range descending pair still returns `()` rather than
     // rounding through `f64`.
     if let (Some(left), Some(right)) = (Exact::of_value(&from_value), Exact::of_value(&to_value)) {
-        let left = left.value.trunc();
-        let right = right.value.trunc();
+        let (left, right) = (left.value, right.value);
         if left > right {
             return Ok(Value::Sequence(Vec::new()));
         }

@@ -3,6 +3,55 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## Unreleased
+
+Fixes from the [2026-12-31 audit](../docs/audits/2026-12-31.md). **Several of
+these change validation results, or stop a schema from compiling.**
+
+Schemas that could report a clean result for an invalid document:
+
+- `current()` in a rule `context` or `key/@match` is now a schema error. It was
+  the document root there, so a context such as `r[current()/@n = '1']` matched
+  nothing. Write `r[@n = '1']`.
+- **Breaking:** binding one variable name twice within a rule is now a schema
+  error, counting the bindings that `extends` brings in. The last binding was
+  used by every assertion. A base rule's `let` can now use a variable bound
+  before the `extends`.
+- Under `xslt2` and `xslt3`, `matches()`, `replace()` and `tokenize()` stop with
+  `XPTY0004` when the pattern, flags or replacement is an empty sequence.
+  `matches(@v, @pattern)` was true without `@pattern`.
+
+Other changes under `xslt2` and `xslt3`:
+
+- With the `i` flag, `\p{…}` and `\P{…}` no longer ignore case. A negated or
+  subtracted class that mixes them with cased letters is refused.
+- `deep-equal()` no longer joins text split by a comment or processing
+  instruction.
+- With the `m` flag, `^` no longer matches after a final newline.
+- A fractional bound of `to` is an error. It was truncated.
+- `sum()` accepts a second argument, the value for an empty sequence.
+- The compiled size limit for a regular expression is 32 MiB, up from 10.
+- `current-date()`, `current-dateTime()` and `current-time()` use the implicit
+  timezone set with `with_implicit_timezone`.
+
+Parsing, limits and the command line:
+
+- A malformed `DOCTYPE`, including a lowercase `<!doctype>`, is rejected.
+- A parse error in a file loaded by `document()`, `@documents` or an include
+  names that file.
+- A large external document no longer overflows the stack. Namespace URIs use
+  less memory, and schema and phase variables run under the work limit. The
+  include limit no longer counts the schema's own nodes.
+- A failed write no longer replaces an earlier exit code 3 or 4 with 2.
+  `--max-failures 0` is a usage error (exit 2).
+
+Distribution:
+
+- Releases no longer include shell or PowerShell installers, which could not
+  download the release archives.
+- APT packages are built from the released static binaries. The published
+  0.28.0 packages are linked against glibc 2.30 or newer and are not replaced.
+
 ## 0.28.0 - 2026-12-29
 
 - **Breaking:** `cargo install schematron` no longer installs the command. Use

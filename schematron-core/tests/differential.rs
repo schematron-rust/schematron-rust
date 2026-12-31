@@ -502,7 +502,7 @@ fn compare_case(reference: &str, ours: &str, document_text: &str) -> Comparison 
 fn we_agree_with_the_reference_implementation() {
     let skeleton = skeleton();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let work = std::env::temp_dir().join("schematron-differential");
+    let work = std::env::temp_dir().join(format!("schematron-differential-{}", std::process::id()));
     std::fs::create_dir_all(&work).expect("work directory");
 
     let known: BTreeMap<&str, &str> = KNOWN_DIVERGENCES.iter().copied().collect();
@@ -582,6 +582,8 @@ fn we_agree_with_the_reference_implementation() {
         unexpected.join("\n\n")
     );
     assert!(agreed > 0, "no case was actually compared");
+    // Named per process, so nothing reuses it; a failed run keeps its files.
+    let _ = std::fs::remove_dir_all(&work);
 }
 
 // ---------------------------------------------------------------------------
@@ -1440,7 +1442,10 @@ fn generated_first_seed() -> u64 {
 #[ignore = "needs xsltproc and the reference stylesheets; see the module docs"]
 fn generated_cases_agree_with_the_reference_implementation() {
     let skeleton = skeleton();
-    let work = std::env::temp_dir().join("schematron-differential-generated");
+    let work = std::env::temp_dir().join(format!(
+        "schematron-differential-generated-{}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&work).expect("work directory");
 
     let first = generated_first_seed();
@@ -1534,6 +1539,7 @@ fn generated_cases_agree_with_the_reference_implementation() {
          rule firings compared: {firings}, \
          locations the reference could not resolve: {unresolvable}"
     );
+    let _ = std::fs::remove_dir_all(&work);
 }
 
 /// Whether an expression takes the `following::` axis from an attribute node,

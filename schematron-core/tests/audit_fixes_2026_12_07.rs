@@ -481,7 +481,7 @@ fn c09_range_endpoints_compare_exactly_before_narrowing() {
             "count(-9223372036854775808 to -9223372036854775807) = 2",
             "count(9223372036854775806 to 9223372036854775807) = 2",
             "count(xs:double(1) to 3) = 3",
-            "count(1.9 to 3.2) = 3",
+            "count(1.0 to 3.0) = 3",
         ],
         "<r/>",
     );

@@ -107,6 +107,16 @@ Patterns using the reverse axes (`ancestor::`, `preceding::`, …) at the top
 level are not valid XSLT patterns and are rejected at schema-compile time,
 with a message suggesting a predicate — `a[ancestor::b]` — instead.
 
+**`current()` is refused in `rule/@context` and `key/@match`**, at schema
+compile time, under every query binding. A match pattern is evaluated once from
+the root, so `current()` inside it would be the root and not the node being
+matched, and the rule or key would match nothing without saying so. Under XPath
+3.0, `current#0` and a `function-lookup()` that does not name another function
+as a string literal are refused there for the same reason. XSLT allows
+`current()` in a pattern; write the predicate relative to the node instead,
+`r[@n = '1']` for `r[current()/@n = '1']`. It is unaffected everywhere else:
+assertions, variables, `key/@use` and messages.
+
 ## Node visiting order
 
 Rules are offered nodes in document order. The crate's document order is:
@@ -131,7 +141,13 @@ schema let      context = root of D          visible everywhere
 
 Bindings are evaluated in document order within a scope, and an earlier
 binding in the same scope is visible to a later one. An inner binding shadows
-an outer binding of the same name for the rest of the inner scope. A reference
+an outer binding of the same name for the rest of the inner scope. Within one
+rule, though, counting what it extends, a name is bound only once; see
+[parsing/](../parsing/index.md#abstract-rules).
+
+Schema and phase variables belong to no pattern, so they share one work
+allowance of their own, the size of one pattern's; see
+[conformance/](../conformance/index.md#limits). A reference
 to a variable that nothing anywhere binds is caught when the schema loads; a
 reference to one that exists but is out of reach here is an error at
 validation, not an empty node-set. See [parsing/](../parsing/index.md).

@@ -910,7 +910,7 @@ fn casts_function_item_rejections_deep_equal_id_and_distinct_values_are_conforma
         "not('bad' castable as xs:double)",
         "not(xs:double('INF') castable as xs:integer)",
         "not((true#0) castable as xs:string)",
-        "deep-equal(item[1], item[2])",
+        "not(deep-equal(item[1], item[2]))",
         "deep-equal(item[2]/text(), item[2]/text())",
         "not(deep-equal(item[1], item[3]))",
         "count(id(('x', 'y'))) = 2",

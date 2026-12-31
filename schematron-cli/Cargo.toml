@@ -21,6 +21,8 @@ schematron-fake = { version = "0.28.0", path = "../schematron-fake" }
 
 [dev-dependencies]
 assertables = "10"
+# Parsing the JSON report, so a test fails when it is not JSON.
+serde_json = "1"
 
 [features]
 default = ["serde"]

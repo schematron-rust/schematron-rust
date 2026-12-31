@@ -6,6 +6,7 @@
 //! namespaces are ignored, which the standard requires so that schemas can
 //! carry annotations from other vocabularies.
 
+use super::expand::LetOrder;
 use super::model::{
     Assertion, AssertionKind, Content, Diagnostic, Key, Let, LetValue, Ns, Paragraph, Param,
     Pattern, Phase, Property, QueryBinding, Rule, RuleChild, SchemaModel, SCHEMATRON_1_5_NAMESPACE,
@@ -17,7 +18,7 @@ use crate::xml::{Document, NodeId, NodeKind};
 /// Parses a Schematron schema document into a model.
 ///
 /// The document must already have had its `include` elements resolved.
-pub(crate) fn parse_schema(document: &Document) -> Result<SchemaModel> {
+pub(crate) fn parse_schema(document: &Document) -> Result<(SchemaModel, LetOrder)> {
     let root = document
         .document_element()
         .expect("the XML parser accepts only documents with a root element");
@@ -43,7 +44,9 @@ pub(crate) fn parse_schema(document: &Document) -> Result<SchemaModel> {
             "the root element of a schema must be <schema>",
         ));
     }
-    parser.schema(root)
+    let mut order = LetOrder::new();
+    let model = parser.schema(root, &mut order)?;
+    Ok((model, order))
 }
 
 /// Every element name this parser knows in the Schematron namespaces.
@@ -156,7 +159,7 @@ impl Parser<'_> {
             .map_or_default(|value| value.split_whitespace().map(ToString::to_string).collect())
     }
 
-    fn schema(&self, node: NodeId) -> Result<SchemaModel> {
+    fn schema(&self, node: NodeId, order: &mut LetOrder) -> Result<SchemaModel> {
         let mut model = SchemaModel {
             id: self.attribute(node, "id"),
             schema_version: self.attribute(node, "schemaVersion"),
@@ -188,7 +191,7 @@ impl Parser<'_> {
                 }
                 "pattern" => {
                     let index = model.patterns.len();
-                    model.patterns.push(self.pattern(child, index)?);
+                    model.patterns.push(self.pattern(child, index, order)?);
                 }
                 "diagnostics" => {
                     for diagnostic in self.elements(child) {
@@ -300,7 +303,7 @@ impl Parser<'_> {
         Ok(phase)
     }
 
-    fn pattern(&self, node: NodeId, index: usize) -> Result<Pattern> {
+    fn pattern(&self, node: NodeId, index: usize, order: &mut LetOrder) -> Result<Pattern> {
         let id = self.attribute(node, "id");
         let location = id.as_ref().map_or_else(
             || format!("pattern[{}]", index + 1),
@@ -340,7 +343,11 @@ impl Parser<'_> {
                 "let" => pattern.lets.push(self.binding(child, &location)?),
                 "rule" => {
                     let rule_index = pattern.rules.len();
-                    pattern.rules.push(self.rule(child, &location, rule_index)?);
+                    let (rule, lets_before) = self.rule(child, &location, rule_index)?;
+                    if lets_before.iter().any(|&count| count > 0) {
+                        order.insert((index, rule_index), lets_before);
+                    }
+                    pattern.rules.push(rule);
                 }
                 "param" => {
                     self.reject_schematron_children(child, "param", &location)?;
@@ -386,7 +393,14 @@ impl Parser<'_> {
         Ok(pattern)
     }
 
-    fn rule(&self, node: NodeId, pattern_location: &str, index: usize) -> Result<Rule> {
+    /// A rule, and how many of its own `let`s come before each of its
+    /// `extends`, which the model's two separate lists do not say.
+    fn rule(
+        &self,
+        node: NodeId,
+        pattern_location: &str,
+        index: usize,
+    ) -> Result<(Rule, Vec<usize>)> {
         let context = self.attribute(node, "context");
         let id = self.attribute(node, "id");
         let location = match (&context, &id) {
@@ -429,6 +443,7 @@ impl Parser<'_> {
             ..Rule::default()
         };
 
+        let mut lets_before = Vec::new();
         for child in self.elements(node) {
             match self.local_name(child).as_str() {
                 "let" => rule.lets.push(self.binding(child, &location)?),
@@ -454,6 +469,7 @@ impl Parser<'_> {
                         )
                     })?;
                     rule.body.push(RuleChild::Extends(target));
+                    lets_before.push(rule.lets.len());
                 }
                 "p" => rule.paragraphs.push(self.paragraph(child)?),
                 other => {
@@ -465,7 +481,7 @@ impl Parser<'_> {
                 }
             }
         }
-        Ok(rule)
+        Ok((rule, lets_before))
     }
 
     fn assertion(
@@ -650,7 +666,7 @@ mod tests {
 
     fn model(source: &str) -> SchemaModel {
         let document = Document::from_str(source).unwrap();
-        parse_schema(&document).unwrap()
+        parse_schema(&document).unwrap().0
     }
 
     fn error(source: &str) -> String {

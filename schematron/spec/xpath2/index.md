@@ -14,10 +14,12 @@ These rules apply across the list.
 - **`deep-equal()`** compares atomic items by value: `NaN` equals `NaN`, and a
   mismatched type is unequal, not an error. It compares nodes recursively: the
   same kind, the same expanded name, the same set of attributes, and the same
-  children in the same order. A node never equals an atomic value, even one with
-  its string value. Each pair of exact numbers compares at decimal precision, so
-  `deep-equal(9007199254740992, 9007199254740993)` is false. Dates and times
-  without an offset use the run's implicit timezone.
+  children in the same order. Comments and processing instructions among the
+  children are ignored, but the text on either side of one stays two text nodes:
+  `<a>x<!---->y</a>` does not equal `<a>xy</a>`. A node never equals an atomic
+  value, even one with its string value. Each pair of exact numbers compares at
+  decimal precision, so `deep-equal(9007199254740992, 9007199254740993)` is
+  false. Dates and times without an offset use the run's implicit timezone.
 - **`resolve-uri()`** follows RFC 3986. With one argument it resolves against the
   document's base URI, and is an error when the document has none.
 - **The `adjust-…-to-timezone()` functions** share
@@ -82,7 +84,7 @@ cannot accidentally acquire 2.0 behaviour.
 |---|---|
 | `if (E) then E else E` | Both branches required, as XPath 2.0 requires |
 | `(E, E, E)` | Sequence construction; nested sequences flatten |
-| `E to E` | An ascending range of integers; descending yields the empty sequence |
+| `E to E` | An ascending range of integers; descending yields the empty sequence. A bound with a fraction, as in `1 to 5 div 2`, is `XPTY0004` |
 | `'a''b'`, `"a""b"` | Doubled quote delimiter escaping inside string literals |
 | `for $v in E, ... return E` | Iterates one or more bound sequences or node-sets, yielding a sequence |
 | `some $v in E, ... satisfies E` | True when any tuple of items satisfies the test |
@@ -147,6 +149,7 @@ other side's duration subtype) raises `XPTY0004`.
 | `abs(number)` | |
 | `round-half-to-even(number)`, `round-half-to-even(number, places)` | A negative `places` rounds to tens or hundreds |
 | `min(sequence)`, `max(sequence)`, `avg(sequence)`, `sum(sequence)` | See [Aggregates](#aggregates) |
+| `sum(sequence, zero)` | `zero` is the result for an empty `sequence`, and may be empty itself. More than one item in it is `XPTY0004`. |
 | `exists(node-set)`, `empty(node-set)` | |
 | `string-join(sequence, separator)` | Joins the string values, in order |
 | `tokenize(input, pattern)` | Splits on a regular expression, yielding a sequence |
@@ -648,6 +651,10 @@ or reproduced, it can be supplied:
 let options = ValidateOptions::new().with_current_time(fixed_instant);
 ```
 
+All three give the instant in the implicit timezone and carry it as their
+offset, so with an implicit timezone of −05:00 the run at
+`1970-01-01T02:30:00Z` has a `current-date()` of `1969-12-31-05:00`.
+
 With no instant supplied, the system clock is read once at the start of the
 run, and used on every loading pass when `document()` fetches more documents.
 `wasm32-unknown-unknown` (WebAssembly in a browser) has no clock: these three
@@ -684,6 +691,7 @@ All XML here is untyped.
 | `a = b` on node-sets | Existential over string values | Existential over atomized values |
 | `'1' = 1` | Compared as numbers, because the crate does not tell a string from an atomized node such as `data(@n)` | Type error |
 | `@a = 1` or `data(@a) = 1` where `@a` is not a number | False | Error |
+| `1 to 2.0`, `1 to number(@n)` with `n="2"` | A whole bound of any numeric type is accepted | `XPTY0004`: the bound is not an `xs:integer` |
 | `max(('10', '9'))`, `sum(('1', '2'))` | Strings that are numbers are read as numbers | `'9'`, and a type error |
 | `string(@a) = true()` | Casts the string to `xs:boolean`; one that is not a boolean is an error | Type error |
 
@@ -698,61 +706,8 @@ an empty result in both engines.
 
 ## Regular expressions
 
-`matches()`, `replace()`, and `tokenize()` use the `regex` crate, whose syntax is close to
-but not identical with the XML Schema regular expressions XPath 2.0
-specifies.
-
-Supported: character classes (including XML Schema character-class subtraction
-such as `[a-z-[aeiou]]`), quantifiers, alternation, groups (`(…)`, and `(?:…)`
-under either binding), anchors, `\d \w \s` and their negations, the
-single-character escapes of XML Schema and `\$`, and the general categories of
-Unicode via `\p{…}` and `\P{…}`.
-
-- Outside a character class, `.` excludes carriage return and line feed,
-  unless the `s` flag is set. An escaped dot matches a literal dot.
-- `\s` and `\S` match or exclude only the four XML whitespace characters `#x20`,
-  `#x09`, `#x0A`, and `#x0D`.
-- `\w` is every character except punctuation, separators and "other"
-  (`\p{P}`, `\p{Z}`, `\p{C}`), as XML Schema defines it. So it does **not** match
-  `_`, which most other languages include, and it does match symbols such as `+`.
-  Write `[\w_]` to accept an underscore.
-
-Not supported, and an error rather than a wrong match:
-
-- backreferences (`\1`), which XPath has and the `regex` crate does not;
-- the XML Schema shorthands `\i` and `\c`;
-- Unicode blocks such as `\p{IsGreek}`. Rust would match the *script* of that
-  name instead;
-- anything only Rust defines: inline flags `(?i)`, named groups, `\b`, `\A`, `\z`,
-  `\x41`, a quantifier with no minimum such as `{,3}`, script names in `\p{…}`, and
-  an escape XML Schema does not list, such as `\/`.
-
-An unescaped `]` or `}` outside a character class is accepted as itself, which
-XML Schema does not allow.
-
-A **literal** pattern that does not compile is an error when the schema loads,
-naming the pattern — the schema fails before it touches a document. A pattern
-computed at runtime, as in `matches(@x, @pattern)`, cannot be checked that
-early and is validated when it is evaluated. Either way it is an error, never
-a silently false test.
-
-An invalid pattern raises `FORX0002`, and an unknown flag raises `FORX0001`.
-For `replace()` and `tokenize()`, a pattern that matches the empty string
-with the supplied flags raises `FORX0003` at evaluation time. For example,
-`matches('', 'a*')` returns true, and `tokenize('abc', 'a*')` raises the error.
-
-With a valid separator, `tokenize()` returns an empty sequence for an empty
-string or empty sequence input. In a nonempty input, leading, trailing, and
-adjacent separators each leave empty tokens. For example, splitting
-`',a,,'` on commas yields `('', 'a', '', '')`. [XPath 2.0 Functions and Operators, fn:tokenize](https://www.w3.org/TR/2010/REC-xpath-functions-20101214/#func-tokenize).
-
-In a `replace()` replacement, `$0` inserts the whole match and `$1` onward
-insert numbered captures. If the pattern has two groups, `$23` inserts group
-2 followed by the literal digit 3. A missing single-digit group or a group
-that did not participate inserts the empty string. Use `\$` for a literal
-dollar and `\\` for a literal backslash. An invalid escape or a dollar
-without a following ASCII digit raises `FORX0004` even when the input has
-no match. [XPath 2.0 Functions and Operators, fn:replace](https://www.w3.org/TR/2010/REC-xpath-functions-20101214/#func-replace).
+`matches()`, `replace()` and `tokenize()`: the syntax supported, the flags, the
+size limit and the error codes are in [regex.md](regex.md).
 
 ## Using it
 

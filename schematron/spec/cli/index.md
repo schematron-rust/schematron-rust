@@ -20,7 +20,7 @@ A document named `fake` must be written `./fake`.
 | `-f, --format <FMT>` | `text` (default), `svrl`, or `json` with the `serde` feature. `svrl` and `json` accept one document unless `--quiet` is given. |
 | `-o, --output <PATH>` | Write the report here instead of stdout |
 | `--flag <FLAG>` | Report only assertions with this flag. Repeatable. Assertions with no flag are left out; see [exit codes](#exit-codes) |
-| `--max-failures <N>` | Stop after N failed assertions. With `--flag`, only failed assertions carrying one of those flags count. |
+| `--max-failures <N>` | Stop after N failed assertions. N is at least 1; 0 is a usage error, refused with the arguments, before the schema or a document is read. With `--flag`, only failed assertions carrying one of those flags count. |
 | `--parallel` | Evaluate patterns on separate threads; ignored when `--max-failures` is given, which keeps evaluation sequential. See [validation/](../validation/index.md) |
 | `--stream` | Validate one repeating record at a time. Requires record-local rules and sequential evaluation. See [streaming limits](../streaming/index.md#limits). |
 | `--svrl-findings-only` | Omit `fired-rule` events from SVRL and retain only rules with findings during validation |
@@ -145,17 +145,29 @@ schematron fake -s examples/parts.sch --seed 7 | schematron -s examples/parts.sc
 |---|---|
 | 0 | Every document valid, no issues from `--lint` or `--portability`, or `fake` generated every requested document |
 | 1 | At least one failed assertion, an issue from `--lint` or `--portability`, or `fake` could not satisfy the schema |
-| 2 | Usage error — bad arguments |
+| 2 | Usage error — bad arguments, or output that could not be written |
 | 3 | Schema error — the schema could not be compiled |
 | 4 | Document error — an input document could not be parsed |
 
 With several documents, one that cannot be read, or whose validation ends in an
 error, does not stop the run. The error goes to standard error with the
 document's path, the other documents are checked and reported, and the exit code
-is the highest that applies: 4, then 3, then 1. A problem that every document
+is the highest that applies: 4, then 3, then 2, then 1. A problem that every document
 would meet, such as an unknown phase, stops the run at once. An earlier document error still takes precedence. When no document
 could be checked, no report is written, and an existing `--output` file is left
 as it was.
+
+A report, listing or generated document that cannot be written, to a file or to
+standard output, is reported on standard error and exits 2. The loss takes part
+in the same order: it replaces a 0 or 1, and leaves a 3 or 4 from an earlier
+document in place. Standard output that is a pipe nobody reads, or is open only
+for reading, cannot be written.
+
+**One limit: a standard output that is closed, as in `schematron … >&-`, is not
+detected.** Before the program starts, the Rust runtime opens the null device on
+a closed standard descriptor. Telling that apart from a redirection to
+`/dev/null` would need `unsafe` code, which this project forbids. The output
+is discarded and the exit code is that of the run, which can be 0.
 
 Successful reports never affect the exit code by themselves. `--flag` filters
 what is *reported*, and therefore also what is counted for the exit code, so

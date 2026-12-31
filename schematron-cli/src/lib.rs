@@ -11,6 +11,7 @@ use std::io::Read;
 use std::io::Write;
 use std::process::ExitCode;
 
+use clap::builder::RangedU64ValueParser;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use schematron_core::schema::QueryBinding;
@@ -50,7 +51,7 @@ const EXIT_DOCUMENT: u8 = 4;
 EXIT CODES:
   0  every document valid
   1  at least one failed assertion
-  2  usage error
+  2  usage error, including output that cannot be written
   3  schema error
   4  document error
 
@@ -94,9 +95,10 @@ struct Cli {
     #[arg(long, value_name = "FLAG")]
     flag: Vec<String>,
 
-    /// Stop after this many failed assertions; with --flag, counts only
-    /// failed assertions carrying one of those flags.
-    #[arg(long, value_name = "N")]
+    /// Stop after this many failed assertions, at least 1; with --flag, counts
+    /// only failed assertions carrying one of those flags.
+    // Refused here, or a schema or document error would be reported first.
+    #[arg(long, value_name = "N", value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     max_failures: Option<usize>,
 
     /// Evaluate the schema's patterns on separate threads.
@@ -474,7 +476,12 @@ fn execute(cli: &Cli) -> Result<u8, Exit> {
     // Empty when no document could be checked, and then an --output file from
     // an earlier run is left as it was.
     if !rendered.is_empty() {
-        write_output(cli.output.as_deref(), &rendered)?;
+        write_output(cli.output.as_deref(), &rendered).map_err(|mut exit| {
+            // The highest code still applies: a document that could not be
+            // checked is not forgotten because the report was lost too.
+            exit.code = exit.code.max(code);
+            exit
+        })?;
     }
     Ok(code)
 }
@@ -615,18 +622,33 @@ fn render(report: &Report, cli: &Cli, path: &str) -> String {
 
 fn write_output(path: Option<&str>, text: &str) -> Result<(), Exit> {
     match path {
-        None => {
-            let mut stdout = std::io::stdout().lock();
-            write_stdout(&mut stdout, text)
-        }
+        None => write_stdout(standard_output(), text),
         Some(path) => std::fs::write(path, text)
             .map_err(|e| Exit::new(EXIT_USAGE, format!("cannot write {path}: {e}"))),
     }
 }
 
-fn write_stdout(mut writer: impl Write, text: &str) -> Result<(), Exit> {
+/// Standard output as a plain file, because `std::io::stdout` reports a write
+/// to a descriptor that is not open for writing as a success.
+#[cfg(unix)]
+fn standard_output() -> std::io::Result<impl Write> {
+    use std::os::fd::AsFd;
+    std::io::stdout()
+        .as_fd()
+        .try_clone_to_owned()
+        .map(std::fs::File::from)
+}
+
+/// Standard output. Only the standard library's handle writes Unicode to a
+/// Windows console correctly.
+#[cfg(not(unix))]
+fn standard_output() -> std::io::Result<impl Write> {
+    Ok(std::io::stdout())
+}
+
+fn write_stdout(writer: std::io::Result<impl Write>, text: &str) -> Result<(), Exit> {
     writer
-        .write_all(text.as_bytes())
+        .and_then(|mut writer| writer.write_all(text.as_bytes()))
         .map_err(|e| Exit::new(EXIT_USAGE, format!("cannot write output: {e}")))
 }
 
@@ -899,7 +921,7 @@ mod tests {
         assert!(read_document_stream(TestIo::Fail).is_err());
         assert!(read_document_stream(TestIo::Bytes(b"<a/>")).is_ok());
         assert!(read_document_stream(TestIo::Bytes(b"not xml")).is_err());
-        assert!(write_stdout(FailingIo, "result").is_err());
+        assert!(write_stdout(Ok(FailingIo), "result").is_err());
         FailingIo.flush().unwrap();
 
         let without_help = Lint {
@@ -954,7 +976,7 @@ mod tests {
                 output_path.to_str().unwrap(),
             ])
             .unwrap();
-            assert!(matches!(execute(&cli).unwrap(), EXIT_VALID | EXIT_INVALID));
+            assert_eq!(execute(&cli).unwrap(), EXIT_VALID, "{extra}");
             let failing = Cli::try_parse_from([
                 "schematron",
                 "-s",
@@ -968,7 +990,7 @@ mod tests {
         }
         let cli = Cli::try_parse_from(["schematron", "-s", schema_arg, "--portability", "--quiet"])
             .unwrap();
-        assert!(matches!(execute(&cli).unwrap(), EXIT_VALID | EXIT_INVALID));
+        assert_eq!(execute(&cli).unwrap(), EXIT_VALID);
 
         for stream in [false, true] {
             let mut args = vec!["schematron", "-s", schema_arg, "--quiet"];

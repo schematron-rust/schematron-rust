@@ -30,7 +30,7 @@ use super::resolver::Resolver;
 use crate::error::{Error, Result};
 use crate::xml::{Document, NodeId, NodeKind, MAX_DEPTH};
 
-/// Maximum total XML nodes a resolved schema tree may contain.
+/// Maximum XML nodes, of all kinds, that includes may add to a schema.
 ///
 /// Bounding depth alone does not stop a DAG of same-document or external
 /// includes whose branching factor multiplies across levels.
@@ -70,6 +70,7 @@ pub(crate) fn resolve_includes(
         order: 0,
         open_elements: 0,
         included_bytes: 0,
+        included_nodes: 0,
         loaded: HashMap::new(),
     };
     let source = Source::new(Cow::Borrowed(document));
@@ -126,8 +127,11 @@ struct Context<'a> {
     /// Elements open around the node being copied, in the rebuilt tree. The
     /// parser's nesting limit covers one file, and includes multiply it.
     open_elements: usize,
-    /// Bytes of values copied so far from the targets of includes.
+    /// Bytes of values and namespace URIs copied so far from the targets of
+    /// includes.
     included_bytes: usize,
+    /// Nodes of all kinds copied so far from the targets of includes.
+    included_nodes: usize,
     /// The documents read so far. Schemas include many fragments of one
     /// library, which is read and parsed once.
     loaded: HashMap<Request, Rc<Source<'static>>>,
@@ -212,13 +216,6 @@ impl Context<'_> {
         output: &mut Document,
         parent: NodeId,
     ) -> Result<NodeId> {
-        if output.nodes.len() >= MAX_INCLUDED_NODES {
-            return Err(Error::schema(
-                "include",
-                None,
-                format!("expanded schema exceeds the limit of {MAX_INCLUDED_NODES} XML nodes"),
-            ));
-        }
         if source.kind(node) == NodeKind::Element && self.open_elements >= MAX_DEPTH {
             return Err(Error::schema(
                 "include",
@@ -226,10 +223,38 @@ impl Context<'_> {
                 format!("expanded schema nests elements deeper than the limit of {MAX_DEPTH}"),
             ));
         }
+        // What the schema's own file holds is bounded by the parser. Only what
+        // includes add can multiply.
         if self.chain.len() > self.initial_depth {
+            // The node itself, then its namespace and attribute nodes.
+            self.included_nodes = [source.namespaces(node), source.attributes(node)]
+                .into_iter()
+                .fold(self.included_nodes.saturating_add(1), |total, nodes| {
+                    total.saturating_add(nodes.len())
+                });
+            if self.included_nodes > MAX_INCLUDED_NODES {
+                return Err(Error::schema(
+                    "include",
+                    None,
+                    format!(
+                        "the content added by includes exceeds the limit of \
+                         {MAX_INCLUDED_NODES} XML nodes"
+                    ),
+                ));
+            }
+            // Each copy of a name holds its own copy of the namespace URI.
+            // Each copy of a name holds its own copy of the namespace URI. The
+            // two Schematron URIs are short and fixed, so only others count.
             let copied = source.attributes(node).iter().chain([&node]);
             self.included_bytes = copied
-                .map(|&copied| source.value(copied).len())
+                .map(|&copied| {
+                    let uri = source.name(copied).and_then(|name| name.uri.as_deref());
+                    let foreign = uri.filter(|&uri| {
+                        !matches!(uri, SCHEMATRON_NAMESPACE | SCHEMATRON_1_5_NAMESPACE)
+                    });
+                    let value = source.value(copied).len();
+                    value.saturating_add(foreign.map_or(0, str::len))
+                })
                 .fold(self.included_bytes, usize::saturating_add);
             if self.included_bytes > MAX_INCLUDED_BYTES {
                 return Err(Error::schema(
@@ -266,7 +291,7 @@ impl Context<'_> {
         let id = NodeId(output.nodes.len());
         let mut data = crate::xml::NodeData::new(source.kind(node), Some(parent), order);
         data.name = source.name(node).cloned();
-        data.value = source.value(node).to_string();
+        data.value = source.data(node).value.clone();
         output.nodes.push(data);
         id
     }
@@ -342,7 +367,9 @@ impl Context<'_> {
         if let Some(loaded) = self.loaded.get(&request) {
             return Ok(Rc::clone(loaded));
         }
-        let mut document = Document::from_str(&self.resolver.resolve(uri, base)?)?;
+        let text = self.resolver.resolve(uri, base)?;
+        let mut document = Document::from_str(&text)
+            .map_err(|error| error.in_file(rebased.as_deref().unwrap_or(uri)))?;
         if let Some(rebased) = rebased {
             document.set_base_uri(rebased);
         }

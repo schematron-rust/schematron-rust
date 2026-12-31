@@ -121,6 +121,7 @@ installs `xsltproc`, fetches the stylesheets with the script below, and runs
 the corpus and generated comparisons on every push and pull request.
 
 ```sh
+cd schematron-core   # from the repository root
 sh tests/differential/fetch-skeleton.sh /tmp/skeleton
 SCHEMATRON_SKELETON=/tmp/skeleton cargo test --test main differential -- --ignored
 ```
@@ -141,6 +142,7 @@ The download script verifies their SHA-256 checksums. CI runs this check
 alongside the pinned ISO skeleton tests.
 
 ```sh
+cd schematron-core   # from the repository root
 jars=$(mktemp -d)
 sh tests/differential/fetch-saxon.sh "$jars"
 SCHEMATRON_SAXON="$jars" cargo test --test main xpath_ -- --ignored

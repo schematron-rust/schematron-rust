@@ -238,7 +238,8 @@ fn pattern_documents_validates_external_files() {
     // `@documents` is Schematron's own mechanism for cross-document
     // validation: the expression names URIs, and the pattern's rules run
     // against each named document instead of against the instance.
-    let directory = std::env::temp_dir().join("schematron-documents-test");
+    let directory =
+        std::env::temp_dir().join(format!("schematron-documents-test-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(
         directory.join("good.xml"),

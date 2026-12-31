@@ -184,6 +184,11 @@ fn content_bytes(content: &[Content]) -> usize {
     }))
 }
 
+/// For each rule that binds variables ahead of an `extends`, how many of its
+/// own `let`s come before each `extends`. Keyed by the positions of the pattern
+/// and of the rule in it, both as written.
+pub(crate) type LetOrder = HashMap<(usize, usize), Vec<usize>>;
+
 /// An abstract rule, with the location of the pattern it is written in.
 pub(crate) type LocatedRule = (String, Rule);
 
@@ -200,7 +205,7 @@ pub(crate) struct Expansion {
 }
 
 /// Expands abstract rules and abstract patterns, leaving only runnable ones.
-pub(crate) fn expand(model: &mut SchemaModel) -> Result<Expansion> {
+pub(crate) fn expand(model: &mut SchemaModel, order: &LetOrder) -> Result<Expansion> {
     // Checked on the source model: collecting into a map below would keep
     // only the last declaration and silently drop the others' checks.
     unique_abstract_ids(
@@ -222,7 +227,7 @@ pub(crate) fn expand(model: &mut SchemaModel) -> Result<Expansion> {
         )?;
     }
     let mut budget = Budget::default();
-    let (extended_elsewhere, unused_rules) = expand_rules(model, &mut budget)?;
+    let (extended_elsewhere, unused_rules) = expand_rules(model, order, &mut budget)?;
     let rule_libraries = model
         .patterns
         .iter()
@@ -267,7 +272,7 @@ fn unique_abstract_ids<'a>(element: &str, ids: impl Iterator<Item = &'a str>) ->
 
 /// The abstract rules of a schema, by the pattern each is written in.
 struct AbstractRules {
-    by_pattern: Vec<HashMap<String, Rule>>,
+    by_pattern: Vec<HashMap<String, (Rule, Vec<usize>)>>,
     /// The one pattern that declares each id, or `None` where several do.
     declared_in: HashMap<String, Option<usize>>,
 }
@@ -275,17 +280,28 @@ struct AbstractRules {
 impl AbstractRules {
     /// Takes the abstract rules out of the model. They exist only to be
     /// spliced, and never fire.
-    fn take_from(model: &mut SchemaModel) -> Self {
+    ///
+    /// The second value holds, for each rule left in the model, its entry in
+    /// `order`: removing the abstract ones moves the others.
+    fn take_from(model: &mut SchemaModel, order: &LetOrder) -> (Self, Vec<Vec<Vec<usize>>>) {
         let mut declared_in = HashMap::new();
         let mut by_pattern = Vec::with_capacity(model.patterns.len());
+        let mut concrete_order = Vec::with_capacity(model.patterns.len());
         for (index, pattern) in model.patterns.iter_mut().enumerate() {
-            let (abstracts, concrete): (Vec<Rule>, Vec<Rule>) = std::mem::take(&mut pattern.rules)
+            let (abstracts, concrete): (Vec<_>, Vec<_>) = std::mem::take(&mut pattern.rules)
                 .into_iter()
-                .partition(|rule| rule.is_abstract);
+                .enumerate()
+                .map(|(position, rule)| {
+                    let before = order.get(&(index, position)).cloned().unwrap_or_default();
+                    (rule, before)
+                })
+                .partition(|(rule, _)| rule.is_abstract);
+            let (concrete, before): (Vec<Rule>, Vec<Vec<usize>>) = concrete.into_iter().unzip();
             pattern.rules = concrete;
-            let abstracts: HashMap<String, Rule> = abstracts
+            concrete_order.push(before);
+            let abstracts: HashMap<String, (Rule, Vec<usize>)> = abstracts
                 .into_iter()
-                .filter_map(|rule| rule.id.clone().map(|id| (id, rule)))
+                .filter_map(|(rule, before)| rule.id.clone().map(|id| (id, (rule, before))))
                 .collect();
             for id in abstracts.keys() {
                 declared_in
@@ -295,10 +311,11 @@ impl AbstractRules {
             }
             by_pattern.push(abstracts);
         }
-        Self {
+        let abstracts = Self {
             by_pattern,
             declared_in,
-        }
+        };
+        (abstracts, concrete_order)
     }
 
     /// The rules that nothing extended, in a fixed order, each with the location
@@ -316,7 +333,7 @@ impl AbstractRules {
                 rules
                     .into_iter()
                     .filter(|(id, _)| !extended.contains(&(index, id.clone())))
-                    .map(|(_, rule)| (location.clone(), rule)),
+                    .map(|(_, (rule, _))| (location.clone(), rule)),
             );
             unused[first..].sort_by(|(_, a), (_, b)| a.id.cmp(&b.id));
         }
@@ -331,7 +348,7 @@ impl AbstractRules {
         target: &str,
         from: usize,
         extending: Option<&String>,
-    ) -> Result<(usize, &Rule)> {
+    ) -> Result<(usize, &(Rule, Vec<usize>))> {
         let owner = if self.by_pattern[from].contains_key(target) {
             Some(from)
         } else {
@@ -379,9 +396,10 @@ struct Splicing<'a> {
 /// order matches document order in the schema.
 fn expand_rules(
     model: &mut SchemaModel,
+    order: &LetOrder,
     budget: &mut Budget,
 ) -> Result<(HashSet<usize>, Vec<LocatedRule>)> {
-    let abstracts = AbstractRules::take_from(model);
+    let (abstracts, concrete_order) = AbstractRules::take_from(model, order);
     let mut splicing = Splicing {
         chain: Vec::new(),
         budget,
@@ -389,8 +407,10 @@ fn expand_rules(
         extended: HashSet::new(),
     };
     for (index, pattern) in model.patterns.iter_mut().enumerate() {
-        for rule in &mut pattern.rules {
-            let (lets, assertions) = splice_parts(rule, index, &abstracts, &mut splicing)?;
+        let location = pattern_location(pattern, index);
+        for (rule, before) in pattern.rules.iter_mut().zip(&concrete_order[index]) {
+            let (lets, assertions) = splice_parts(rule, before, index, &abstracts, &mut splicing)?;
+            refuse_rebinding(&lets, rule, &location)?;
             rule.lets = lets;
             rule.body = assertions.into_iter().map(RuleChild::Assertion).collect();
         }
@@ -399,10 +419,38 @@ fn expand_rules(
     Ok((splicing.extended_elsewhere, unused))
 }
 
+/// Refuses one variable name bound twice in an expanded rule.
+///
+/// Every `let` of a rule, inherited or not, is bound before its first
+/// assertion, so the later binding would replace the earlier one under the
+/// assertions written against it, and they would check the wrong value.
+fn refuse_rebinding(lets: &[Let], rule: &Rule, pattern_location: &str) -> Result<()> {
+    let mut seen = HashSet::new();
+    let Some(binding) = lets
+        .iter()
+        .find(|binding| !seen.insert(binding.name.as_str()))
+    else {
+        return Ok(());
+    };
+    let context = rule.context.as_deref().unwrap_or_default();
+    Err(Error::schema(
+        "let",
+        Some(format!("{pattern_location}/rule[@context='{context}']")),
+        format!(
+            "${} is bound twice in this rule, counting the rules it extends; \
+             give one of the variables another name",
+            binding.name
+        ),
+    ))
+}
+
 /// Recursively expands the body of `rule`, which is written in pattern
-/// `written_in`, into concrete `(lets, assertions)`.
+/// `written_in`, into concrete `(lets, assertions)`. The variables are in
+/// body order: those of an extended rule where its `extends` is, which
+/// `lets_before` says among the rule's own.
 fn splice_parts(
     rule: &mut Rule,
+    lets_before: &[usize],
     written_in: usize,
     abstracts: &AbstractRules,
     splicing: &mut Splicing<'_>,
@@ -417,6 +465,9 @@ fn splice_parts(
 
     let mut assertions = Vec::with_capacity(rule.body.len());
     let mut lets = Vec::new();
+    let mut own = std::mem::take(&mut rule.lets).into_iter();
+    let mut moved = 0;
+    let mut extensions = 0;
 
     for child in std::mem::take(&mut rule.body) {
         match child {
@@ -424,7 +475,14 @@ fn splice_parts(
                 assertions.push(assertion);
             }
             RuleChild::Extends(target) => {
-                let (owner, base) = abstracts.find(&target, written_in, rule.id.as_ref())?;
+                // No entry means that no `let` comes before any `extends`.
+                let before = lets_before.get(extensions).copied().unwrap_or(0);
+                extensions += 1;
+                lets.extend(own.by_ref().take(before.saturating_sub(moved)));
+                moved = moved.max(before);
+
+                let (owner, (base, base_before)) =
+                    abstracts.find(&target, written_in, rule.id.as_ref())?;
                 let link = (owner, target);
                 if splicing.chain.contains(&link) {
                     let mut ids: Vec<&str> =
@@ -446,13 +504,12 @@ fn splice_parts(
 
                 splicing.chain.push(link);
                 let (base_lets, base_assertions) =
-                    splice_parts(&mut base, owner, abstracts, splicing)?;
+                    splice_parts(&mut base, base_before, owner, abstracts, splicing)?;
                 splicing.chain.pop();
 
-                // The extended rule's own variables come first, so the
-                // extending rule can shadow them. Assertions spliced from an
-                // abstract rule inherit any @flag/@role/@subject declared on
-                // that abstract rule when they do not set their own.
+                // Assertions spliced from an abstract rule inherit any
+                // @flag/@role/@subject declared on that abstract rule when they
+                // do not set their own.
                 lets.extend(base_lets);
                 for mut assertion in base_assertions {
                     for (own, inherited) in [
@@ -471,7 +528,7 @@ fn splice_parts(
         }
     }
 
-    lets.extend(std::mem::take(&mut rule.lets));
+    lets.extend(own);
     Ok((lets, assertions))
 }
 
@@ -753,15 +810,15 @@ mod tests {
 
     fn expanded(source: &str) -> SchemaModel {
         let document = Document::from_str(source).unwrap();
-        let mut model = parse_schema(&document).unwrap();
-        expand(&mut model).unwrap();
+        let (mut model, order) = parse_schema(&document).unwrap();
+        expand(&mut model, &order).unwrap();
         model
     }
 
     fn expansion_error(source: &str) -> String {
         let document = Document::from_str(source).unwrap();
-        let mut model = parse_schema(&document).unwrap();
-        expand(&mut model).unwrap_err().to_string()
+        let (mut model, order) = parse_schema(&document).unwrap();
+        expand(&mut model, &order).unwrap_err().to_string()
     }
 
     fn substitute(expression: &str, parameters: &HashMap<String, String>) -> String {

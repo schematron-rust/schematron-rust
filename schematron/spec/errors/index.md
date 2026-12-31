@@ -70,6 +70,12 @@ change; match with a `_` arm.
 A **finding** is a failed assertion: the document broke a rule. It goes in the
 `Report`, not in `Result::Err`.
 
+A parse error in a file that the crate loads itself (an include, an
+`extends href`, a `document()` call or a `pattern/@documents` target) begins its
+message by naming that file, as in `in "lib.sch": …`. The line and column are
+in that file. Without the name they would read as positions in the file the
+caller passed.
+
 An **error** is the crate being unable to do its job: the schema is malformed,
 the document is not well-formed, an expression does not compile, a variable is
 unbound. It goes in `Result::Err`.

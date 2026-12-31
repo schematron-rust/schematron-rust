@@ -389,16 +389,24 @@ None of them silently does something else.
 | `xpath31`, `xslt31` bindings | Still refused; use `allow_unknown_query_binding` |
 | `Q{uri}local` as a variable name, a type name, or a function reference | EQNames are implemented for node name tests only — see "EQNames" above for why the other positions were left out |
 | Union types in casts and signatures (`(xs:integer \| xs:string)`) | Not actually XPath 3.0 syntax: no version's grammar defines a union-type literal, and no union type can exist for an `EQName` to name without `import schema`, which this crate does not implement. Not a gap in this phase; see "Union types are not a gap" above |
+| The regular expression `q` flag, which 3.0 adds to take a pattern literally | Not written; `FORX0001`. To test for fixed text, use `contains()` |
 
-No gap remains open. Every row above is either genuinely out of scope by
-design (`xpath31`/`xslt31`, maps and arrays), a deliberately narrow scope
-with its reasoning recorded (EQNames outside node name tests), or, like
-`fn:sort`, shown on inspection to never have been a real XPath 3.0 gap at
-all (union types) — and function parameter/return type annotations, the
-one remaining deliberate simplification, are documented on their own
-above rather than listed here, since writing one is a plain parse error
-today rather than silently ignored. Phase 4 is the last phase this
-document expects to need.
+These functions of XPath and XQuery Functions and Operators 3.0 are also not
+implemented. Calling one is a compile-time "unknown function" error. The
+functions 2.0 lacks are listed in [spec/xpath2/](../xpath2/index.md).
+
+| Function | What it does |
+|---|---|
+| `path()` | The XPath expression that selects a node |
+| `format-integer()`, `format-number()`, `format-date()`, `format-dateTime()`, `format-time()` | Formatting by a picture string |
+| `parse-xml()`, `parse-xml-fragment()`, `serialize()` | Between text and nodes |
+| `analyze-string()` | The matches of a regular expression, as XML |
+| `unparsed-text()`, `unparsed-text-lines()`, `unparsed-text-available()`, `uri-collection()` | Reading resources |
+| `environment-variable()`, `available-environment-variables()` | The process environment |
+| `math:pi()`, `math:exp()`, `math:exp10()`, `math:log()`, `math:log10()`, `math:pow()`, `math:sqrt()`, `math:sin()`, `math:cos()`, `math:tan()`, `math:asin()`, `math:acos()`, `math:atan()`, `math:atan2()` | The `math` namespace |
+
+The forms of `data` and `node-name` with no argument are missing too.
+Function parameter and return type annotations are described above.
 
 ## Using it
 

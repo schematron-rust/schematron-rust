@@ -95,6 +95,7 @@ ISO-conformant.
   any pattern runs. A declared key costs its build even if no expression uses
   it — a schema that declares a key it never looks up is paying for nothing,
   which the linter reports.
-- **`match` is a match pattern**, so the same restriction applies as to
-  `rule/@context`: a leading reverse axis is rejected. See
-  [validation/](../validation/index.md).
+- **`match` is a match pattern**, so the same restrictions apply as to
+  `rule/@context`: a reverse axis is rejected, and so is `current()`, which
+  `use` may still call. See
+  [validation/](../validation/index.md#context-matching).

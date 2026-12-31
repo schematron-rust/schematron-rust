@@ -5,6 +5,8 @@
 //! than the four that a typical "XML tree" type provides.
 
 use std::fmt;
+use std::ops::Deref;
+use std::sync::Arc;
 
 /// A handle to a node inside a [`Document`](crate::xml::Document).
 ///
@@ -163,6 +165,43 @@ impl fmt::Display for QName {
     }
 }
 
+/// The text one node holds.
+#[derive(Debug, Clone)]
+pub(crate) enum NodeValue {
+    Owned(String),
+    /// A namespace node's URI. Every element has a node for each binding in
+    /// scope on it, so a copy each would take memory in proportion to the
+    /// length of the URI times the number of elements.
+    Shared(Arc<str>),
+}
+
+impl NodeValue {
+    /// Appends to the text of a node, which a shared value never is.
+    pub(crate) fn push_str(&mut self, more: &str) {
+        match self {
+            NodeValue::Owned(text) => text.push_str(more),
+            NodeValue::Shared(shared) => *self = NodeValue::Owned([shared, more].concat()),
+        }
+    }
+}
+
+impl Deref for NodeValue {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        match self {
+            NodeValue::Owned(text) => text,
+            NodeValue::Shared(shared) => shared,
+        }
+    }
+}
+
+impl From<String> for NodeValue {
+    fn from(text: String) -> Self {
+        NodeValue::Owned(text)
+    }
+}
+
 /// The stored form of one node.
 ///
 /// Kept crate-private: callers reach node data through [`Document`] accessors,
@@ -177,7 +216,7 @@ pub(crate) struct NodeData {
     pub(crate) attributes: Vec<NodeId>,
     pub(crate) namespaces: Vec<NodeId>,
     pub(crate) name: Option<QName>,
-    pub(crate) value: String,
+    pub(crate) value: NodeValue,
     /// Position in document order; see `spec/xml/`.
     pub(crate) order: usize,
     /// The highest document-order value in this node's subtree, itself
@@ -206,7 +245,7 @@ impl NodeData {
             attributes: Vec::new(),
             namespaces: Vec::new(),
             name: None,
-            value: String::new(),
+            value: NodeValue::Owned(String::new()),
             order,
             subtree_end: order,
             sibling_position: 1,
@@ -223,6 +262,15 @@ pub const XMLNS_NAMESPACE: &str = "http://www.w3.org/2000/xmlns/";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn appending_to_a_shared_value_leaves_the_other_holders_alone() {
+        let uri: Arc<str> = "urn:a".into();
+        let mut value = NodeValue::Shared(Arc::clone(&uri));
+        value.push_str("b");
+        assert_eq!(&*value, "urn:ab");
+        assert_eq!(&*uri, "urn:a");
+    }
 
     #[test]
     fn qname_matches_ignores_prefix() {

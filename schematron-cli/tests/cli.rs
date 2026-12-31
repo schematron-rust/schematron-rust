@@ -306,9 +306,33 @@ fn json_output_parses_as_json() {
         "json",
         &bad(),
     ]);
-    let text = stdout(&output);
-    assert_contains!(text, "\"patterns\"");
-    assert_contains!(text, "\"FailedAssert\"");
+    assert_eq!(code(&output), 1);
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("the report should be valid JSON");
+    let mut findings = Vec::new();
+    for pattern in report["patterns"].as_array().unwrap() {
+        for rule in pattern["rules"].as_array().unwrap() {
+            for finding in rule["assertions"].as_array().unwrap() {
+                assert_eq!(finding["kind"], "FailedAssert", "{finding}");
+                findings.push((
+                    finding["location"].as_str().unwrap(),
+                    finding["test"].as_str().unwrap(),
+                ));
+            }
+        }
+    }
+    assert_eq!(
+        findings,
+        [
+            ("/invoice[1]", "@id"),
+            ("/invoice[1]/line[1]", "number(@qty) > 0"),
+            ("/invoice[1]/line[2]", "number(@amount) < 0"),
+            (
+                "/invoice[1]",
+                "number(total) >= $expected - 0.01 and number(total) <= $expected + 0.01"
+            ),
+        ]
+    );
 }
 
 #[test]
@@ -392,6 +416,7 @@ fn max_failures_counts_only_the_flags_being_reported() {
     assert_not_contains!(text, "a second error");
     assert_contains!(text, "1 finding");
     assert_eq!(code(&output), 1);
+    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -435,7 +460,7 @@ fn machine_readable_reports_refuse_several_documents() {
 
 #[test]
 fn list_phases_and_explain_honour_output_and_quiet_and_json_records_fired_rules() {
-    let dir = std::env::temp_dir().join("schematron-cli-wave2-test");
+    let dir = std::env::temp_dir().join(format!("schematron-cli-wave2-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let schema = dir.join("s.sch");
@@ -589,6 +614,156 @@ fn verbose_shows_tests_and_rules() {
 }
 
 #[test]
+fn verbose_lists_the_rules_that_fired_without_finding_anything() {
+    let fired = "fired  /invoice[1]/line[1]  (rule context line)";
+    let args = ["--schema", &schema_path(), "--phase", "#ALL", &good()];
+    let quiet = run(&args);
+    assert_eq!(code(&quiet), 0);
+    assert_not_contains!(stdout(&quiet), "fired");
+
+    let verbose = run(&[&args[..], &["--verbose"]].concat());
+    assert_eq!(code(&verbose), 0);
+    assert_contains!(stdout(&verbose), fired);
+}
+
+#[test]
+fn portability_reports_a_construct_that_lint_accepts_and_exits_one() {
+    let path = temp_schema(
+        "portability",
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+             <let name="limit" value="1"/>
+             <pattern>
+               <let name="limit" value="2"/>
+               <rule context="r"><assert test="$limit = 2">m</assert></rule>
+             </pattern>
+           </schema>"#,
+    );
+    let schema = path.display().to_string();
+
+    let output = run(&["--schema", &schema, "--portability"]);
+    assert_eq!(code(&output), 1);
+    assert_contains!(stdout(&output), "variable-shadows-outer-scope");
+    assert_contains!(stdout(&output), "pattern[1]/let[@name='limit']");
+
+    let quiet = run(&["--schema", &schema, "--portability", "--quiet"]);
+    assert_eq!(code(&quiet), 1);
+    assert_is_empty!(stdout(&quiet));
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn an_unknown_query_binding_is_compiled_only_when_allowed() {
+    let path = temp_schema(
+        "unknown-binding",
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xpath31">
+             <pattern><rule context="a"><assert test="@b">needs b</assert></rule></pattern>
+           </schema>"#,
+    );
+    let schema = path.display().to_string();
+    let validate = ["--schema", &schema, "-"];
+    let fake = ["fake", "--schema", &schema, "--seed", "1"];
+
+    let refused = run_with_stdin(&validate, b"<a/>");
+    assert_eq!(code(&refused), 3);
+    assert_contains!(String::from_utf8_lossy(&refused.stderr), "xpath31");
+    assert_eq!(code(&run(&fake)), 3);
+
+    let allow = "--allow-unknown-query-binding";
+    let checked = run_with_stdin(&[&[allow][..], &validate].concat(), b"<a/>");
+    assert_eq!(code(&checked), 1, "{checked:?}");
+    assert_contains!(stdout(&checked), "needs b");
+    let made = run(&[&fake[..], &[allow]].concat());
+    assert_eq!(code(&made), 0, "{made:?}");
+    assert_contains!(stdout(&made), "<a ");
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn a_failed_write_does_not_lower_an_earlier_exit_code() {
+    let directory =
+        std::env::temp_dir().join(format!("schematron-cli-write-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let file = |name: &str, content: &str| {
+        let path = directory.join(name);
+        std::fs::write(&path, content).unwrap();
+        path.display().to_string()
+    };
+    let schema = file(
+        "rules.sch",
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron" queryBinding="xslt2">
+             <pattern><rule context="r"><assert test="sum(n) = 3">wrong total</assert></rule></pattern>
+           </schema>"#,
+    );
+    let good = file("good.xml", "<r><n>3</n></r>");
+    let bad = file("bad.xml", "<r><n>4</n></r>");
+    let raises = file("raises.xml", "<r><n>x</n></r>");
+    let broken = file("broken.xml", "<r>");
+    // A directory cannot be written as a file.
+    let unwritable = directory.display().to_string();
+
+    for (documents, expected) in [
+        (vec![&broken, &good], 4),
+        (vec![&raises, &good], 3),
+        (vec![&bad], 2),
+        (vec![&good], 2),
+    ] {
+        let mut args = vec!["--schema", &schema, "--output", &unwritable];
+        args.extend(documents.iter().map(|path| path.as_str()));
+        let output = run(&args);
+        assert_eq!(code(&output), expected, "{documents:?}");
+        assert_contains!(String::from_utf8_lossy(&output.stderr), "cannot write");
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn max_failures_of_zero_is_a_usage_error() {
+    let schema = schema_path();
+    // Refused with the arguments, so nothing wrong with a file can speak first.
+    for (schema, document) in [
+        (schema.as_str(), good()),
+        (schema.as_str(), "/nonexistent/data.xml".to_string()),
+        ("/nonexistent/rules.sch", good()),
+    ] {
+        let output = run(&["--schema", schema, "--max-failures", "0", &document]);
+        assert_eq!(code(&output), 2, "{schema} {document}");
+        assert_contains!(String::from_utf8_lossy(&output.stderr), "--max-failures");
+        assert_is_empty!(stdout(&output));
+    }
+}
+
+/// Standard output the command cannot write to: a pipe nobody reads, or a
+/// descriptor open only for reading, which `std::io::stdout` would treat as
+/// success.
+#[cfg(unix)]
+#[test]
+fn a_standard_output_that_cannot_be_written_is_a_usage_error() {
+    let schema = schema_path();
+    let good = good();
+    for args in [
+        vec!["--schema", &schema, &good],
+        vec!["--schema", &schema, "--lint"],
+        vec!["fake", "--schema", &schema, "--seed", "1"],
+    ] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        for stdout in [
+            Stdio::from(writer),
+            Stdio::from(std::fs::File::open("/dev/null").unwrap()),
+        ] {
+            let output = Command::new(binary())
+                .args(&args)
+                .stdout(stdout)
+                .stderr(Stdio::piped())
+                .output()
+                .unwrap();
+            assert_eq!(code(&output), 2, "{args:?}");
+            assert_contains!(String::from_utf8_lossy(&output.stderr), "cannot write");
+        }
+    }
+}
+
+#[test]
 fn several_documents_are_validated_in_one_run() {
     let output = run(&[
         "--schema",
@@ -711,7 +886,7 @@ fn flag_says_when_it_leaves_out_failures_that_have_no_flag() {
 
 #[test]
 fn output_can_be_written_to_a_file() {
-    let target = std::env::temp_dir().join("schematron-cli-test.svrl");
+    let target = std::env::temp_dir().join(format!("schematron-cli-{}.svrl", std::process::id()));
     let _ = std::fs::remove_file(&target);
     let output = run(&[
         "--schema",
@@ -898,7 +1073,10 @@ fn exit_codes_match(text: &str) -> bool {
 
 /// Writes a schema to a temporary file and returns its path.
 fn temp_schema(name: &str, source: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("schematron-cli-{name}.sch"));
+    // The temporary directory is shared, and another run of these tests may be
+    // writing and removing the same names at the same moment.
+    let path =
+        std::env::temp_dir().join(format!("schematron-cli-{name}-{}.sch", std::process::id()));
     std::fs::write(&path, source).expect("temporary schema should be writable");
     path
 }

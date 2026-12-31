@@ -102,8 +102,13 @@ Not supported, by design:
 
 - **External entity resolution.** Never performed. This makes XXE structurally
   impossible rather than merely disabled.
-- **DTD-defined entities.** A `<!DOCTYPE>` declaration is skipped; a reference
-  to an entity it declares is an error rather than a silent empty expansion.
+- **DTD-defined entities.** A `<!DOCTYPE>` declaration is checked for form and
+  then skipped; a reference to an entity it declares is an error rather than a
+  silent empty expansion. The form is `<!DOCTYPE`, in capitals, white space, a
+  name, an optional `SYSTEM` or `PUBLIC` identifier, and an optional internal
+  subset holding markup declarations, comments, processing instructions and
+  parameter entity references. What a declaration in the subset says is not
+  examined, and no identifier is ever followed.
 - **DTD validation and defaulted attributes.** Out of scope; use a validating
   parser first if you need them.
 - **`xml:id`.** The XPath `id()` function needs a DTD or schema to know which
@@ -124,8 +129,8 @@ Number-to-string conversion follows XPath 1.0's format, not Rust's `Display`.
 | Limit | Value | Why |
 |---|---|---|
 | Include depth | 64, configurable | Cycles and expansion blow-up |
-| Expanded schema XML nodes (`include` / `extends href`) | 100,000 | DAG expansion blow-up across branching includes |
-| Text that includes add to the schema | 64 MiB | One long text included many times |
+| XML nodes that includes add to the schema (`include` / `extends href`) | 100,000 | DAG expansion blow-up across branching includes |
+| Text, and namespace URIs other than Schematron's, that includes add to the schema | 64 MiB | One long text included many times |
 | Expanded schema element nesting | 1024 | Stack exhaustion; the limit on one file multiplies across includes |
 | `extends` chain depth | 64 | Cycles and expansion blow-up |
 | Items copied from abstract rules and patterns (`extends rule`, `is-a`), whole schema | 100,000 | DAG expansion blow-up across branching abstract rules, and many rules or patterns that each copy a large one |
@@ -141,8 +146,19 @@ Number-to-string conversion follows XPath 1.0's format, not Rust's `Display`.
 | XPath work in one pattern over one document | 100,000,000 items, plus 10,000 per node | The 10,000,000 above restarts for each context node |
 | XML element nesting | 1024 | Stack exhaustion on hostile input |
 | XML namespace nodes | 1,000,000, plus one per byte of the document | Declarations times elements, from a short document |
+| XPath work in the schema and phase variables | The same as one pattern's, shared by all of them | They are evaluated outside every pattern |
+| Bytes of namespace names copied while parsing | 64 MiB, plus 32 per byte of the document | A long URI or prefix times many elements, from a short document |
 | Include, `@documents`, and `document()` fetches | Resolver-controlled | Disk and network access is opt-in, never implicit |
 | `document()` loading passes | 8 | A schema deriving each URI from the document it just loaded |
+
+**Namespace names.** Each element and attribute name holds its own copy of its
+namespace URI, and each namespace node its own copy of its prefix; those count.
+The URI of a namespace node is shared between the elements it is in scope on,
+and does not. Streaming holds at most 64 MiB at once. A finding's location
+writes the URI out in each step, and the size of a report is not limited.
+
+**Nodes and text that includes add** are those copied from the target of an
+include. What the schema's own file holds is bounded by the parser instead.
 
 **Copied items** are rules, assertions, variables and `extends` elements, counted
 each time an abstract rule or pattern is copied. What the schema writes out in

@@ -106,6 +106,20 @@ bindings of abstract rule `R` are spliced into the extending rule **at the
 position of the `extends` element**, so ordering — which determines report
 order — is preserved. Extension is transitive; a cycle is an error.
 
+The position counts for variables too. Every `let` of an expanded rule is bound
+before its first assertion, in body order: a variable of `R` may use one that
+the extending rule binds before the `extends`, and the extending rule may use
+`R`'s after it.
+
+**One expanded rule binds each variable name once.** Counting its own `let`s and
+all those spliced in, transitively, a second binding of a name is a schema
+error that names the variable and the rule. With two bindings, the later would
+replace the earlier under the assertions written against it: extending two rules
+that each call their variable `v` would check the wrong value and could report
+a broken document as valid. The reference implementation refuses the
+redefinition too. The same name in different scopes (schema, phase, pattern and
+rule) remains legal; see [validation/](../validation/index.md#variable-scoping).
+
 `R` is an abstract rule of the pattern in which the `extends` is written. If that
 pattern has none with that `@id`, it is the one in any other pattern of the
 schema, before or after. If several other patterns have one, the reference is an
@@ -145,7 +159,9 @@ Every XPath expression in the schema is lexed and parsed **once**, at compile
 time, and cached on the schema, keyed by its source text — so two rules
 sharing a test share one compiled expression. The expressions compiled are:
 
-- `rule/@context`, additionally checked for being a legal XSLT pattern
+- `rule/@context` and `key/@match`, additionally checked for being a legal
+  match pattern, which may not use `current()` (see
+  [validation/](../validation/index.md#context-matching))
 - `assert/@test`, `report/@test`
 - `let/@value`
 - `value-of/@select`, `name/@path`, including mixed titles and paragraphs at every scope

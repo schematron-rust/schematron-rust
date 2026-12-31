@@ -10,6 +10,8 @@ mod audit_fixes_2026_12_03;
 mod audit_fixes_2026_12_07;
 mod audit_fixes_2026_12_22;
 mod audit_fixes_2026_12_23;
+mod audit_fixes_2026_12_31_engine;
+mod audit_fixes_2026_12_31_xpath;
 mod checked_arithmetic_guards;
 mod corpus;
 mod differential;

@@ -197,6 +197,17 @@ impl Error {
         }
     }
 
+    /// Says which file a parse error is in, for a file that the validator or
+    /// the compiler loaded itself. Without it the caller would take the line
+    /// and column to be in the file it passed. Other errors are unchanged:
+    /// they name the file, or the schema construct, already.
+    pub(crate) fn in_file(mut self, name: &str) -> Self {
+        if let Error::XmlParse { message, .. } = &mut self {
+            *message = format!("in {name:?}: {message}");
+        }
+        self
+    }
+
     pub(crate) fn streaming(message: impl Into<String>) -> Self {
         Error::Streaming {
             message: message.into(),
@@ -287,6 +298,12 @@ mod tests {
         let text = e.to_string();
         assert!(text.contains("<rule>"), "{text}");
         assert!(text.contains("at pattern[1]/rule[2]"), "{text}");
+    }
+
+    #[test]
+    fn only_a_parse_error_takes_a_file_name() {
+        let e = Error::schema("schema", None, "empty").in_file("a.xml");
+        assert_eq!(e.to_string(), "schema error in <schema>: empty");
     }
 
     #[test]

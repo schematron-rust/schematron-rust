@@ -227,7 +227,7 @@ impl Schema {
             options.resolver.as_ref(),
             options.max_include_depth,
         )?;
-        let mut model = parse_schema(&resolved)?;
+        let (mut model, let_order) = parse_schema(&resolved)?;
 
         if !model.query_binding.is_supported() && !options.allow_unknown_query_binding {
             return Err(Error::UnsupportedQueryBinding {
@@ -237,7 +237,7 @@ impl Schema {
 
         let version = model.query_binding.version();
         let has_parameters = model.patterns.iter().any(|pattern| pattern.is_abstract);
-        let mut expansion = expand(&mut model)?;
+        let mut expansion = expand(&mut model, &let_order)?;
         let unused_rules = std::mem::take(&mut expansion.unused_rules);
 
         let mut namespaces = Namespaces::new();
@@ -324,6 +324,7 @@ impl Schema {
             let expr = &self.expressions[&source];
             if is_pattern {
                 check_match_pattern(expr, &source, &location)?;
+                refuse_current(expr, &source, &location)?;
             }
             if index < executable && self.streaming_ineligible_reason.is_none() {
                 let reason = if is_pattern {
@@ -1393,63 +1394,73 @@ fn check_literal_regex(name: &str, args: &[Expr], source: &str, location: &str) 
 
 /// Whether an expression calls `document()` anywhere inside it.
 fn calls_document_function(expr: &Expr) -> bool {
+    any_call(expr, &|name, _| {
+        matches!(name, "document" | "doc" | "function-lookup")
+    })
+}
+
+/// Refuses `current()` in a `rule/@context` or `key/@match`.
+///
+/// A match pattern is evaluated once from the root of the document, so
+/// `current()` inside it would be that root and not the node being matched,
+/// and the rule or key would silently match nothing. A lookup by name can
+/// reach `current()` too, unless it names another function outright.
+fn refuse_current(expr: &Expr, source: &str, location: &str) -> Result<()> {
+    let reaches_current = any_call(expr, &|name, args| match name {
+        "current" => true,
+        "function-lookup" => {
+            !matches!(args.first(), Some(Expr::Literal(wanted)) if wanted != "current")
+        }
+        _ => false,
+    });
+    if reaches_current {
+        return Err(Error::xpath_syntax(
+            location,
+            source,
+            0,
+            "current() is not allowed in a rule context or key/@match, where it would name \
+             the document root rather than the node being matched; write the predicate \
+             relative to the node, such as `a[@b = 1]`",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether any function that `expr` calls or names is one that `wanted`
+/// picks, given the name and the arguments written for it.
+fn any_call(expr: &Expr, wanted: &impl Fn(&str, &[Expr]) -> bool) -> bool {
+    let walk = |expr| any_call(expr, wanted);
     match expr {
         Expr::Literal(_) | Expr::Number(_, _) | Expr::Variable(_) => false,
-        Expr::Negate(inner) => calls_document_function(inner),
-        Expr::Binary(_, left, right) => {
-            calls_document_function(left) || calls_document_function(right)
-        }
-        Expr::Chain(first, rest) => {
-            calls_document_function(first)
-                || rest
-                    .iter()
-                    .any(|(_, operand)| calls_document_function(operand))
-        }
-        Expr::Function { name, args } => {
-            matches!(name.as_str(), "document" | "doc" | "function-lookup")
-                || args.iter().any(calls_document_function)
-        }
+        Expr::Negate(inner) => walk(inner),
+        Expr::Binary(_, left, right) => walk(left) || walk(right),
+        Expr::Chain(first, rest) => walk(first) || rest.iter().any(|(_, operand)| walk(operand)),
+        Expr::Function { name, args } => wanted(name, args) || args.iter().any(walk),
         Expr::If {
             condition,
             then_branch,
             else_branch,
-        } => {
-            calls_document_function(condition)
-                || calls_document_function(then_branch)
-                || calls_document_function(else_branch)
-        }
-        Expr::TypeOp { value, .. } => calls_document_function(value),
-        Expr::Sequence(members) => members.iter().any(calls_document_function),
-        Expr::Range(from, to) => calls_document_function(from) || calls_document_function(to),
-        Expr::For { input, body, .. } => {
-            calls_document_function(input) || calls_document_function(body)
-        }
-        Expr::Let { value, body, .. } => {
-            calls_document_function(value) || calls_document_function(body)
-        }
-        Expr::Quantified { input, test, .. } => {
-            calls_document_function(input) || calls_document_function(test)
-        }
-        Expr::InlineFunction { body, .. } => calls_document_function(body),
-        Expr::NamedFunctionRef { name, .. } => {
-            matches!(name.as_str(), "document" | "doc" | "function-lookup")
-        }
-        Expr::DynamicCall { function, args } => {
-            calls_document_function(function) || args.iter().any(calls_document_function)
-        }
-        Expr::Arrow(called) => calls_document_function(called),
+        } => walk(condition) || walk(then_branch) || walk(else_branch),
+        Expr::TypeOp { value, .. } => walk(value),
+        Expr::Sequence(members) => members.iter().any(walk),
+        Expr::Range(from, to) => walk(from) || walk(to),
+        Expr::For { input, body, .. } => walk(input) || walk(body),
+        Expr::Let { value, body, .. } => walk(value) || walk(body),
+        Expr::Quantified { input, test, .. } => walk(input) || walk(test),
+        Expr::InlineFunction { body, .. } => walk(body),
+        Expr::NamedFunctionRef { name, .. } => wanted(name, &[]),
+        Expr::DynamicCall { function, args } => walk(function) || args.iter().any(walk),
+        Expr::Arrow(called) => walk(called),
         Expr::Path(path) => {
             let start = match &path.start {
-                PathStart::Expr(expr, predicates) => {
-                    calls_document_function(expr) || predicates.iter().any(calls_document_function)
-                }
+                PathStart::Expr(expr, predicates) => walk(expr) || predicates.iter().any(walk),
                 PathStart::Root | PathStart::Context => false,
             };
             start
                 || path
                     .steps
                     .iter()
-                    .any(|step| step.predicates.iter().any(calls_document_function))
+                    .any(|step| step.predicates.iter().any(walk))
         }
     }
 }

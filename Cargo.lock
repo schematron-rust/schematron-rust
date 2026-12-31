@@ -723,6 +723,7 @@ dependencies = [
  "clap",
  "schematron-core",
  "schematron-fake",
+ "serde_json",
 ]
 
 [[package]]

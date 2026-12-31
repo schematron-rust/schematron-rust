@@ -105,6 +105,8 @@ const SIGNATURES_V2: &[(&str, usize, Option<usize>)] = &[
     ("document-uri", 1, Some(1)),
     ("doc", 1, Some(1)),
     ("lang", 1, Some(2)),
+    // XPath 1.0 has `sum` too; 2.0 adds the value of an empty sequence.
+    ("sum", 1, Some(2)),
     ("error", 0, Some(3)),
     ("dateTime", 2, Some(2)),
     ("xs:untypedAtomic", 1, Some(1)),
@@ -525,7 +527,7 @@ fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<V
         "sum" => {
             let items = aggregate_items(name, &args[0], context.version)?;
             if context.version.is_v2() {
-                return aggregate(name, items, context);
+                return sum(name, items, args.get(1), context);
             }
             Ok(double(
                 items
@@ -556,6 +558,36 @@ fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<V
     }
 }
 
+/// XPath 2.0's `sum($values, $zero)`: `$zero` stands in for the sum of an
+/// empty sequence, and may itself be empty.
+fn sum(
+    name: &str,
+    items: Vec<Item>,
+    zero: Option<&Value>,
+    context: &EvalContext<'_>,
+) -> Result<Value, EvalError> {
+    let Some(zero) = zero else {
+        return aggregate(name, items, context);
+    };
+    // Checked even when unused, so that a schema does not start failing on the
+    // first document that has nothing to add up.
+    let zero = sequence_items(zero);
+    if zero.len() > 1 {
+        return Err(EvalError::new(format!(
+            "XPTY0004: the second argument of {name}() takes at most one value, but {} were given",
+            zero.len()
+        )));
+    }
+    if !items.is_empty() {
+        return aggregate(name, items, context);
+    }
+    Ok(Value::Sequence(
+        zero.into_iter()
+            .map(|item| item.atomize_node(context.document))
+            .collect(),
+    ))
+}
+
 /// The XPath 2.0 additions, split out so each dispatch stays readable and
 /// mirrors its own signature table.
 fn call_v2(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Value, EvalError> {
@@ -563,9 +595,22 @@ fn call_v2(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<Valu
     match name {
         "matches" => {
             let regex = compile_regex(name, args, document)?;
-            Ok(Value::Boolean(regex.is_match(
-                &args[0].to_xpath_string_in(document, context.version),
-            )))
+            let input = args[0].to_xpath_string_in(document, context.version);
+            let multiline = args
+                .get(2)
+                .is_some_and(|flags| flags.to_xpath_string(document).contains('m'));
+            // Under `m`, XPath starts no line after a final newline, while Rust
+            // does and has no look-ahead to forbid it. A match found only there
+            // is the empty one at the very end. See spec/xpath2/ for the one
+            // contrived pattern, `\n^`, that this does not cover.
+            let found = if multiline && input.ends_with('\n') {
+                regex
+                    .find(&input)
+                    .is_some_and(|found| found.start() < input.len())
+            } else {
+                regex.is_match(&input)
+            };
+            Ok(Value::Boolean(found))
         }
         "replace" => {
             let regex = compile_regex(name, args, document)?;
@@ -1512,36 +1557,28 @@ fn deep_equal_node(a: NodeId, b: NodeId, document: &Document) -> bool {
 }
 
 /// Compares element/root children per XPath 2.0 F&O §15.3.1: comments and
-/// processing instructions are ignored, and adjacent text nodes are coalesced.
+/// processing instructions are ignored. The text on either side of one stays two
+/// text nodes, so `x<!---->y` does not equal `xy`.
 fn deep_equal_children(a: NodeId, b: NodeId, document: &Document) -> bool {
-    enum Child {
-        Element(NodeId),
-        Text(String),
-    }
-    let normalize = |parent: NodeId| -> Vec<Child> {
-        let mut out = Vec::new();
-        for &child in document.children(parent) {
-            match document.kind(child) {
-                NodeKind::Comment | NodeKind::ProcessingInstruction => {}
-                NodeKind::Text => {
-                    if let Some(Child::Text(previous)) = out.last_mut() {
-                        previous.push_str(document.value(child));
-                    } else {
-                        out.push(Child::Text(document.value(child).to_string()));
-                    }
-                }
-                _ => out.push(Child::Element(child)),
-            }
-        }
-        out
+    let compared = |parent: NodeId| -> Vec<NodeId> {
+        document
+            .children(parent)
+            .iter()
+            .copied()
+            .filter(|&child| {
+                !matches!(
+                    document.kind(child),
+                    NodeKind::Comment | NodeKind::ProcessingInstruction
+                )
+            })
+            .collect()
     };
-    let (children_a, children_b) = (normalize(a), normalize(b));
+    let (children_a, children_b) = (compared(a), compared(b));
     children_a.len() == children_b.len()
-        && children_a.iter().zip(&children_b).all(|pair| match pair {
-            (Child::Element(x), Child::Element(y)) => deep_equal_node(*x, *y, document),
-            (Child::Text(x), Child::Text(y)) => x == y,
-            _ => false,
-        })
+        && children_a
+            .iter()
+            .zip(&children_b)
+            .all(|(&x, &y)| deep_equal_node(x, y, document))
 }
 
 /// `subsequence($sequence, $start)` and `subsequence($sequence, $start,
@@ -1984,9 +2021,11 @@ fn two_strings(args: &[Value], context: &EvalContext<'_>) -> (String, String) {
 /// `current-date()` and its companions.
 ///
 /// The instant comes from the run, not from the clock, so every call in a
-/// validation agrees — which XPath 2.0 requires. With no instant supplied the
-/// function is an error rather than an arbitrary time, so a caller evaluating
-/// XPath directly cannot get a silently non-reproducible answer.
+/// validation agrees — which XPath 2.0 requires. The value is that instant in
+/// the implicit timezone, so its date and time of day are the local ones. With
+/// no instant supplied the function is an error rather than an arbitrary time,
+/// so a caller evaluating XPath directly cannot get a silently
+/// non-reproducible answer.
 fn clock(kind: TemporalKind, context: &EvalContext<'_>) -> Result<Value, EvalError> {
     let Some(seconds) = context.current_time else {
         return Err(EvalError::new(
@@ -1996,9 +2035,15 @@ fn clock(kind: TemporalKind, context: &EvalContext<'_>) -> Result<Value, EvalErr
              EvalContext::with_current_time and ValidateOptions::with_current_time",
         ));
     };
-    let now = from_unix_seconds(kind, seconds).ok_or_else(|| {
-        EvalError::new("the run's instant is outside the range of dates and times represented")
-    })?;
+    let zone = context.implicit_timezone;
+    // The local date and time are the UTC ones of the shifted instant; the
+    // offset is then swapped from `Z` to the zone without converting again.
+    let now = from_unix_seconds(kind, seconds + f64::from(zone) * 60.0)
+        .and_then(|local| adjust_to_timezone(&local, None))
+        .and_then(|local| adjust_to_timezone(&local, Some(zone)))
+        .ok_or_else(|| {
+            EvalError::new("the run's instant is outside the range of dates and times represented")
+        })?;
     Ok(Value::Sequence(vec![Item::Temporal(now)]))
 }
 
@@ -2213,6 +2258,23 @@ fn compile_regex(
     args: &[Value],
     document: &Document,
 ) -> Result<regex::Regex, EvalError> {
+    // Only `$input` may be empty. Reading an absent pattern as "" would make it
+    // match everything, so a document could disable a check by omitting it.
+    let parameters: &[&str] = if name == "replace" {
+        &["pattern", "replacement", "flags"]
+    } else {
+        &["pattern", "flags"]
+    };
+    if let Some((parameter, _)) = parameters
+        .iter()
+        .zip(args.iter().skip(1))
+        .find(|(_, value)| value_is_empty(value))
+    {
+        return Err(EvalError::new(format!(
+            "XPTY0004: the {parameter} argument of {name}() is the empty sequence, \
+             and it needs a string"
+        )));
+    }
     let pattern = args[1].to_xpath_string(document);
     let flags_index = if name == "replace" { 3 } else { 2 };
     let flags = args
@@ -2227,16 +2289,32 @@ fn compile_regex(
     Ok(regex)
 }
 
-/// Maximum compiled regular expressions kept in the per-thread cache.
+/// Maximum weight of the compiled regular expressions kept in the per-thread
+/// cache, where an ordinary one weighs 1.
 ///
 /// Bounding the cache prevents a hostile document or schema with unbounded
 /// dynamic patterns from growing memory indefinitely, while avoiding repeated
 /// `RegexBuilder::build()` work inside predicates and loops.
 const MAX_REGEX_CACHE: usize = 64;
 
+/// The compiled size, in bytes, past which a pattern is refused.
+///
+/// A bounded repetition of a Unicode class is large: `^\w{1,1000}$` needs more
+/// than the `regex` crate's default of 10 MiB.
+const REGEX_SIZE_LIMIT: usize = 32 << 20;
+
+/// What a pattern over the default size weighs in the cache, so that large ones
+/// do not multiply the memory it can hold.
+const LARGE_REGEX_WEIGHT: usize = 4;
+
+/// The compiled patterns by pattern and flags, and their total weight.
+type RegexCache = (
+    std::collections::HashMap<(String, String), regex::Regex>,
+    usize,
+);
+
 thread_local! {
-    static REGEX_CACHE: std::cell::RefCell<std::collections::HashMap<(String, String), regex::Regex>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+    static REGEX_CACHE: std::cell::RefCell<RegexCache> = std::cell::RefCell::default();
 }
 
 /// XPath's `x` flag: removes XML whitespace outside character classes and
@@ -2302,14 +2380,45 @@ fn remove_pattern_whitespace(pattern: &str) -> String {
 /// - Unescaped `[` inside a class (other than `-[`), empty classes (`[]`,
 ///   `[^]`), missing subtraction bases (`[-[a]]`), and range endpoints that
 ///   name a class (`[a-\s]`, `[\d-z]`) are rejected with `FORX0002`.
-fn translate_xpath_regex(pattern: &str, dot_all: bool) -> Result<String, String> {
+/// - Under the `i` flag, `\p{...}` and `\P{...}` stay case sensitive, as F&O
+///   requires; Rust's own flag would fold them.
+fn translate_xpath_regex(
+    pattern: &str,
+    dot_all: bool,
+    ignore_case: bool,
+) -> Result<String, String> {
     let mut out = String::with_capacity(pattern.len());
     let mut chars = pattern.chars();
     while let Some(ch) = chars.next() {
         match ch {
-            '\\' => out.push_str(&translate_escape(&mut chars)?.text),
+            '\\' => {
+                let escape = translate_escape(&mut chars)?;
+                if ignore_case && escape.is_category {
+                    push_case_sensitive(&mut out, &escape.text);
+                } else {
+                    out.push_str(&escape.text);
+                }
+            }
             '.' if !dot_all => out.push_str(r"[^\r\n]"),
-            '[' => translate_char_class(&mut chars, &mut out)?,
+            '[' => {
+                let class = translate_char_class(&mut chars)?;
+                if !(ignore_case && class.has_category) {
+                    out.push_str(&class.set);
+                } else if !class.has_cased {
+                    push_case_sensitive(&mut out, &class.set);
+                } else if let Some((categories, others)) = &class.union {
+                    out.push_str("(?:");
+                    push_case_sensitive(&mut out, &format!("[{categories}]"));
+                    out.push_str(&format!("|[{others}])"));
+                } else {
+                    // A flag cannot be set inside a class, and neither a
+                    // negation nor a difference splits into alternatives.
+                    return Err("the i flag cannot be applied to a negated or subtracted \
+                                class that holds both \\p{...} and letters with a case; \
+                                leave the flag off and list both cases, as in [aA]"
+                        .to_string());
+                }
+            }
             '(' if chars.as_str().starts_with('?') && !chars.as_str().starts_with("?:") => {
                 return Err("the only group that may start with '(?' is '(?:...)'".to_string());
             }
@@ -2322,11 +2431,25 @@ fn translate_xpath_regex(pattern: &str, dot_all: bool) -> Result<String, String>
     Ok(out)
 }
 
+/// Appends `translated` where the `i` flag does not reach it.
+fn push_case_sensitive(out: &mut String, translated: &str) {
+    out.push_str("(?-i:");
+    out.push_str(translated);
+    out.push(')');
+}
+
+/// Whether the `i` flag can change what `character` matches.
+fn has_case(character: char) -> bool {
+    !character.to_lowercase().eq([character]) || !character.to_uppercase().eq([character])
+}
+
 /// One escape, translated.
 struct Escape {
     text: String,
-    /// It stands for a set of characters rather than one.
-    is_class: bool,
+    /// The character it stands for, or `None` when it stands for a set.
+    literal: Option<char>,
+    /// It is `\p{...}` or `\P{...}`.
+    is_category: bool,
 }
 
 /// The general categories XML Schema names in `\p{...}` and `\P{...}`.
@@ -2341,14 +2464,24 @@ fn translate_escape(chars: &mut std::str::Chars<'_>) -> Result<Escape, String> {
     let Some(escaped) = chars.next() else {
         return Err("'\\' at the end escapes nothing".to_string());
     };
-    let (text, is_class) = match escaped {
-        's' => ("[ \t\n\r]".to_string(), true),
-        'S' => ("[^ \t\n\r]".to_string(), true),
+    let set = |text: &str| Escape {
+        text: text.to_string(),
+        literal: None,
+        is_category: false,
+    };
+    let single = |character: char| Escape {
+        text: format!("\\{escaped}"),
+        literal: Some(character),
+        is_category: false,
+    };
+    Ok(match escaped {
+        's' => set("[ \t\n\r]"),
+        'S' => set("[^ \t\n\r]"),
         // XML Schema part 2, appendix F: everything but punctuation,
         // separators and "other".
-        'w' => (r"[^\p{P}\p{Z}\p{C}]".to_string(), true),
-        'W' => (r"[\p{P}\p{Z}\p{C}]".to_string(), true),
-        'd' | 'D' => (format!("\\{escaped}"), true),
+        'w' => set(r"[^\p{P}\p{Z}\p{C}]"),
+        'W' => set(r"[\p{P}\p{Z}\p{C}]"),
+        'd' | 'D' => set(&format!("\\{escaped}")),
         'p' | 'P' => {
             let rest = chars.as_str().strip_prefix('{');
             let Some((name, rest)) = rest.and_then(|rest| rest.split_once('}')) else {
@@ -2363,13 +2496,19 @@ fn translate_escape(chars: &mut std::str::Chars<'_>) -> Result<Escape, String> {
                 ));
             }
             *chars = rest.chars();
-            (format!("\\{escaped}{{{name}}}"), true)
+            Escape {
+                text: format!("\\{escaped}{{{name}}}"),
+                literal: None,
+                is_category: true,
+            }
         }
-        'n' | 'r' | 't' | '\\' | '|' | '.' | '-' | '^' | '$' | '?' | '*' | '+' | '{' | '}'
-        | '(' | ')' | '[' | ']' => (format!("\\{escaped}"), false),
+        'n' => single('\n'),
+        'r' => single('\r'),
+        't' => single('\t'),
+        '\\' | '|' | '.' | '-' | '^' | '$' | '?' | '*' | '+' | '{' | '}' | '(' | ')' | '['
+        | ']' => single(escaped),
         other => return Err(format!("the escape \\{other} is not supported")),
-    };
-    Ok(Escape { text, is_class })
+    })
 }
 
 /// The body of a character class translated so far, with what the next
@@ -2377,6 +2516,15 @@ fn translate_escape(chars: &mut std::str::Chars<'_>) -> Result<Escape, String> {
 #[derive(Default)]
 struct ClassBody {
     text: String,
+    /// The `\p{...}` items of `text`.
+    categories: String,
+    /// The other items of `text`, escaped so that they keep their meaning
+    /// with the categories taken out from between them.
+    others: String,
+    /// An item or range here matches differently under the `i` flag.
+    has_cased: bool,
+    /// The last single character, which a range would start from.
+    last: Option<char>,
     items: usize,
     /// The previous item was an escape such as `\s`, which names a class and
     /// so cannot start a range.
@@ -2389,13 +2537,44 @@ impl ClassBody {
     /// Appends one complete item (a character, an escape, or a class).
     fn push_item(&mut self, translated: &str, class_escape: bool) {
         self.text.push_str(translated);
+        // `^`, `&`, `~` and `-` mean something else first or doubled.
+        if matches!(translated, "^" | "&" | "~" | "-") {
+            self.others.push('\\');
+        }
+        self.others.push_str(translated);
         self.items += 1;
         self.pending_range = false;
         self.after_class_escape = class_escape;
     }
 
-    /// Writes the class, with any subtraction, to `out`.
-    fn finish(&self, negated: bool, subtracted: Option<&str>, out: &mut String) {
+    /// Appends one character, which ends a range if one is open.
+    fn push_char(&mut self, translated: &str, character: char) {
+        let start = self.last.filter(|_| self.pending_range);
+        self.has_cased |= (start.unwrap_or(character)..=character).any(has_case);
+        self.last = Some(character);
+        self.push_item(translated, false);
+    }
+
+    /// Appends one escape, a character or a set.
+    fn push_escape(&mut self, escape: &Escape) {
+        if let Some(character) = escape.literal {
+            self.push_char(&escape.text, character);
+        } else if escape.is_category {
+            self.categories.push_str(&escape.text);
+            self.text.push_str(&escape.text);
+            self.items += 1;
+            self.pending_range = false;
+            self.after_class_escape = true;
+        } else {
+            self.push_item(&escape.text, true);
+        }
+    }
+
+    /// The class, with any subtraction.
+    fn finish(self, negated: bool, subtracted: Option<&CharClass>) -> CharClass {
+        let union =
+            (!negated && subtracted.is_none()).then(|| (self.categories.clone(), self.others));
+        let mut out = String::new();
         if subtracted.is_some() {
             out.push('[');
         }
@@ -2407,16 +2586,34 @@ impl ClassBody {
         out.push(']');
         if let Some(sub) = subtracted {
             out.push_str("--");
-            out.push_str(sub);
+            out.push_str(&sub.set);
             out.push(']');
         }
+        CharClass {
+            has_category: !self.categories.is_empty()
+                || subtracted.is_some_and(|sub| sub.has_category),
+            has_cased: self.has_cased || subtracted.is_some_and(|sub| sub.has_cased),
+            set: out,
+            union,
+        }
     }
+}
+
+/// A translated character class.
+struct CharClass {
+    /// The class as one bracketed set.
+    set: String,
+    has_category: bool,
+    has_cased: bool,
+    /// The bodies of two classes whose union is this one, the categories and
+    /// the rest, unless the class is negated or subtracted.
+    union: Option<(String, String)>,
 }
 
 const CLASS_RANGE_ENDPOINT: &str =
     "an escape that names a class, such as \\s, cannot be a range endpoint";
 
-fn translate_char_class(chars: &mut std::str::Chars<'_>, out: &mut String) -> Result<(), String> {
+fn translate_char_class(chars: &mut std::str::Chars<'_>) -> Result<CharClass, String> {
     let negated = chars.as_str().starts_with('^');
     if negated {
         chars.next();
@@ -2428,10 +2625,7 @@ fn translate_char_class(chars: &mut std::str::Chars<'_>, out: &mut String) -> Re
 
     while let Some(ch) = chars.next() {
         match ch {
-            ']' => {
-                body.finish(negated, None, out);
-                return Ok(());
-            }
+            ']' => return Ok(body.finish(negated, None)),
             '[' => {
                 return Err("unescaped '[' inside character class".to_string());
             }
@@ -2442,15 +2636,13 @@ fn translate_char_class(chars: &mut std::str::Chars<'_>, out: &mut String) -> Re
                     );
                 }
                 chars.next();
-                let mut sub = String::new();
-                translate_char_class(chars, &mut sub)?;
+                let sub = translate_char_class(chars)?;
                 if chars.next() != Some(']') {
                     return Err(
                         "expected ']' immediately after character class subtraction".to_string()
                     );
                 }
-                body.finish(negated, Some(&sub), out);
-                return Ok(());
+                return Ok(body.finish(negated, Some(&sub)));
             }
             '-' => {
                 let is_range = !body.pending_range
@@ -2467,23 +2659,24 @@ fn translate_char_class(chars: &mut std::str::Chars<'_>, out: &mut String) -> Re
                 };
                 if is_range {
                     body.text.push_str(hyphen);
+                    body.others.push_str(hyphen);
                     body.pending_range = true;
                     body.after_class_escape = false;
                 } else {
-                    body.push_item(hyphen, false);
+                    body.push_char(hyphen, '-');
                 }
             }
             '\\' => {
                 let escape = translate_escape(chars)?;
-                if escape.is_class && body.pending_range {
+                if escape.literal.is_none() && body.pending_range {
                     return Err(CLASS_RANGE_ENDPOINT.to_string());
                 }
-                body.push_item(&escape.text, escape.is_class);
+                body.push_escape(&escape);
             }
             // Rust reserves the doubled `&&` and `~~` for class operations.
-            '&' if chars.as_str().starts_with('&') => body.push_item("\\&", false),
-            '~' if chars.as_str().starts_with('~') => body.push_item("\\~", false),
-            other => body.push_item(other.encode_utf8(&mut [0; 4]), false),
+            '&' if chars.as_str().starts_with('&') => body.push_char("\\&", '&'),
+            '~' if chars.as_str().starts_with('~') => body.push_char("\\~", '~'),
+            other => body.push_char(other.encode_utf8(&mut [0; 4]), other),
         }
     }
     Err("unclosed '['".to_string())
@@ -2497,7 +2690,7 @@ fn translate_char_class(chars: &mut std::str::Chars<'_>, out: &mut String) -> Re
 /// Returns the XPath diagnostic for invalid flags or an invalid pattern.
 pub fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
     let key = (pattern.to_string(), flags.to_string());
-    if let Some(cached) = REGEX_CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
+    if let Some(cached) = REGEX_CACHE.with(|cache| cache.borrow().0.get(&key).cloned()) {
         return Ok(cached);
     }
 
@@ -2510,8 +2703,8 @@ pub fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
     };
     let compile_error =
         |error| format!("FORX0002: the regular expression {pattern:?} did not compile: {error}");
-    let translated =
-        translate_xpath_regex(&without_ws, flags.contains('s')).map_err(compile_error)?;
+    let translated = translate_xpath_regex(&without_ws, flags.contains('s'), flags.contains('i'))
+        .map_err(compile_error)?;
     let mut builder = regex::RegexBuilder::new(&translated);
     for flag in flags.chars() {
         match flag {
@@ -2535,15 +2728,24 @@ pub fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
         }
     }
 
-    let compiled = builder.build().map_err(|error| {
+    let (built, weight) = match builder.build() {
+        Err(regex::Error::CompiledTooBig(_)) => (
+            builder.size_limit(REGEX_SIZE_LIMIT).build(),
+            LARGE_REGEX_WEIGHT,
+        ),
+        built => (built, 1),
+    };
+    let compiled = built.map_err(|error| {
         format!("FORX0002: the regular expression {pattern:?} did not compile: {error}")
     })?;
     REGEX_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.len() >= MAX_REGEX_CACHE {
-            cache.clear();
+        let (patterns, total) = &mut *cache.borrow_mut();
+        if total.saturating_add(weight) > MAX_REGEX_CACHE {
+            patterns.clear();
+            *total = 0;
         }
-        cache.insert(key, compiled.clone());
+        patterns.insert(key, compiled.clone());
+        *total = total.saturating_add(weight);
     });
     Ok(compiled)
 }
@@ -3058,7 +3260,7 @@ mod tests {
         // list and the documentation move together, which
         // `tests/docs.rs::the_xpath_two_function_list_in_the_spec_matches_the_engine`
         // enforces.
-        assert_eq!(names.len(), 93, "{names:?}");
+        assert_eq!(names.len(), 94, "{names:?}");
         for expected in [
             "matches",
             "replace",

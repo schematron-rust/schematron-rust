@@ -455,7 +455,7 @@ fn validate_loading_documents(
                 continue;
             }
             let loaded = schema.resolver().resolve(uri, base).and_then(|text| {
-                let parsed = Document::from_str(&text)?;
+                let parsed = Document::from_str(&text).map_err(|error| error.in_file(&origin))?;
                 Ok((text, parsed))
             });
             let (text, mut parsed) = match loaded {
@@ -533,26 +533,32 @@ fn validate_once(
     let mut variables = Variables::new();
 
     // Schema-scoped and phase-scoped variables are evaluated against the root
-    // of the instance document, and stay bound for the whole run.
-    bind_all(
-        run,
-        document.root(),
-        &model.lets,
-        &mut variables,
-        "schema/let",
-    )?;
-    if let Some(phase_id) = &phase {
-        let phase = model
-            .phase(phase_id)
-            .expect("phase selection was resolved against this model");
+    // of the instance document, and stay bound for the whole run. No pattern
+    // pays for them, so together they have an allowance of their own, the
+    // same size as one pattern's.
+    let mut work = pattern_work(input_nodes(document, document.root()));
+    with_work_budget(&mut work, || {
         bind_all(
             run,
             document.root(),
-            &phase.lets,
+            &model.lets,
             &mut variables,
-            "phase/let",
+            "schema/let",
         )?;
-    }
+        if let Some(phase_id) = &phase {
+            let phase = model
+                .phase(phase_id)
+                .expect("phase selection was resolved against this model");
+            bind_all(
+                run,
+                document.root(),
+                &phase.lets,
+                &mut variables,
+                "phase/let",
+            )?;
+        }
+        Ok::<(), Error>(())
+    })?;
 
     report.patterns = if options.is_parallel() && active.len() > 1 {
         run_patterns_in_parallel(run, &active, &variables, indices)?
@@ -933,8 +939,9 @@ fn pattern_targets(run: Run<'_>, source: &str, variables: &Variables) -> Result<
             continue;
         }
         let text = schema.resolver().resolve(&uri, document.base_uri())?;
-        let loaded = Document::from_str(&text)?;
         let rebased = schema.resolver().rebase(&uri, document.base_uri());
+        let loaded = Document::from_str(&text)
+            .map_err(|error| error.in_file(rebased.as_deref().unwrap_or(&uri)))?;
         let existing = rebased.as_deref().and_then(|name| {
             if document
                 .base_uri()

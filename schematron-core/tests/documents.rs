@@ -384,7 +384,10 @@ fn the_default_resolver_still_refuses_the_network() {
 
 #[test]
 fn document_relative_uris_resolve_against_the_instance() {
-    let directory = std::env::temp_dir().join("schematron-document-fn-test");
+    let directory = std::env::temp_dir().join(format!(
+        "schematron-document-fn-test-{}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("parts.xml"), CATALOGUE).unwrap();
     let instance: PathBuf = directory.join("order.xml");
@@ -418,7 +421,10 @@ fn the_two_argument_document_resolves_against_the_node_it_is_given() {
     // files*: `parts.xml` exists both beside the instance and beside the
     // catalogue, with different contents. A one-argument call finds the
     // former, a two-argument call the latter.
-    let directory = std::env::temp_dir().join("schematron-document-two-arg-test");
+    let directory = std::env::temp_dir().join(format!(
+        "schematron-document-two-arg-test-{}",
+        std::process::id()
+    ));
     let sub = directory.join("sub");
     std::fs::create_dir_all(&sub).unwrap();
     std::fs::write(
