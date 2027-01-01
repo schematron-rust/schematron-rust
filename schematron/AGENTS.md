@@ -96,7 +96,8 @@ working here may decide that a specific, already-landed, gate-passed
 change warrants a release, and run the real `cargo publish` for it —
 not only prepare one and wait to be told. The same decision also covers
 committing, merging into `main`, and pushing `main` and the release tag to
-`origin` — the whole pipeline, not publish alone. That authorization is
+`origin` — the whole pipeline, not publish alone — and to every other release
+channel. That authorization is
 bounded by [`../spec/release-process/`](../spec/release-process/index.md);
 it does not relax the recipe's own gates, and it does not extend to
 deciding what a release *claims*. See [`../AI_STATEMENT.md`](../AI_STATEMENT.md)

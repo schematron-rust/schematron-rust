@@ -100,14 +100,26 @@ See the [reproductions and fix plan](docs/audits/2026-12-31.md).
   `Coverage (100% of core and CLI, 99% of lines of the rest)`, the job's name.
 - [x] **B09** `chocolatey.yml` [passed on Windows](https://github.com/schematron-rust/schematron-rust/actions/runs/52950049029) for 0.28.0.
 
-Still open inside fixed findings:
+A second pass on 2027-01-01 tried to break those fixes. Fixed, not yet released:
 
-- A `current#0` function item kept in a variable and called from a rule context
-  is not refused.
-- Finding locations repeat the namespace URI in every step, so report size is
-  not bounded. `pattern/@documents` is evaluated outside the work limit.
-- With the `m` flag, `matches('a\n', '\n^', 'm')` is still true.
-- On a closed standard output the command can still exit 0.
+- [x] A `current()` function item made elsewhere and called from a match
+  pattern is an error. A computed `function-lookup` name that finds another
+  function works again.
+- [x] `pattern/@documents` runs under a work budget.
+- [x] A negated or subtracted class with `\p{…}` works with the `i` flag, and a
+  class with very wide ranges no longer takes seconds to compile.
+- [x] An assertion, or its diagnostics or properties, that reads a name which a
+  later `extends` binds is a schema error.
+
+Limits that remain:
+
+- [x] Report size: 256 MiB by default, changed with `--max-report-size` or
+  `max_report_bytes`.
+- With the `m` flag, `matches('a\n', '\n^', 'm')` is true. Rust's `regex` has no
+  look-ahead to express "not after the final newline".
+- `ı` is not a case of `i` under the `i` flag.
+- When standard output is closed, Rust's startup opens `/dev/null` in its
+  place, so the report is lost. The exit status is still the validation result.
 
 ## Audit 2026-12-26
 
@@ -471,13 +483,11 @@ fails without the change, the specification matches the code, and the
 
 ### Decisions for the maintainer
 
-- [ ] Whether to refuse a malformed `DOCTYPE` rather than skip it.
-- [ ] Whether `--max-failures 0` and an unknown `--phase` exit 2 rather than 3.
-- [ ] Whether an agent's release authorization covers the Homebrew tap, the
-  APT repository (`schematron-rust/apt`), Chocolatey
-  (`https://push.chocolatey.org/`), the website repository, opening pull
-  requests to `microsoft/winget-pkgs`, and pushing signed container images to an
-  OCI registry.
+- [x] Refuse a malformed `DOCTYPE`: done with B16 of the 31 December audit.
+- [ ] Whether an unknown `--phase` exits 2 rather than 3. `--max-failures 0`
+  now exits 2 (B17 of the 31 December audit).
+- [x] An agent may release to any channel at any time, decided 2027-01-01; see
+  [the release process](spec/release-process/index.md#3-bounds).
 
 ## Command line and fake data crates (2026-12-21)
 

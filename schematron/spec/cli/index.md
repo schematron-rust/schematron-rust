@@ -21,6 +21,7 @@ A document named `fake` must be written `./fake`.
 | `-o, --output <PATH>` | Write the report here instead of stdout |
 | `--flag <FLAG>` | Report only assertions with this flag. Repeatable. Assertions with no flag are left out; see [exit codes](#exit-codes) |
 | `--max-failures <N>` | Stop after N failed assertions. N is at least 1; 0 is a usage error, refused with the arguments, before the schema or a document is read. With `--flag`, only failed assertions carrying one of those flags count. |
+| `--max-report-size <MIB>` | The most one document's report may hold, in MiB; 256 when not given, and at least 1. A document over it gets no report, an error on standard error and exit code 3. See [limits](../conformance/index.md#limits) |
 | `--parallel` | Evaluate patterns on separate threads; ignored when `--max-failures` is given, which keeps evaluation sequential. See [validation/](../validation/index.md) |
 | `--stream` | Validate one repeating record at a time. Requires record-local rules and sequential evaluation. See [streaming limits](../streaming/index.md#limits). |
 | `--svrl-findings-only` | Omit `fired-rule` events from SVRL and retain only rules with findings during validation |

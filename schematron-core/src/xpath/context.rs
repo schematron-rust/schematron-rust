@@ -493,6 +493,13 @@ pub struct EvalContext<'a> {
     pub context_item: Option<Item>,
 }
 
+/// The `current` node of a match pattern's context, which has none: the
+/// pattern is evaluated once from the root, not once for each node it might
+/// match. `current()` is an error there rather than the root, which would make
+/// a rule or key silently match nothing. The compiler refuses the direct call;
+/// this catches a function item made elsewhere and called from a pattern.
+pub(crate) const NO_CURRENT: NodeId = NodeId(usize::MAX);
+
 impl<'a> EvalContext<'a> {
     /// Builds a context for a single node, with position and size 1.
     #[must_use]

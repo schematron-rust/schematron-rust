@@ -3,7 +3,7 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
-## Unreleased
+## 0.29.0 - 2027-01-01
 
 Fixes from the [2026-12-31 audit](../docs/audits/2026-12-31.md). **Several of
 these change validation results, or stop a schema from compiling.**
@@ -17,14 +17,23 @@ Schemas that could report a clean result for an invalid document:
   error, counting the bindings that `extends` brings in. The last binding was
   used by every assertion. A base rule's `let` can now use a variable bound
   before the `extends`.
+- **Breaking:** an assertion that reads a name which an `extends` below it binds
+  is now a schema error. It was given the extended rule's value, where ISO means
+  the outer variable.
 - Under `xslt2` and `xslt3`, `matches()`, `replace()` and `tokenize()` stop with
   `XPTY0004` when the pattern, flags or replacement is an empty sequence.
   `matches(@v, @pattern)` was true without `@pattern`.
 
+Report size:
+
+- **Breaking:** a report may now hold 256 MiB at most. A run that would make a
+  larger one fails with `Error::ReportTooLarge`, and the command exits 3.
+  Raise it with `ValidateOptions::with_max_report_bytes` or
+  `--max-report-size`.
+
 Other changes under `xslt2` and `xslt3`:
 
-- With the `i` flag, `\p{…}` and `\P{…}` no longer ignore case. A negated or
-  subtracted class that mixes them with cased letters is refused.
+- With the `i` flag, `\p{…}` and `\P{…}` no longer ignore case.
 - `deep-equal()` no longer joins text split by a comment or processing
   instruction.
 - With the `m` flag, `^` no longer matches after a final newline.

@@ -109,20 +109,28 @@ fn b04_the_i_flag_leaves_categories_alone() {
 }
 
 #[test]
-fn b04_a_class_that_cannot_be_translated_is_refused() {
-    for pattern in [
-        r"[^\p{Lu}a]",
-        r"[\p{L}-[a]]",
-        r"[a-z-[\p{Lu}]]",
-        r"[0-z-[\p{Lu}]]",
-        r"[^0-9-[\p{Lu}-[q]]]",
-    ] {
+fn b04_the_i_flag_folds_the_letters_of_a_negated_or_subtracted_class() {
+    all_hold(&[
+        // Neither case of an excluded letter, and no uppercase at all.
+        r"replace('aAbB1', '[^\p{Lu}a]', '_', 'i') = 'aA_B_'",
+        r"replace('aAbB1', '[\p{L}-[a]]', '_', 'i') = 'aA__1'",
+        r"replace('aAbB1', '[a-z-[\p{Lu}]]', '_', 'i') = '_A_B1'",
+        r"replace('qQrR5', '[^0-9-[\p{Lu}-[q]]]', '_', 'i') = '___R5'",
+        r"matches('bcd', '^[\p{L}-[aeiou]]+$', 'i')",
+        r"not(matches('bcE', '^[\p{L}-[aeiou]]+$', 'i'))",
+        r"matches('Q', '^[a-z-[\p{Nd}]]$', 'i')",
+        r"matches('Q', '^[^\p{Nd}a-p]$', 'i')",
+        r"not(matches('P', '^[^\p{Nd}a-p]$', 'i'))",
+        // The Kelvin sign is a case of k.
+        r"not(matches('&#8490;', '^[^\p{Nd}k]$', 'i'))",
+    ]);
+}
+
+#[test]
+fn b04_a_reversed_range_is_still_an_error_under_the_i_flag() {
+    for pattern in [r"[z-a\p{L}]", r"[\p{L}-[z-a]]", r"[z-a]"] {
         let error = check_regex(pattern, Some("i")).expect_err(pattern);
         assert!(error.starts_with("FORX0002"), "{pattern}: {error}");
-        assert!(error.contains("i flag"), "{pattern}: {error}");
-        assert!(error.contains(&format!("{pattern:?}")), "{error}");
-        // Without the flag there is nothing to get wrong.
-        check_regex(pattern, None).unwrap();
     }
 }
 

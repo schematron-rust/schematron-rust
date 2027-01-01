@@ -45,11 +45,11 @@ replacement or flags argument, as in `matches(@v, @pattern)` on an element with
 no `pattern`, raises `XPTY0004`.
 
 The `i` flag folds letters and leaves `\p{…}` and `\P{…}` alone, as F&O
-requires: `matches('abc', '^\p{Lu}+$', 'i')` is false. In a class, categories
-may be mixed with letters that have a case, as in `[\p{Lu}x]`. The one shape
-that cannot be translated, and is refused with `FORX0002`, is such a mixture in
-a negated or subtracted class, as in `[^\p{Lu}a]` or `[\p{L}-[a]]`. Leave the
-flag off and list both cases there.
+requires: `matches('abc', '^\p{Lu}+$', 'i')` is false. In a class the letters
+fold and the categories do not, and a negation or subtraction applies after the
+folding: `[^\p{Lu}a]` with `i` matches neither `a` nor `A`. Case here is
+Unicode simple case folding. F&O's definition also makes the dotless `ı` a case
+of `i`, through their shared uppercase `I`; this crate does not.
 
 Under the `m` flag, no line starts after a newline that ends the input, so
 `matches(@v, '^$', 'm')` is false for a value of one line and a final newline.

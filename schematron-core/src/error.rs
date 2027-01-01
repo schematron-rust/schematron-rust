@@ -154,6 +154,17 @@ pub enum Error {
         /// Why the value is refused.
         message: String,
     },
+    /// The report would hold more than
+    /// [`ValidateOptions::max_report_bytes`](crate::ValidateOptions::max_report_bytes)
+    /// allows. No partial report is returned.
+    #[error(
+        "the report is larger than the limit of {limit} bytes; raise max_report_bytes, \
+         or stop sooner with max_failures"
+    )]
+    ReportTooLarge {
+        /// The limit in force, in bytes.
+        limit: usize,
+    },
 }
 
 impl Error {

@@ -19,6 +19,7 @@ mod documents;
 mod keys;
 mod parallel;
 mod portability;
+mod report_size;
 mod resource_limits;
 mod schema;
 mod streaming;

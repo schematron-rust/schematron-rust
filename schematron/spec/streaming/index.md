@@ -131,7 +131,8 @@ touching the implementation (`src/xml/streaming.rs`, `src/validate/engine.rs`):
   firings. The CLI also builds the rendered output in memory. For SVRL,
   `--svrl-findings-only` retains only rules with findings. When the exit
   code is sufficient, `--quiet` skips rendering and retains only rules
-  with findings.
+  with findings. Streaming does not lift the
+  [report limit](../conformance/index.md#limits).
 
 - **UTF-8 only.** [`Document::from_bytes`](../xml/index.md) detects a
   UTF-16 byte-order mark and transcodes; streaming does not, because doing

@@ -147,6 +147,8 @@ Number-to-string conversion follows XPath 1.0's format, not Rust's `Display`.
 | XML element nesting | 1024 | Stack exhaustion on hostile input |
 | XML namespace nodes | 1,000,000, plus one per byte of the document | Declarations times elements, from a short document |
 | XPath work in the schema and phase variables | The same as one pattern's, shared by all of them | They are evaluated outside every pattern |
+| XPath work in one `pattern/@documents` expression | The same as one pattern's | It runs before the pattern's rules |
+| What one report holds | 256 MiB, unless the caller sets another | A short document can make a very long report |
 | Bytes of namespace names copied while parsing | 64 MiB, plus 32 per byte of the document | A long URI or prefix times many elements, from a short document |
 | Include, `@documents`, and `document()` fetches | Resolver-controlled | Disk and network access is opt-in, never implicit |
 | `document()` loading passes | 8 | A schema deriving each URI from the document it just loaded |
@@ -155,7 +157,15 @@ Number-to-string conversion follows XPath 1.0's format, not Rust's `Display`.
 namespace URI, and each namespace node its own copy of its prefix; those count.
 The URI of a namespace node is shared between the elements it is in scope on,
 and does not. Streaming holds at most 64 MiB at once. A finding's location
-writes the URI out in each step, and the size of a report is not limited.
+writes the URI out in each step, so the report has a limit of its own.
+
+**Report size.** A report is counted as it is built: each pattern run, fired
+rule, finding, diagnostic and property, with its strings, including locations
+and messages. The count is about the memory the report takes, which is less
+than some output formats write. Fired rules count only when they are recorded.
+The limit applies to each document, and parallel patterns share it. Over it,
+validation fails with `Error::ReportTooLarge` and returns no partial report.
+`--max-report-size` or `ValidateOptions::max_report_bytes` changes it.
 
 **Nodes and text that includes add** are those copied from the target of an
 include. What the schema's own file holds is bounded by the parser instead.

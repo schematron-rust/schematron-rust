@@ -9,16 +9,17 @@ use super::report::{
     ActivePattern, AssertionResult, DiagnosticResult, FiredRule, PropertyResult, Report, ResultKind,
 };
 use crate::error::{Error, Result};
-use crate::schema::model::{Content, Let, LetValue, Pattern, Rule, SchemaModel};
+use crate::schema::model::{Assertion, Content, Let, LetValue, Pattern, Rule, SchemaModel};
 use crate::schema::{same_location, Schema};
 use crate::xml::{ArenaMark, Document, NodeId, NodeKind};
 use crate::xpath::{
     evaluate, evaluate_boolean, pattern_work, with_work_budget, with_work_policy, work_for_nodes,
     work_policy, Axis, BinaryOp, Documents, EvalContext, Expr, Item, Keys, NodeTest, PathExpr,
-    PathStart, Step, Value, Variables, WorkPolicy, SHIPPED_WORK,
+    PathStart, Step, Value, Variables, WorkPolicy, NO_CURRENT, SHIPPED_WORK,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 /// How many times validation may re-run to load documents `document()` asked
@@ -86,6 +87,53 @@ struct Run<'a> {
     documents: &'a Documents,
     time: ValidationTime,
     options: &'a ValidateOptions,
+    /// How much the report holds so far, shared by every pattern and thread.
+    report: &'a ReportSize,
+}
+
+/// A running total of what a report holds, against the most it may.
+///
+/// It counts each entry as it is made, so that no report is built far past
+/// the limit before it is refused.
+struct ReportSize {
+    held: AtomicUsize,
+    limit: usize,
+}
+
+impl ReportSize {
+    fn new(options: &ValidateOptions) -> Self {
+        Self {
+            held: AtomicUsize::new(0),
+            limit: options.report_limit(),
+        }
+    }
+
+    /// How many more bytes fit.
+    fn room(&self) -> usize {
+        self.limit.saturating_sub(self.held.load(Ordering::Relaxed))
+    }
+
+    fn exceeded(&self) -> Error {
+        Error::ReportTooLarge { limit: self.limit }
+    }
+
+    /// Counts `bytes` more, and fails once the total is over the limit.
+    fn add(&self, bytes: usize) -> Result<()> {
+        let before = self.held.fetch_add(bytes, Ordering::Relaxed);
+        if before.saturating_add(bytes) > self.limit {
+            return Err(self.exceeded());
+        }
+        Ok(())
+    }
+}
+
+/// The bytes of the strings an entry holds, those it may not have included.
+fn text_bytes(required: &[&str], optional: &[&Option<String>]) -> usize {
+    required
+        .iter()
+        .copied()
+        .chain(optional.iter().filter_map(|text| text.as_deref()))
+        .fold(0, |total, text| total.saturating_add(text.len()))
 }
 
 impl<'a> Run<'a> {
@@ -303,6 +351,7 @@ pub(crate) fn validate_streaming<R: std::io::Read>(
     let keys = Keys::new(); // guaranteed empty: streaming_eligible refuses any <key>
     let documents = Documents::new();
     let time = ValidationTime::from_options(options);
+    let report_size = ReportSize::new(options);
     let mut variables = Variables::new();
     let mut failures = 0usize;
 
@@ -337,6 +386,7 @@ pub(crate) fn validate_streaming<R: std::io::Read>(
             documents: &documents,
             time,
             options,
+            report: &report_size,
         };
         // No cap check between patterns: a cap is refused above when more
         // than one pattern is active.
@@ -363,6 +413,7 @@ pub(crate) fn validate_streaming<R: std::io::Read>(
             documents: &documents,
             time,
             options,
+            report: &report_size,
         };
         let more = work_for_nodes(input_nodes(run.document, record));
         for ((pattern, out), left) in active.iter().zip(combined.iter_mut()).zip(&mut work) {
@@ -508,6 +559,7 @@ fn validate_once(
     indices: Option<&mut Vec<usize>>,
 ) -> Result<(Report, Keys)> {
     let keys = build_keys(schema, document, time)?;
+    let report_size = ReportSize::new(options);
     let run = Run {
         schema,
         checking_wrapper: false,
@@ -517,6 +569,7 @@ fn validate_once(
         documents,
         time,
         options,
+        report: &report_size,
     };
     let model = schema.model();
     let phase = resolve_phase(model, &options.phase)?;
@@ -608,7 +661,9 @@ fn run_over_targets(
         out.push(run_pattern(run, pattern, None, variables, failures)?);
         return Ok(full(*failures));
     };
-    let targets = pattern_targets(run, source, variables)?;
+    // Outside any one pattern's rules, so it gets an allowance of its own.
+    let mut work = pattern_work(input_nodes(run.document, run.root));
+    let targets = with_work_budget(&mut work, || pattern_targets(run, source, variables))?;
     let mut arena = TargetArena::new(run);
     for (uri, index) in targets.references {
         let root = arena.enter(run, &targets.loaded[index])?;
@@ -789,7 +844,8 @@ fn index_keys(
 
         for &root in roots {
             let matched = {
-                let context = time.context(schema, document, root, &variables);
+                let mut context = time.context(schema, document, root, &variables);
+                context.current = NO_CURRENT;
                 match evaluate(&rooted, &context).map_err(|e| {
                     Error::xpath_eval(format!("key[@name='{}']/@match", key.name), e.message)
                 })? {
@@ -1054,6 +1110,10 @@ fn claim_and_fire(
         documents: documents_label,
         rules: Vec::new(),
     };
+    run.report.add(
+        size_of::<ActivePattern>()
+            + text_bytes(&[], &[&active.id, &active.name, &active.documents]),
+    )?;
 
     // First-matching-rule-wins: each rule claims the nodes no earlier rule in
     // this pattern has already claimed. Evaluating each rule's context once
@@ -1207,7 +1267,8 @@ fn matched_nodes(run: Run<'_>, rule: &Rule, variables: &Variables) -> Result<Vec
     };
     let expr = schema.expression(source)?;
     let rooted = root_match_expression(expr);
-    let context = run.context(run.root, variables);
+    let mut context = run.context(run.root, variables);
+    context.current = NO_CURRENT;
 
     // The overwhelmingly common context is a bare name or wildcard, which
     // roots to `/descendant-or-self::node()/child::TEST`. Evaluated
@@ -1340,12 +1401,7 @@ fn fire_rule(
     variables: &mut Variables,
     failures: &mut usize,
 ) -> Result<FiredRule> {
-    let Run {
-        schema,
-        document,
-        options,
-        ..
-    } = run;
+    let options = run.options;
     let mark = variables.mark();
     bind_all(run, node, &rule.lets, variables, "rule/let")?;
 
@@ -1354,9 +1410,13 @@ fn fire_rule(
         context: rule.context.clone().unwrap_or_default(),
         role: rule.role.clone(),
         flag: rule.flag.clone(),
-        location: document.location(node),
+        location: String::new(),
         assertions: Vec::new(),
     };
+    // A rule that will not be reported needs no location, which can be long.
+    if options.record_fired_rules {
+        record_firing(run, node, &mut fired)?;
+    }
 
     for assertion in rule.assertions() {
         let expr = run.rule_expression(node, &assertion.test)?;
@@ -1372,6 +1432,10 @@ fn fire_rule(
             continue;
         }
 
+        if fired.location.is_empty() {
+            record_firing(run, node, &mut fired)?;
+        }
+
         let subject = resolve_subject(
             run,
             node,
@@ -1379,27 +1443,7 @@ fn fire_rule(
             variables,
         )?;
 
-        let mut diagnostics = Vec::new();
-        for id in &assertion.diagnostics {
-            if let Some(diagnostic) = schema.model().diagnostic(id) {
-                diagnostics.push(DiagnosticResult {
-                    id: id.clone(),
-                    text: instantiate(run, node, &diagnostic.content, variables)?,
-                });
-            }
-        }
-
-        let mut properties = Vec::new();
-        for id in &assertion.properties {
-            if let Some(property) = schema.model().property(id) {
-                properties.push(PropertyResult {
-                    id: id.clone(),
-                    role: property.role.clone(),
-                    scheme: property.scheme.clone(),
-                    text: instantiate(run, node, &property.content, variables)?,
-                });
-            }
-        }
+        let (diagnostics, properties) = attachments(run, node, assertion, variables)?;
 
         let kind = match assertion.kind {
             crate::schema::AssertionKind::Assert => ResultKind::FailedAssert,
@@ -1411,11 +1455,11 @@ fn fire_rule(
             *failures += 1;
         }
 
-        fired.assertions.push(AssertionResult {
+        let finding = AssertionResult {
             kind,
             test: assertion.test.clone(),
-            location: document.location(subject),
-            text: instantiate(run, node, &assertion.content, variables)?,
+            location: report_location(run, subject)?,
+            text: report_text(run, node, &assertion.content, variables)?,
             id: assertion.id.clone(),
             // The assertion's own label wins; the rule's is the fallback.
             role: assertion.role.clone().or_else(|| rule.role.clone()),
@@ -1425,7 +1469,23 @@ fn fire_rule(
             fpi: assertion.fpi.clone(),
             diagnostics,
             properties,
-        });
+        };
+        // Its location and text are counted already.
+        run.report.add(
+            size_of::<AssertionResult>()
+                + text_bytes(
+                    &[&finding.test],
+                    &[
+                        &finding.id,
+                        &finding.role,
+                        &finding.flag,
+                        &finding.see,
+                        &finding.icon,
+                        &finding.fpi,
+                    ],
+                ),
+        )?;
+        fired.assertions.push(finding);
 
         if options.max_failures.is_some_and(|limit| *failures >= limit)
             && run.documents.missing().is_empty()
@@ -1436,6 +1496,76 @@ fn fire_rule(
 
     variables.truncate(mark);
     Ok(fired)
+}
+
+/// The diagnostics and properties that `assertion` attaches to a finding.
+fn attachments(
+    run: Run<'_>,
+    node: NodeId,
+    assertion: &Assertion,
+    variables: &Variables,
+) -> Result<(Vec<DiagnosticResult>, Vec<PropertyResult>)> {
+    let schema = run.schema;
+    let mut diagnostics = Vec::new();
+    for id in &assertion.diagnostics {
+        if let Some(diagnostic) = schema.model().diagnostic(id) {
+            let text = report_text(run, node, &diagnostic.content, variables)?;
+            run.report.add(size_of::<DiagnosticResult>() + id.len())?;
+            diagnostics.push(DiagnosticResult {
+                id: id.clone(),
+                text,
+            });
+        }
+    }
+
+    let mut properties = Vec::new();
+    for id in &assertion.properties {
+        if let Some(property) = schema.model().property(id) {
+            let text = report_text(run, node, &property.content, variables)?;
+            run.report.add(
+                size_of::<PropertyResult>()
+                    + text_bytes(&[id], &[&property.role, &property.scheme]),
+            )?;
+            properties.push(PropertyResult {
+                id: id.clone(),
+                role: property.role.clone(),
+                scheme: property.scheme.clone(),
+                text,
+            });
+        }
+    }
+
+    Ok((diagnostics, properties))
+}
+
+/// Counts a fired rule that will be in the report, and says where it fired.
+fn record_firing(run: Run<'_>, node: NodeId, fired: &mut FiredRule) -> Result<()> {
+    run.report.add(
+        size_of::<FiredRule>()
+            + text_bytes(&[&fired.context], &[&fired.id, &fired.role, &fired.flag]),
+    )?;
+    fired.location = report_location(run, node)?;
+    Ok(())
+}
+
+/// The location of `node` for the report, counted towards its limit.
+fn report_location(run: Run<'_>, node: NodeId) -> Result<String> {
+    let location = run
+        .document
+        .location_within(node, run.report.room())
+        .ok_or_else(|| run.report.exceeded())?;
+    run.report.add(location.len()).map(|()| location)
+}
+
+/// A message, diagnostic or property for the report, counted towards its limit.
+fn report_text(
+    run: Run<'_>,
+    node: NodeId,
+    content: &[Content],
+    variables: &Variables,
+) -> Result<String> {
+    let text = instantiate(run, node, content, variables, run.report.room())?;
+    run.report.add(text.len()).map(|()| text)
 }
 
 /// The node an assertion is *about*, which `@subject` can move away from the
@@ -1500,7 +1630,8 @@ fn bind_all(
                 })?
             }
             LetValue::Content(content) => {
-                Value::String(instantiate(run, node, content, variables)?)
+                // A variable's text is not in the report.
+                Value::String(instantiate(run, node, content, variables, usize::MAX)?)
             }
         };
         variables.bind(binding.name.clone(), value);
@@ -1517,6 +1648,7 @@ fn instantiate(
     node: NodeId,
     content: &[Content],
     variables: &Variables,
+    room: usize,
 ) -> Result<String> {
     let Run { document, .. } = run;
     let mut out = String::new();
@@ -1562,8 +1694,11 @@ fn instantiate(
             Content::Emph(inner)
             | Content::Span { content: inner, .. }
             | Content::Dir { content: inner, .. } => {
-                out.push_str(&instantiate(run, node, inner, variables)?);
+                out.push_str(&instantiate(run, node, inner, variables, room)?);
             }
+        }
+        if out.len() > room {
+            return Err(run.report.exceeded());
         }
     }
     Ok(out)
@@ -1735,6 +1870,7 @@ mod tests {
         let keys = Keys::new();
         let documents = Documents::new();
         let options = ValidateOptions::new();
+        let report_size = ReportSize::new(&options);
         let run = Run {
             schema: &schema,
             checking_wrapper: false,
@@ -1744,6 +1880,7 @@ mod tests {
             documents: &documents,
             time: ValidationTime::from_options(&options),
             options: &options,
+            report: &report_size,
         };
         let mut variables = Variables::new();
         let mut failures = 0;
@@ -1792,6 +1929,7 @@ mod tests {
         )
         .unwrap();
         schema.expressions.remove("1");
+        let report_size = ReportSize::new(&options);
         let run = Run {
             schema: &schema,
             checking_wrapper: false,
@@ -1801,6 +1939,7 @@ mod tests {
             documents: &documents,
             time: ValidationTime::from_options(&options),
             options: &options,
+            report: &report_size,
         };
         assert!(run_pattern_scoped_to_record(
             run,

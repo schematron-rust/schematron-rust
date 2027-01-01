@@ -101,6 +101,11 @@ struct Cli {
     #[arg(long, value_name = "N", value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
     max_failures: Option<usize>,
 
+    /// The most one document's report may hold, in MiB, at least 1; 256 when
+    /// not given. A run over it ends with an error, not a partial report.
+    #[arg(long, value_name = "MIB", value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
+    max_report_size: Option<usize>,
+
     /// Evaluate the schema's patterns on separate threads.
     ///
     /// The report is unchanged; only the wall-clock time differs. Worth it
@@ -378,6 +383,10 @@ fn validation_options(cli: &Cli) -> ValidateOptions {
             .with_max_failures(limit)
             .with_failure_flags(cli.flag.iter().cloned());
     }
+    if let Some(mebibytes) = cli.max_report_size {
+        validate_options =
+            validate_options.with_max_report_bytes(mebibytes.saturating_mul(1024 * 1024));
+    }
     validate_options
 }
 
@@ -518,7 +527,15 @@ impl Unchecked {
         ) {
             return Self::Run(Exit::new(EXIT_SCHEMA, error.to_string()));
         }
-        Self::Document(Exit::new(EXIT_SCHEMA, format!("{}: {error}", label(path))))
+        let hint = if matches!(error, Error::ReportTooLarge { .. }) {
+            " (--max-report-size, in MiB)"
+        } else {
+            ""
+        };
+        Self::Document(Exit::new(
+            EXIT_SCHEMA,
+            format!("{}: {error}{hint}", label(path)),
+        ))
     }
 }
 

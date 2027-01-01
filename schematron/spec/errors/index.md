@@ -42,6 +42,9 @@ pub enum Error {
 
     #[error("invalid option {option}: {message}")]
     InvalidOption { option: &'static str, message: String },
+
+    #[error("the report is larger than the limit of {limit} bytes; …")]
+    ReportTooLarge { limit: usize },
 }
 ```
 
