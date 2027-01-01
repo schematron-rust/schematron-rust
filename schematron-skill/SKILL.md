@@ -121,7 +121,7 @@ brew install schematron-rust/tap/schematron   # the same, with Homebrew (macOS, 
 sudo apt-get install schematron               # the same, with APT (Debian, Ubuntu) from https://schematron-rust.github.io/apt
 choco install schematron     # the same, with Chocolatey (Windows; pass --version 0.28.0 while moderation finishes)
 winget install schematron    # not available yet: microsoft/winget-pkgs#515173 failed Microsoft's validation
-cargo add schematron         # the library (version 0.29.0; MSRV 1.99)
+cargo add schematron         # the library (version 0.29.1; MSRV 1.99)
 ```
 
 No feature is on by default: `serde` adds JSON reports, `cli` adds `schematron::cli`, `fake` adds

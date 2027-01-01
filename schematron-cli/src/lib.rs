@@ -224,7 +224,13 @@ enum Format {
 /// This is the whole of the `schematron` binary, shared by this crate's and
 /// the `schematron` crate's.
 pub fn run() -> ExitCode {
-    let cli = Cli::parse();
+    let mut args: Vec<_> = std::env::args_os().collect();
+    // Nothing asked for is not a mistake. clap's own
+    // `arg_required_else_help` would print the help and still exit 2.
+    if args.len() == 1 {
+        args.push("--help".into());
+    }
+    let cli = Cli::parse_from(args);
     match execute(&cli) {
         Ok(code) => ExitCode::from(code),
         Err(exit) => {

@@ -57,6 +57,19 @@ fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+/// A command with nothing to do is not a usage error: installers, winget's
+/// validation among them, run the bare command to see that it starts.
+#[test]
+fn no_arguments_prints_the_help_and_exits_0() {
+    let bare = run(&[]);
+    assert_eq!(code(&bare), 0);
+    assert_eq!(stdout(&bare), stdout(&run(&["--help"])));
+    assert!(stdout(&bare).contains("Usage:"));
+    assert!(bare.stderr.is_empty());
+    // Any argument still asks for work, which needs a schema.
+    assert_eq!(code(&run(&["--quiet"])), 2);
+}
+
 fn code(output: &Output) -> i32 {
     output
         .status

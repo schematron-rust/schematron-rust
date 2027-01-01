@@ -3,6 +3,12 @@
 Releases of the `schematron` crate. Earlier entries than 0.4.0 are in the
 git history; this file starts where the first output-affecting change did.
 
+## 0.29.1 - 2027-01-01
+
+- **Behaviour change:** `schematron` with no arguments prints the help and
+  exits 0, where it reported a usage error and exited 2. Installers, including
+  winget's validation, run the bare command to check that it starts.
+
 ## 0.29.0 - 2027-01-01
 
 Fixes from the [2026-12-31 audit](../docs/audits/2026-12-31.md). **Several of
