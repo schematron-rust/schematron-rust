@@ -17,10 +17,10 @@
     "install_cli_apt_key": "https://schematron-rust.github.io/apt/schematron.asc",
     "install_cli_apt_key_fingerprint": "82BF111F447042D14B08AF68D2724C1A0E3153FD",
     "install_cli_chocolatey": "choco install schematron",
-    "install_cli_chocolatey_url": "https://community.chocolatey.org/packages/schematron/0.28.0",
-    "install_cli_chocolatey_status": "Submitted to the Chocolatey Community Repository and awaiting moderation (pass --version 0.28.0). This repository's Windows test of the package passes.",
+    "install_cli_chocolatey_url": "https://community.chocolatey.org/packages/schematron",
+    "install_cli_chocolatey_status": "On the Chocolatey Community Repository: 0.28.0 is approved and 0.29.0 is awaiting moderation.",
     "install_cli_winget": "winget install schematron",
-    "install_cli_winget_status": "Not available yet: Microsoft's validation of the initial submission reported an executable error: https://github.com/microsoft/winget-pkgs/pull/515173. Use Chocolatey or Cargo on Windows.",
+    "install_cli_winget_status": "Not available yet: the 0.29.0 submission is awaiting review (https://github.com/microsoft/winget-pkgs/pull/524774); earlier ones reported an executable error. Use Chocolatey or Cargo on Windows.",
     "install_cli_podman": "make container-build"
   },
   "sections": [

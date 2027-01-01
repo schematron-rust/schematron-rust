@@ -1,5 +1,37 @@
 # Production readiness tasks
 
+## Release 0.29.0 handoff (2027-01-01)
+
+- [x] Published all four crates `0.29.0` to crates.io, pushed `main`
+  (`f8c33ed`) and tag `v0.29.0` to all three `origin` mirrors, verified
+  [CI](https://github.com/schematron-rust/schematron-rust/actions/runs/53157448970)
+  and published six
+  [release archives](https://github.com/schematron-rust/schematron-rust/releases/tag/v0.29.0).
+  The winget, Chocolatey and APT package tests in the
+  [release run](https://github.com/schematron-rust/schematron-rust/actions/runs/53158611755)
+  passed.
+- [x] **Publish Homebrew 0.29.0.** Four bottles in
+  [`schematron-0.29.0`](https://github.com/schematron-rust/homebrew-tap/releases/tag/schematron-0.29.0),
+  formula commit `4544a35`. The downloaded bottles match the formula's digests.
+- [ ] **Check Homebrew 0.29.0 installs.** `brew upgrade
+  schematron-rust/tap/schematron` must say `Pouring`. The agent's account
+  cannot write to `/opt/homebrew`.
+- [x] **Publish APT 0.29.0.** `amd64` and `arm64` packages of the released
+  static binaries (`schematron-rust/apt` `2b04cba`). A live `apt install` on
+  Debian 13 reported `schematron 0.29.0`.
+- [x] **Publish Chocolatey 0.29.0.** Pushed; awaiting moderation. 0.28.0 has
+  been approved.
+- [ ] **winget 0.29.0.** Submitted as
+  [pull request 524774](https://github.com/microsoft/winget-pkgs/pull/524774);
+  awaiting review. The earlier submissions (515173, 517372, 518228) are still
+  open with `Validation-Executable-Error`; close them once one is merged.
+- [ ] **Container image 0.29.0.** Not published: the registry destination and
+  signing key custody are still undecided.
+- Benchmarks against `v0.28.0` ran on a heavily loaded machine (load average
+  36–150), too noisy to show a regression or rule one out. Instruction counts
+  of the two release binaries on five workloads showed no increase above
+  0.1%. Repeat the benchmarks on a quiet machine.
+
 ## Release 0.28.0 handoff (2026-12-29)
 
 - [x] Published all four crates (`schematron-core`, `schematron-fake`,
@@ -35,7 +67,7 @@
   to `https://push.chocolatey.org/`. The package awaits moderation.
   `.github/workflows/chocolatey.yml` first ran after publication, on
   2026-12-31, and [passed on Windows](https://github.com/schematron-rust/schematron-rust/actions/runs/52950049029).
-- [ ] **Submit winget 0.28.0.** The [Windows winget job](https://github.com/schematron-rust/schematron-rust/actions/runs/52601302346/job/162807481203)
+- [x] **Submit winget 0.28.0.** Superseded by the 0.29.0 submission. The [Windows winget job](https://github.com/schematron-rust/schematron-rust/actions/runs/52601302346/job/162807481203)
   passed manifest validation, local installation, version checking, and
   uninstall, and `bin/winget-manifest v0.28.0` verified both `x64` and `arm64`
   ZIPs and PE/COFF headers. Submission to `microsoft/winget-pkgs` remains
@@ -92,7 +124,7 @@
 
 See the [reproductions and fix plan](docs/audits/2026-12-31.md).
 
-- [x] **B01–B05, B11–B18** Fixed with a failing test first. Not yet released.
+- [x] **B01–B05, B11–B18** Fixed with a failing test first. Released in 0.29.0.
 - [x] **B06, B07, B10, B19–B22** Fixed in the scripts, workflows and documents.
   The new CI steps pass on GitHub, including container builds on the new Fedora
   pin. The weekly `Base image pins` job has not run yet.
@@ -100,7 +132,7 @@ See the [reproductions and fix plan](docs/audits/2026-12-31.md).
   `Coverage (100% of core and CLI, 99% of lines of the rest)`, the job's name.
 - [x] **B09** `chocolatey.yml` [passed on Windows](https://github.com/schematron-rust/schematron-rust/actions/runs/52950049029) for 0.28.0.
 
-A second pass on 2027-01-01 tried to break those fixes. Fixed, not yet released:
+A second pass on 2027-01-01 tried to break those fixes. Fixed and released in 0.29.0:
 
 - [x] A `current()` function item made elsewhere and called from a match
   pattern is an error. A computed `function-lookup` name that finds another

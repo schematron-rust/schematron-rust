@@ -84,18 +84,17 @@ sudo apt install schematron`}</code></CodeBlock>
   <CodeBlock label="Install with Chocolatey on Windows"><code>{`# Chocolatey, on Windows
 choco install schematron`}</code></CodeBlock>
   <p>
-    The <a href={`https://community.chocolatey.org/packages/schematron/${VERSION}`}>Chocolatey package</a>
-    embeds both <code>x64</code> and <code>ARM64</code> Windows binaries
-    and is awaiting moderation, so name the version:
-    <code>choco install schematron --version {VERSION}</code>. This project's Windows test of the
-    package passes.
+    The <a href="https://community.chocolatey.org/packages/schematron">Chocolatey package</a>
+    embeds both <code>x64</code> and <code>ARM64</code> Windows binaries. A new version appears once
+    it passes moderation: 0.28.0 is approved, and {VERSION} is awaiting moderation.
   </p>
   <CodeBlock label="Install with winget on Windows"><code>{`# winget, on Windows
 winget install schematron`}</code></CodeBlock>
   <p>
-    The winget package is not available yet: Microsoft's validation of the initial submission
-    (<a href="https://github.com/microsoft/winget-pkgs/pull/515173">pull request 515173</a>)
-    reported an executable error. Windows
+    The winget package is not available yet: Microsoft's validation reported an executable error
+    for earlier submissions, and
+    <a href="https://github.com/microsoft/winget-pkgs/pull/524774">the {VERSION} submission</a>
+    is awaiting review. Windows
     users can also use Chocolatey, Cargo or download a zip from the
     <a href="https://github.com/schematron-rust/schematron-rust/releases/latest">latest release</a>.
   </p>
