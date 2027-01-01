@@ -1227,3 +1227,37 @@ fn runtime_eval_error_exits_schema_and_unwritable_lint_output_fails() {
     assert_eq!(code(&stream_err), 3);
     let _ = std::fs::remove_file(&ineligible);
 }
+
+#[test]
+fn max_report_size_limits_each_report_and_can_be_raised() {
+    // Three findings that each quote 600,000 characters: over 1 MiB, under 4.
+    let schema = temp_schema(
+        "report-size",
+        r#"<schema xmlns="http://purl.oclc.org/dsdl/schematron">
+             <pattern><rule context="e">
+               <assert test="false()"><value-of select="/r/t"/></assert>
+             </rule></pattern>
+           </schema>"#,
+    );
+    let document = format!("<r><t>{}</t><e/><e/><e/></r>", "x".repeat(600_000));
+    let schema_arg = schema.display().to_string();
+    let limited = |size: &str| {
+        run_with_stdin(
+            &["--schema", &schema_arg, "--max-report-size", size, "-"],
+            document.as_bytes(),
+        )
+    };
+
+    let over = limited("1");
+    assert_eq!(code(&over), 3);
+    assert!(over.stdout.is_empty());
+    let message = String::from_utf8_lossy(&over.stderr);
+    assert_contains!(message, "1048576 bytes");
+    assert_contains!(message, "--max-report-size");
+
+    assert_eq!(code(&limited("4")), 1);
+    // Too many MiB to count in bytes is no limit, not a small one.
+    assert_eq!(code(&limited("18446744073709551615")), 1);
+    assert_eq!(code(&limited("0")), 2);
+    std::fs::remove_file(schema).unwrap();
+}

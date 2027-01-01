@@ -621,13 +621,20 @@ impl Document {
     /// ```
     #[must_use]
     pub fn location(&self, id: NodeId) -> String {
+        self.location_within(id, usize::MAX).unwrap_or_default()
+    }
+
+    /// [`Document::location`], or `None` once it is longer than `room` bytes.
+    /// A deep node under a long namespace URI has a location far longer than
+    /// its document, so this stops instead of writing all of it.
+    pub(crate) fn location_within(&self, id: NodeId, room: usize) -> Option<String> {
         // Walk up once, collecting the chain, then write the steps in a
         // single pass. Recursing and formatting `{parent}/{step}` per level
         // copies the whole ancestor prefix again at every level, which is
         // quadratic in depth — and a finding pays it once per location, so a
         // document nested a few hundred deep pays it thousands of times.
         if self.kind(id) == NodeKind::Root {
-            return "/".to_string();
+            return (room > 0).then(|| "/".to_string());
         }
         let mut chain = Vec::new();
         let mut current = Some(id);
@@ -643,8 +650,11 @@ impl Document {
         for &node in chain.iter().rev() {
             out.push('/');
             self.push_location_step(node, &mut out);
+            if out.len() > room {
+                return None;
+            }
         }
-        out
+        Some(out)
     }
 
     /// One step of a location, without its leading `/`.

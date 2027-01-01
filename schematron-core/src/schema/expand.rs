@@ -386,6 +386,7 @@ struct Splicing<'a> {
     extended_elsewhere: HashSet<usize>,
     /// Every abstract rule that was extended.
     extended: HashSet<(usize, String)>,
+    attached: Attached<'a>,
 }
 
 /// Splices each `<extends rule="ID"/>` into the rule that references it, and
@@ -405,6 +406,18 @@ fn expand_rules(
         budget,
         extended_elsewhere: HashSet::new(),
         extended: HashSet::new(),
+        attached: Attached {
+            diagnostics: model
+                .diagnostics
+                .iter()
+                .map(|diagnostic| (diagnostic.id.as_str(), diagnostic.content.as_slice()))
+                .collect(),
+            properties: model
+                .properties
+                .iter()
+                .map(|property| (property.id.as_str(), property.content.as_slice()))
+                .collect(),
+        },
     };
     for (index, pattern) in model.patterns.iter_mut().enumerate() {
         let location = pattern_location(pattern, index);
@@ -444,6 +457,101 @@ fn refuse_rebinding(lets: &[Let], rule: &Rule, pattern_location: &str) -> Result
     ))
 }
 
+/// Refuses an assertion that reads a name which an `extends` below it binds.
+///
+/// ISO binds the `let`s of an extended rule where its `extends` is, so above
+/// it the name means an outer variable. Every `let` is bound before the first
+/// assertion here, which would give it the extended rule's value. A name already
+/// bound in the rule is left to [`refuse_rebinding`].
+fn refuse_early_reading(
+    inherited: &[Let],
+    bound: &[Let],
+    mentioned: &HashSet<String>,
+    rule: Option<&String>,
+) -> Result<()> {
+    let Some(binding) = inherited
+        .iter()
+        .find(|binding| mentioned.contains(&binding.name))
+        .filter(|binding| bound.iter().all(|earlier| earlier.name != binding.name))
+    else {
+        return Ok(());
+    };
+    Err(Error::schema(
+        "extends",
+        rule.cloned(),
+        format!(
+            "${} is read above the `extends` that binds it; move the `extends` \
+             above that assertion, or give one of the variables another name",
+            binding.name
+        ),
+    ))
+}
+
+/// The content of every diagnostic and property, by the id that attaches it to
+/// an assertion.
+struct Attached<'a> {
+    diagnostics: HashMap<&'a str, &'a [Content]>,
+    properties: HashMap<&'a str, &'a [Content]>,
+}
+
+/// Adds the names of the variables that `assertion` reads to `names`, its
+/// diagnostics and properties included. `seen` keeps each of those to one scan.
+fn mention_variables(
+    assertion: &Assertion,
+    attached: &Attached<'_>,
+    seen: &mut HashSet<*const Content>,
+    names: &mut HashSet<String>,
+) {
+    scan_variables(&assertion.test, names);
+    if let Some(subject) = &assertion.subject {
+        scan_variables(subject, names);
+    }
+    mention_in_content(&assertion.content, names);
+    let diagnostics = assertion
+        .diagnostics
+        .iter()
+        .filter_map(|id| attached.diagnostics.get(id.as_str()));
+    let properties = assertion
+        .properties
+        .iter()
+        .filter_map(|id| attached.properties.get(id.as_str()));
+    for content in diagnostics.chain(properties) {
+        if seen.insert(content.as_ptr()) {
+            mention_in_content(content, names);
+        }
+    }
+}
+
+fn mention_in_content(content: &[Content], names: &mut HashSet<String>) {
+    for fragment in content {
+        match fragment {
+            Content::Text(_) | Content::Name { path: None } => {}
+            Content::ValueOf { select } => scan_variables(select, names),
+            Content::Name { path: Some(path) } => scan_variables(path, names),
+            Content::Emph(inner)
+            | Content::Span { content: inner, .. }
+            | Content::Dir { content: inner, .. } => mention_in_content(inner, names),
+        }
+    }
+}
+
+/// Adds each `$name` of `expression` outside its string literals to `names`.
+fn scan_variables(expression: &str, names: &mut HashSet<String>) {
+    let mut quote = None;
+    for (index, character) in expression.char_indices() {
+        match (quote, character) {
+            (None, '\'' | '"') => quote = Some(character),
+            (Some(open), _) if open == character => quote = None,
+            (None, '$') => {
+                let rest = &expression[index + 1..];
+                let name = &rest[..scan_qname(rest)];
+                names.insert(name.to_string());
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Recursively expands the body of `rule`, which is written in pattern
 /// `written_in`, into concrete `(lets, assertions)`. The variables are in
 /// body order: those of an extended rule where its `extends` is, which
@@ -468,6 +576,11 @@ fn splice_parts(
     let mut own = std::mem::take(&mut rule.lets).into_iter();
     let mut moved = 0;
     let mut extensions = 0;
+    // The variables that the assertions above the current `extends` mention,
+    // collected from the first `read` of them.
+    let mut mentioned = HashSet::new();
+    let mut scanned = HashSet::new();
+    let mut read = 0;
 
     for child in std::mem::take(&mut rule.body) {
         match child {
@@ -506,6 +619,19 @@ fn splice_parts(
                 let (base_lets, base_assertions) =
                     splice_parts(&mut base, base_before, owner, abstracts, splicing)?;
                 splicing.chain.pop();
+
+                if !base_lets.is_empty() {
+                    for assertion in &assertions[read..] {
+                        mention_variables(
+                            assertion,
+                            &splicing.attached,
+                            &mut scanned,
+                            &mut mentioned,
+                        );
+                    }
+                    read = assertions.len();
+                    refuse_early_reading(&base_lets, &lets, &mentioned, rule.id.as_ref())?;
+                }
 
                 // Assertions spliced from an abstract rule inherit any
                 // @flag/@role/@subject declared on that abstract rule when they

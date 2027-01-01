@@ -16,6 +16,7 @@
     { flag: '-o, --output <PATH>', description: 'Write the report here instead of stdout.' },
     { flag: '--flag <FLAG>', description: 'Report only assertions with this flag. Repeatable. Assertions with no flag are left out.' },
     { flag: '--max-failures <N>', description: 'Stop after N failed assertions. With --flag, only failed assertions carrying one of those flags count. Evaluation is then sequential, so the run stops as early as it can.' },
+    { flag: '--max-report-size <MIB>', description: 'The most one report may hold, in MiB. 256 when not given. A larger report is an error, never a partial one.' },
     { flag: '--parallel', description: 'Evaluate patterns on separate threads. The report is unchanged. Ignored when --max-failures is given.' },
     { flag: '--stream', description: 'Validate one direct child at a time. The report still accumulates findings. Refused with a reason if the schema or document is unsuitable. Cannot combine with --parallel.' },
     { flag: '--svrl-findings-only', description: 'Omit fired-rule events from SVRL.' },

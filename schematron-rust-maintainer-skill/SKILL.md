@@ -33,7 +33,7 @@ disagree).
 
 ## Repo-level tooling
 
-The root `Cargo.toml` is one workspace with one lockfile, `target/` and set of profiles; the gates run `cargo` inside each crate directory (currently `0.28.0`, MSRV 1.99, all four alike). The code, `fuzz/` and `benches/` are in `schematron-core/`; `schematron/` is the feature-flag wrapper holding `spec/`, `examples/` and `CHANGELOG.md`; `schematron-cli/` and `schematron-fake/` sit on the core. Root `Makefile` targets: `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, `install-hooks`, `test-coverage`, `ci-minimum-supported-rust-version`,
+The root `Cargo.toml` is one workspace with one lockfile, `target/` and set of profiles; the gates run `cargo` inside each crate directory (currently `0.29.0`, MSRV 1.99, all four alike). The code, `fuzz/` and `benches/` are in `schematron-core/`; `schematron/` is the feature-flag wrapper holding `spec/`, `examples/` and `CHANGELOG.md`; `schematron-cli/` and `schematron-fake/` sit on the core. Root `Makefile` targets: `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, `install-hooks`, `test-coverage`, `ci-minimum-supported-rust-version`,
 `test-benchmarks`, `github-pages` / `publish` (push the site subtree), `dist-plan`, `dist-build` (`cargo-dist`, `dist-workspace.toml`), `dist-apt TAG=vX.Y.Z` (`bin/build-deb`, then `bin/cargo-dist-apt --deb-dir`), `container-build`, `container-test`, `container-test-registry`, `container-scan`, `container-bundle`, `container-test-independence`. Scripts in `bin/`: `ci-local`, `ci-changes`, `container`, `install-hooks`, `test-ci-local`, `make-ci-minimum-supported-rust-version`,
 `make-github-pages`, `test-benchmarks`, `test-coverage`, `test-packaged-features`, `test-wasm`, `check-release` (run before `cargo publish`), `homebrew-formula`, `winget-manifest`, `chocolatey-package`, `build-deb`, `apt-repo`, `cargo-dist-apt`, plus `.githooks/pre-push` (3-mirror stamp deduplication). Repo-level `spec/` holds governance and policy
 (`release-process`, `trusted-publishing`, `rust-msrv-n-minus-2`, `rust-checked-arithmetic`, `dependabot`, `agent-skills`, `tests`, ...); CI is in
@@ -165,9 +165,10 @@ are:
 - Changing behavior means changing the relevant `schematron/spec/` document
   in the **same commit** as the code — not a follow-up.
 - Don't add a dependency without a stated reason (today: `quick-xml`,
-  `thiserror`, `regex`, `rust_decimal`, plus `serde`/`serde_json` behind the
-  `serde` feature; `clap` belongs to `schematron-cli` and `regex-syntax`
-  belongs to `schematron-fake`).
+  `thiserror`, `regex`, `regex-syntax` (the case folding behind `regex`'s `i`
+  flag; `schematron-fake` uses it too), `rust_decimal`, plus
+  `serde`/`serde_json` behind the `serde` feature; `clap` belongs to
+  `schematron-cli`).
 - Don't raise the MSRV outside its policy —
   `schematron/spec/rust-msrv-n-minus-2/index.md`.
 - Comments explain **why**, never what; a comment restating the code gets

@@ -1,7 +1,7 @@
 
 [package]
 name = "schematron-core"
-version = "0.28.0"
+version = "0.29.0"
 edition = "2021"
 autotests = false
 rust-version = "1.99"  # Policy: current stable minus two. See spec/rust-msrv-n-minus-2/index.md.
@@ -25,6 +25,8 @@ serde_json = { version = "1", optional = true }
 # writing one is out of scope. Pure Rust; default features trimmed to what
 # XML Schema regular expressions actually use.
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case", "unicode-gencat"] }
+# The engine inside regex, for the case folding its i flag applies.
+regex-syntax = { version = "0.8", default-features = false, features = ["std", "unicode-case"] }
 # XPath 2.0's xs:integer and xs:decimal are exact. Pure Rust; 28 digits of
 # precision, above the 18 XML Schema requires. See spec/xpath2/.
 rust_decimal = { version = "1", default-features = false, features = ["std"] }

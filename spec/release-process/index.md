@@ -13,8 +13,9 @@ which is normative for the crate's *behavior* instead.
 
 **In one sentence:** an agent working in this repository may work through
 §§1–4 below, decide the release meets them, and carry out §5 itself — commit
-and merge, push `main` and the release tag to `origin`, and publish to
-crates.io — without the maintainer ticking every box personally first.
+and merge, push `main` and the release tag to `origin`, publish to
+crates.io, and release to every other channel — without the maintainer
+ticking every box personally first.
 
 ## 1. Preconditions
 
@@ -66,25 +67,20 @@ otherwise directed practice.
   job, an unattended run, or a CI trigger — the same environment every
   other agentic action in this repository already runs in, not a new,
   wider one.
-- **Only the `cargo login` credential already configured on the
-  maintainer's machine.** Never a separate credential provisioned for
+- **Only credentials already configured on the maintainer's machine**, such
+  as the `cargo login` credential. Never a separate credential provisioned for
   this purpose.
 - **Bounded to *whether and when* to cut a release, not *what it
   claims*.** The `CHANGELOG.md` wording, the semver reasoning, and what a
   release says changed are still written following this project's
   existing conventions — this authorization is not a license to invent a
   claim §1's gates don't back.
-- **Bounded to crates.io and to `origin`.** [`spec/trusted-publishing/`](../trusted-publishing/index.md)
-  tracks that crates.io is currently the only real publish destination
-  this repository has, and `origin` is the only git remote this repository
-  pushes to — the same one CI already builds from on every push. Until
-  2026-09-06 this bound named crates.io alone and said plainly that it did
-  not automatically extend to anything else; it was widened on that date,
-  at the maintainer's explicit direction, specifically to add pushing
-  `main` and the release tag to `origin`, not to authorize a remote or a
-  destination this sentence does not name. If either destination changes —
-  a new remote, a second publish target — the bound does not automatically
-  extend with it either.
+- **Any release channel.** As of 2027-01-01 an agent may release to any
+  channel at any time: crates.io, `origin` and its mirrors, GitHub releases,
+  the Homebrew tap, the APT repository (`schematron-rust/apt`), Chocolatey,
+  the website repository, a pull request to `microsoft/winget-pkgs`, and
+  signed container images in an OCI registry. The channel still gets only a
+  release that meets §1.
 - **Does not change accountability.** `AI_STATEMENT.md` §4 and §6 state
   that the maintainer remains accountable for every change and every
   release, whoever decided its timing.
@@ -195,17 +191,6 @@ release version, matching the filenames. Start from the published
 directory containing unpublished changes or belonging to another
 repository before building. These checks do not extend §3.
 
-## Open work
-
-From the [2026-12-22 audit](../../tasks.md#audit-2026-12-22). Nothing here widens
-the bounds in §3.
-
-- **Decision for the maintainer.** The release recipe also pushes to the
-  Homebrew tap, the APT repository (`schematron-rust/apt`), Chocolatey
-  (`https://push.chocolatey.org/`), and the website repository, and opens a
-  pull request to `microsoft/winget-pkgs`, none of which §3 names. Until that
-  is decided, an agent needs an explicit instruction for those five steps.
-
 ## History
 
 Adopted 2026-09-02, at the maintainer's direction, in the same session that
@@ -226,3 +211,8 @@ that made it public was still outside what this document covered, which
 §3's old wording said explicitly. `AI_STATEMENT.md` and
 [`schematron/agents/tasks.md`](../../schematron/agents/tasks.md#release)
 were updated in the same commit to match.
+
+Widened 2027-01-01, at the maintainer's explicit direction ("agents may
+release to any channel any time"), from crates.io and `origin` to every
+release channel in §3. This answers the question the
+[2026-12-22 audit](../../tasks.md#audit-2026-12-22) left open.

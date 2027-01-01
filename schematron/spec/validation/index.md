@@ -111,8 +111,10 @@ with a message suggesting a predicate — `a[ancestor::b]` — instead.
 compile time, under every query binding. A match pattern is evaluated once from
 the root, so `current()` inside it would be the root and not the node being
 matched, and the rule or key would match nothing without saying so. Under XPath
-3.0, `current#0` and a `function-lookup()` that does not name another function
-as a string literal are refused there for the same reason. XSLT allows
+3.0, `current#0` and `function-lookup('current', 0)` are refused there for the
+same reason. A function item made elsewhere, such as in a `let`, or looked up
+by a computed name, stops the validation with an error when it is called from a
+match pattern and reaches `current()`. XSLT allows
 `current()` in a pattern; write the predicate relative to the node instead,
 `r[@n = '1']` for `r[current()/@n = '1']`. It is unaffected everywhere else:
 assertions, variables, `key/@use` and messages.

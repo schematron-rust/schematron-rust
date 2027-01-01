@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Version | 1.3.2 |
-| Effective date | 2026-12-23 |
+| Version | 1.4.0 |
+| Effective date | 2027-01-01 |
 | Status | Active |
 | Author and owner | Joel Parker Henderson, maintainer |
 | Canonical location | `AI_STATEMENT.md` at the repository root |
@@ -119,7 +119,7 @@ anywhere in this document: no defensible method exists for measuring one.
 | The website (`schematron-rust.github.io/`) | ai-generated | Held to its own `AGENTS.md`/`CLAUDE.md` |
 | Documentation, `CHANGELOG.md`, `NEWS.md`, and this statement | ai-generated | Held to the repository's own prose conventions |
 | What ISO/IEC 19757-3 requires where the standard is silent, conformance and portability findings, requirement adjudications | none | Decided by the maintainer, recorded in `schematron/spec/conformance/` or `schematron/spec/roadmap/` with reasoning |
-| Deciding that a specific release is ready — that an already-landed, gate-passed change warrants a release — and executing it: committing, merging into `main`, pushing `main` and the release tag to `origin`, and running `cargo publish` | autonomous | Adopted 2026-09-02 for the crates.io side, at the maintainer's direction, and widened 2026-09-06 to the git side (committing, merging, and pushing to `origin`), also at the maintainer's explicit direction. Bounded by [`spec/release-process/`](spec/release-process/index.md): only inside a live interactive session on the maintainer's own machine, never a scheduled or unattended one; only using the `cargo login` credential already configured there and only the `origin` remote, never a separate credential or a different remote; only after every step of the release recipe in [`schematron/agents/tasks.md`](schematron/agents/tasks.md#release) holds — the version bump, the `CHANGELOG.md` entry, `cargo package --list`, the four-command gate, the differential suite, and `cargo bench`; and bounded to *whether and when*, never to *what a release claims*. §4's accountability is unchanged by this row |
+| Deciding that a specific release is ready — that an already-landed, gate-passed change warrants a release — and executing it: committing, merging into `main`, pushing `main` and the release tag to `origin`, and running `cargo publish` | autonomous | Adopted 2026-09-02 for the crates.io side, at the maintainer's direction, and widened 2026-09-06 to the git side (committing, merging, and pushing to `origin`), also at the maintainer's explicit direction. Bounded by [`spec/release-process/`](spec/release-process/index.md): only inside a live interactive session on the maintainer's own machine, never a scheduled or unattended one; only using credentials already configured there, never a separate one; to any release channel, as widened 2027-01-01 at the maintainer's direction; only after every step of the release recipe in [`schematron/agents/tasks.md`](schematron/agents/tasks.md#release) holds — the version bump, the `CHANGELOG.md` entry, `cargo package --list`, the four-command gate, the differential suite, and `cargo bench`; and bounded to *whether and when*, never to *what a release claims*. §4's accountability is unchanged by this row |
 | Accepting a contribution from someone else | none | Prohibited use; see §11 |
 
 **autonomous** now appears in exactly the one row above, adopted
@@ -144,8 +144,8 @@ that too, so a release is no longer decided in a way that leaves half of
 it for a human to finish. Both remain deliberately narrower than
 "automated" in the scheduled-workflow sense — it still requires a
 human-started, live session, the same environment every other agentic
-action in this repository already runs in, pushing only to `origin`, never
-a different remote — and it is the one row in §5 where the decision is not
+action in this repository already runs in. Since 2027-01-01 it covers every
+release channel — and it is the one row in §5 where the decision is not
 the maintainer's alone. Every other decision with consequences — what a
 conformance gap means, what a roadmap item is worth building, what a
 release's `CHANGELOG.md` entry claims — remains the maintainer's. A
@@ -345,6 +345,7 @@ this repository's actual files rather than copied from theirs.
 | 1.3.0 | 2026-11-19 | Closed the disclosed repository-governance gaps: added the four complete license texts and a root license index, formally named the maintainer, and established a private security reporting route. §8, §12, and §14 now describe the resulting state rather than the former absence. |
 | 1.3.1 | 2026-12-20 | Added Antigravity (Google DeepMind) alongside Claude Code in §5 and Annex B, and updated §7 to reflect the sixth fuzz target (`fuzz_svrl`), `cargo deny` dependency policy checks, 100% merged source coverage (`cargo llvm-cov`), and Saxon-HE XPath 2.0/3.0 differential checks. |
 | 1.3.2 | 2026-12-23 | Corrected §1, §2, §7 and §9 for the split into four crates: the paths of the tests, corpus and fuzz targets, the gate, and the list of CI jobs. The practice did not change. |
+| 1.4.0 | 2027-01-01 | At the maintainer's explicit direction ("agents may release to any channel any time"), the autonomous release row (§5), §6 and Annex B widened from crates.io and `origin` to every release channel listed in [`spec/release-process/`](spec/release-process/index.md) §3. The release gates and the live-session bound did not change. |
 
 ## Annex B. Machine-readable summary
 
@@ -353,8 +354,8 @@ is authoritative where the two could ever disagree.
 
 ```yaml
 ai-statement:
-  version: 1.3.2
-  last-updated: 2026-12-23
+  version: 1.4.0
+  last-updated: 2027-01-01
   vocabulary: w3c-ai-content-disclosure
   disclosure-default: ai-generated
   tools:
@@ -373,5 +374,5 @@ ai-statement:
     release-decisions: autonomous
   commit-trailers: true
   ships-ai-system: false
-  autonomous-use: release-publish-and-origin-push
+  autonomous-use: release-to-any-channel
 ```

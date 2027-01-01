@@ -35,7 +35,7 @@ mod engine;
 mod options;
 mod report;
 
-pub use options::{PhaseSelection, ValidateOptions};
+pub use options::{PhaseSelection, ValidateOptions, DEFAULT_MAX_REPORT_BYTES};
 pub use report::{
     ActivePattern, AssertionResult, DiagnosticResult, FiredRule, PropertyResult, Report, ResultKind,
 };

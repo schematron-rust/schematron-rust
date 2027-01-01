@@ -42,6 +42,10 @@ impl From<String> for PhaseSelection {
     }
 }
 
+/// The limit on what a report may hold when
+/// [`ValidateOptions::max_report_bytes`] names no other: 256 MiB.
+pub const DEFAULT_MAX_REPORT_BYTES: usize = 256 * 1024 * 1024;
+
 /// How to run a validation.
 ///
 /// # Examples
@@ -119,6 +123,16 @@ pub struct ValidateOptions {
     /// machine — XPath 2.0 would take the machine's local offset. Set it when
     /// local semantics are what the documents mean. See `spec/xpath2/`.
     pub implicit_timezone: Option<i32>,
+    /// The most a report may hold, in bytes: its findings and fired rules,
+    /// with their text and locations. `None`, the default, means
+    /// [`DEFAULT_MAX_REPORT_BYTES`].
+    ///
+    /// A run whose report would be larger ends in
+    /// [`Error::ReportTooLarge`](crate::Error::ReportTooLarge) rather than
+    /// returning part of one. A short document can make a very long report,
+    /// since each location writes out the namespace URI of every step and a
+    /// message may quote as much of the document as it selects.
+    pub max_report_bytes: Option<usize>,
 }
 
 impl ValidateOptions {
@@ -133,7 +147,20 @@ impl ValidateOptions {
             parallel_patterns: false,
             current_time: None,
             implicit_timezone: None,
+            max_report_bytes: None,
         }
+    }
+
+    /// Lets a report hold up to `bytes`, in place of
+    /// [`DEFAULT_MAX_REPORT_BYTES`]. `usize::MAX` is no limit.
+    #[must_use]
+    pub fn with_max_report_bytes(mut self, bytes: usize) -> Self {
+        self.max_report_bytes = Some(bytes);
+        self
+    }
+
+    pub(crate) fn report_limit(&self) -> usize {
+        self.max_report_bytes.unwrap_or(DEFAULT_MAX_REPORT_BYTES)
     }
 
     /// Sets the phase.
@@ -211,6 +238,12 @@ impl ValidateOptions {
         if self.max_failures == Some(0) {
             return Err(crate::Error::InvalidOption {
                 option: "max_failures",
+                message: "must be at least 1".to_string(),
+            });
+        }
+        if self.max_report_bytes == Some(0) {
+            return Err(crate::Error::InvalidOption {
+                option: "max_report_bytes",
                 message: "must be at least 1".to_string(),
             });
         }

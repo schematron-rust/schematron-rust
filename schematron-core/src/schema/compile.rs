@@ -1408,8 +1408,9 @@ fn calls_document_function(expr: &Expr) -> bool {
 fn refuse_current(expr: &Expr, source: &str, location: &str) -> Result<()> {
     let reaches_current = any_call(expr, &|name, args| match name {
         "current" => true,
+        // A computed name is left to the call, which fails if it is this one.
         "function-lookup" => {
-            !matches!(args.first(), Some(Expr::Literal(wanted)) if wanted != "current")
+            matches!(args.first(), Some(Expr::Literal(wanted)) if wanted == "current")
         }
         _ => false,
     });

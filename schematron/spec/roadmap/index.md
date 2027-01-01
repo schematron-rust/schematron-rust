@@ -293,6 +293,9 @@
   aggregates and XML Schema `\w` (0.24.0)
 - Decimal seconds and checked date comparisons (0.27.0)
 - Lean default `schematron` wrapper (`default = []`, `full` feature), `#[non_exhaustive]` report options, richer `schematron fake` mixed-content/regex/reference synthesis, expanded `--portability` checks, and MSRV 1.99 (0.28.0)
+- The [December 31 audit fixes](../../../tasks.md#audit-2026-12-31) for clean
+  results on invalid documents, crashes and resource limits, and a
+  [limit on report size](../conformance/index.md#limits) (0.29.0)
 
 ## Next
 

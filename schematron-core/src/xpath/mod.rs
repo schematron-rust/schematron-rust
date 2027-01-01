@@ -73,6 +73,7 @@ pub use ast::{
     Axis, BinaryOp, Expr, ItemType, NameTest, NodeTest, Occurrence, PathExpr, PathStart,
     Quantifier, SequenceType, Step, TypeOp,
 };
+pub(crate) use context::NO_CURRENT;
 pub use context::{Documents, EvalContext, Keys, Namespaces, Variables};
 pub use eval::{evaluate, EvalError};
 pub(crate) use eval::{evaluate_boolean, matches_node_test};

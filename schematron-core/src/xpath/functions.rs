@@ -8,7 +8,9 @@
 //! validated, so `contains(@x)` is an error the moment the schema loads.
 
 use super::aggregate::aggregate;
-use super::context::EvalContext;
+use regex_syntax::hir::{ClassUnicode, ClassUnicodeRange};
+
+use super::context::{EvalContext, NO_CURRENT};
 use super::decimal::Exact;
 use super::eval::{
     cast_item, compare_atomic_items, require_numeric, temporal_range, value_is_empty, EvalError,
@@ -544,7 +546,7 @@ fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<V
             Ok(rounding(name, &args[0], context))
         }
 
-        "current" => Ok(Value::NodeSet(vec![context.current])),
+        "current" => current(context),
         "generate-id" => generate_id(args, context),
 
         "document" => document_function(args, context),
@@ -556,6 +558,17 @@ fn call_known(name: &str, args: &[Value], context: &EvalContext<'_>) -> Result<V
 
         _ => Err(EvalError::new(format!("unknown function {name}()"))),
     }
+}
+
+/// `current()`, which a rule context or `key/@match` does not have.
+fn current(context: &EvalContext<'_>) -> Result<Value, EvalError> {
+    if context.current == NO_CURRENT {
+        return Err(EvalError::new(
+            "current() has no value in a rule context or key/@match; write the predicate \
+             relative to the node being matched",
+        ));
+    }
+    Ok(Value::NodeSet(vec![context.current]))
 }
 
 /// XPath 2.0's `sum($values, $zero)`: `$zero` stands in for the sum of an
@@ -2381,7 +2394,9 @@ fn remove_pattern_whitespace(pattern: &str) -> String {
 ///   `[^]`), missing subtraction bases (`[-[a]]`), and range endpoints that
 ///   name a class (`[a-\s]`, `[\d-z]`) are rejected with `FORX0002`.
 /// - Under the `i` flag, `\p{...}` and `\P{...}` stay case sensitive, as F&O
-///   requires; Rust's own flag would fold them.
+///   requires; Rust's own flag would fold them. A class is translated with the
+///   other cases of its characters written out, and the flag turned off, so
+///   that a negation or subtraction applies after the folding.
 fn translate_xpath_regex(
     pattern: &str,
     dot_all: bool,
@@ -2401,22 +2416,11 @@ fn translate_xpath_regex(
             }
             '.' if !dot_all => out.push_str(r"[^\r\n]"),
             '[' => {
-                let class = translate_char_class(&mut chars)?;
-                if !(ignore_case && class.has_category) {
-                    out.push_str(&class.set);
-                } else if !class.has_cased {
-                    push_case_sensitive(&mut out, &class.set);
-                } else if let Some((categories, others)) = &class.union {
-                    out.push_str("(?:");
-                    push_case_sensitive(&mut out, &format!("[{categories}]"));
-                    out.push_str(&format!("|[{others}])"));
+                let class = translate_char_class(&mut chars, ignore_case)?;
+                if ignore_case {
+                    push_case_sensitive(&mut out, &class);
                 } else {
-                    // A flag cannot be set inside a class, and neither a
-                    // negation nor a difference splits into alternatives.
-                    return Err("the i flag cannot be applied to a negated or subtracted \
-                                class that holds both \\p{...} and letters with a case; \
-                                leave the flag off and list both cases, as in [aA]"
-                        .to_string());
+                    out.push_str(&class);
                 }
             }
             '(' if chars.as_str().starts_with('?') && !chars.as_str().starts_with("?:") => {
@@ -2436,11 +2440,6 @@ fn push_case_sensitive(out: &mut String, translated: &str) {
     out.push_str("(?-i:");
     out.push_str(translated);
     out.push(')');
-}
-
-/// Whether the `i` flag can change what `character` matches.
-fn has_case(character: char) -> bool {
-    !character.to_lowercase().eq([character]) || !character.to_uppercase().eq([character])
 }
 
 /// One escape, translated.
@@ -2516,13 +2515,10 @@ fn translate_escape(chars: &mut std::str::Chars<'_>) -> Result<Escape, String> {
 #[derive(Default)]
 struct ClassBody {
     text: String,
-    /// The `\p{...}` items of `text`.
-    categories: String,
-    /// The other items of `text`, escaped so that they keep their meaning
-    /// with the categories taken out from between them.
-    others: String,
-    /// An item or range here matches differently under the `i` flag.
-    has_cased: bool,
+    /// The items of `text` that name a set, which the `i` flag leaves alone.
+    sets: String,
+    /// The single characters and the ranges of `text`.
+    ranges: Vec<(char, char)>,
     /// The last single character, which a range would start from.
     last: Option<char>,
     items: usize,
@@ -2537,11 +2533,6 @@ impl ClassBody {
     /// Appends one complete item (a character, an escape, or a class).
     fn push_item(&mut self, translated: &str, class_escape: bool) {
         self.text.push_str(translated);
-        // `^`, `&`, `~` and `-` mean something else first or doubled.
-        if matches!(translated, "^" | "&" | "~" | "-") {
-            self.others.push('\\');
-        }
-        self.others.push_str(translated);
         self.items += 1;
         self.pending_range = false;
         self.after_class_escape = class_escape;
@@ -2550,7 +2541,7 @@ impl ClassBody {
     /// Appends one character, which ends a range if one is open.
     fn push_char(&mut self, translated: &str, character: char) {
         let start = self.last.filter(|_| self.pending_range);
-        self.has_cased |= (start.unwrap_or(character)..=character).any(has_case);
+        self.ranges.push((start.unwrap_or(character), character));
         self.last = Some(character);
         self.push_item(translated, false);
     }
@@ -2559,21 +2550,20 @@ impl ClassBody {
     fn push_escape(&mut self, escape: &Escape) {
         if let Some(character) = escape.literal {
             self.push_char(&escape.text, character);
-        } else if escape.is_category {
-            self.categories.push_str(&escape.text);
-            self.text.push_str(&escape.text);
-            self.items += 1;
-            self.pending_range = false;
-            self.after_class_escape = true;
         } else {
+            self.sets.push_str(&escape.text);
             self.push_item(&escape.text, true);
         }
     }
 
-    /// The class, with any subtraction.
-    fn finish(self, negated: bool, subtracted: Option<&CharClass>) -> CharClass {
-        let union =
-            (!negated && subtracted.is_none()).then(|| (self.categories.clone(), self.others));
+    /// The class as one bracketed set, with any subtraction. With `fold_case`
+    /// its characters stand for every case of themselves.
+    fn finish(self, negated: bool, subtracted: Option<&str>, fold_case: bool) -> String {
+        let folded = fold_case.then(|| case_variants(&self.ranges)).flatten();
+        let items = match folded {
+            Some(characters) => self.sets + &characters,
+            None => self.text,
+        };
         let mut out = String::new();
         if subtracted.is_some() {
             out.push('[');
@@ -2582,38 +2572,45 @@ impl ClassBody {
         if negated {
             out.push('^');
         }
-        out.push_str(&self.text);
+        out.push_str(&items);
         out.push(']');
         if let Some(sub) = subtracted {
             out.push_str("--");
-            out.push_str(&sub.set);
+            out.push_str(sub);
             out.push(']');
         }
-        CharClass {
-            has_category: !self.categories.is_empty()
-                || subtracted.is_some_and(|sub| sub.has_category),
-            has_cased: self.has_cased || subtracted.is_some_and(|sub| sub.has_cased),
-            set: out,
-            union,
-        }
+        out
     }
 }
 
-/// A translated character class.
-struct CharClass {
-    /// The class as one bracketed set.
-    set: String,
-    has_category: bool,
-    has_cased: bool,
-    /// The bodies of two classes whose union is this one, the categories and
-    /// the rest, unless the class is negated or subtracted.
-    union: Option<(String, String)>,
+/// The class items for `ranges` and every character that differs from one in
+/// them only in case. `None` for a reversed range, which keeps the text of the
+/// pattern so that compiling it reports the range.
+fn case_variants(ranges: &[(char, char)]) -> Option<String> {
+    if ranges.iter().any(|(start, end)| start > end) {
+        return None;
+    }
+    let mut class = ClassUnicode::new(
+        ranges
+            .iter()
+            .map(|&(start, end)| ClassUnicodeRange::new(start, end)),
+    );
+    class.case_fold_simple();
+    let mut out = String::new();
+    for range in class.iter() {
+        let (start, end) = (u32::from(range.start()), u32::from(range.end()));
+        out.push_str(&format!("\\x{{{start:X}}}-\\x{{{end:X}}}"));
+    }
+    Some(out)
 }
 
 const CLASS_RANGE_ENDPOINT: &str =
     "an escape that names a class, such as \\s, cannot be a range endpoint";
 
-fn translate_char_class(chars: &mut std::str::Chars<'_>) -> Result<CharClass, String> {
+fn translate_char_class(
+    chars: &mut std::str::Chars<'_>,
+    fold_case: bool,
+) -> Result<String, String> {
     let negated = chars.as_str().starts_with('^');
     if negated {
         chars.next();
@@ -2625,7 +2622,7 @@ fn translate_char_class(chars: &mut std::str::Chars<'_>) -> Result<CharClass, St
 
     while let Some(ch) = chars.next() {
         match ch {
-            ']' => return Ok(body.finish(negated, None)),
+            ']' => return Ok(body.finish(negated, None, fold_case)),
             '[' => {
                 return Err("unescaped '[' inside character class".to_string());
             }
@@ -2636,13 +2633,13 @@ fn translate_char_class(chars: &mut std::str::Chars<'_>) -> Result<CharClass, St
                     );
                 }
                 chars.next();
-                let sub = translate_char_class(chars)?;
+                let sub = translate_char_class(chars, fold_case)?;
                 if chars.next() != Some(']') {
                     return Err(
                         "expected ']' immediately after character class subtraction".to_string()
                     );
                 }
-                return Ok(body.finish(negated, Some(&sub)));
+                return Ok(body.finish(negated, Some(&sub), fold_case));
             }
             '-' => {
                 let is_range = !body.pending_range
@@ -2659,7 +2656,6 @@ fn translate_char_class(chars: &mut std::str::Chars<'_>) -> Result<CharClass, St
                 };
                 if is_range {
                     body.text.push_str(hyphen);
-                    body.others.push_str(hyphen);
                     body.pending_range = true;
                     body.after_class_escape = false;
                 } else {

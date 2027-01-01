@@ -53,11 +53,7 @@ fn b01_current_in_a_rule_context_is_refused() {
         }
     }
     // XPath 3.0 can name the function without calling it here.
-    for context in [
-        "r[current#0]",
-        "r[function-lookup('current', 0)]",
-        "r[function-lookup(@f, 0)]",
-    ] {
+    for context in ["r[current#0]", "r[function-lookup('current', 0)]"] {
         let source = schema(
             "xslt3",
             &format!(
@@ -67,6 +63,25 @@ fn b01_current_in_a_rule_context_is_refused() {
         let message = refusal(&source);
         assert!(message.contains("current()"), "{context}: {message}");
     }
+}
+
+// A computed name says nothing until it is looked up, so these wait until then.
+#[test]
+fn b01_a_computed_function_lookup_is_refused_only_if_it_finds_current() {
+    let source = |predicate: &str| {
+        schema(
+            "xslt3",
+            &format!(
+                r#"<pattern><rule context="r[{predicate}]"><assert test="false()">m</assert></rule></pattern>"#
+            ),
+        )
+    };
+    // Streaming refuses `function-lookup` altogether, so only the whole document.
+    let upper = "function-lookup(concat('upper', '-case'), 1)(@n) = '1'";
+    assert_eq!(findings(&source(upper), r#"<r n="1"/>"#), 1);
+    let current = "function-lookup(concat('cur', 'rent'), 0)()/@n = '1'";
+    let [whole, _] = outcomes(&source(current));
+    assert!(whole.expect_err("current").contains("current()"));
 }
 
 #[test]
@@ -497,5 +512,129 @@ fn b16_a_well_formed_doctype_still_parses() {
     ] {
         let source = format!("{doctype}<a/>");
         assert_eq!(parses(&source), [true, true], "{doctype}");
+    }
+}
+
+/// What validating `<r n="1"/>` says, whole or streamed.
+fn outcomes(source: &str) -> [Result<usize, String>; 2] {
+    let schema = Schema::from_str(source).unwrap();
+    let document = Document::from_str(r#"<r n="1"/>"#).unwrap();
+    let options = ValidateOptions::new();
+    [
+        schema.validate_with(&document, &options),
+        schema.validate_streaming(r#"<r n="1"/>"#.as_bytes(), &options),
+    ]
+    .map(|report| match report {
+        Ok(report) => Ok(report.assertions().count()),
+        Err(error) => Err(error.to_string()),
+    })
+}
+
+// The compile-time check sees only the pattern. A function item made elsewhere
+// takes its current node from whoever calls it, so the call must refuse too.
+#[test]
+fn b01_current_reached_through_a_variable_is_an_error_in_a_match_pattern() {
+    for function in ["current#0", "function() { current() }"] {
+        let source = schema(
+            "xslt3",
+            &format!(
+                r#"<pattern><let name="f" value="{function}"/><rule context="r[$f()/@n = '1']"><assert test="false()">m</assert></rule></pattern>"#
+            ),
+        );
+        for outcome in outcomes(&source) {
+            assert!(outcome.is_err(), "{function}: {outcome:?}");
+        }
+    }
+}
+
+#[test]
+fn b01_a_current_function_item_still_works_outside_match_patterns() {
+    let source = schema(
+        "xslt3",
+        r#"<pattern><let name="f" value="current#0"/><rule context="r"><assert test="$f()/@n = '2'">m</assert></rule></pattern>"#,
+    );
+    assert_eq!(findings(&source, r#"<r n="1"/>"#), 1);
+    assert_eq!(findings(&source, r#"<r n="2"/>"#), 0);
+}
+
+#[test]
+fn b14_pattern_documents_runs_under_a_work_budget() {
+    let source = schema(
+        "xslt2",
+        r#"<pattern documents="(1 to 5000)[. lt 0]"><rule context="r"><assert test="true()">m</assert></rule></pattern>"#,
+    );
+    let document = Document::from_str("<r/>").unwrap();
+    let schema = Schema::from_str(&source).unwrap();
+    assert!(schema.validate(&document).is_ok());
+    let error = Schema::with_scaled_work_allowance(1_000, 10, || schema.validate(&document))
+        .expect_err("5,000 items fit no allowance of 1,000 and ten for each node")
+        .to_string();
+    assert!(error.contains("too much work"), "{error}");
+}
+
+// ISO reads `$v` above `extends` as the pattern's `v`; binding the base's
+// `let` first would hand it the base's.
+#[test]
+fn b02_an_assertion_cannot_read_a_name_that_a_later_extends_binds() {
+    for first in [
+        r#"<assert test="$v">m</assert>"#,
+        r#"<report test="false()">was <value-of select="$v"/></report>"#,
+        r#"<assert test="true()" subject="$v">m</assert>"#,
+    ] {
+        let source = schema(
+            "xslt",
+            &format!(
+                r#"<pattern><let name="v" value="false()"/>{HAS_X_AND_Y}
+                     <rule context="r">{first}<extends rule="hasY"/></rule>
+                   </pattern>"#
+            ),
+        );
+        let message = refusal(&source);
+        assert!(message.contains("$v"), "{first}: {message}");
+        assert!(message.contains("extends"), "{first}: {message}");
+    }
+}
+
+#[test]
+fn b02_an_assertion_above_extends_may_read_other_names() {
+    let source = schema(
+        "xslt",
+        &format!(
+            r#"<pattern><let name="vv" value="true()"/>{HAS_X_AND_Y}
+                 <rule context="r">
+                   <assert test="$vv and '$v' != ''">m</assert>
+                   <extends rule="hasY"/>
+                   <assert test="$v">m</assert>
+                 </rule>
+               </pattern>"#
+        ),
+    );
+    assert!(Schema::from_str(&source).is_ok());
+}
+
+// Whatever prints with an assertion is evaluated where it is, too.
+#[test]
+fn b02_what_an_assertion_prints_is_read_with_it() {
+    let extends = r#"<extends rule="hasY"/>"#;
+    let declared = r#"<diagnostics><diagnostic id="d">was <value-of select="$v"/></diagnostic></diagnostics>
+        <properties><property id="p"><value-of select="$v"/></property></properties>"#;
+    for first in [
+        r#"<assert test="true()"><emph><span><dir><value-of select="$v"/></dir></span></emph></assert>"#,
+        r#"<assert test="true()"><name/> and <name path="$v"/></assert>"#,
+        r#"<assert test="true()" diagnostics="d">m</assert>"#,
+        r#"<assert test="true()" properties="p">m</assert>"#,
+        // Attached twice, read once.
+        r#"<assert test="true()" diagnostics="d">m</assert><assert test="true()" diagnostics="d">n</assert>"#,
+    ] {
+        let source = schema(
+            "xslt",
+            &format!(
+                r#"<pattern><let name="v" value="false()"/>{HAS_X_AND_Y}
+                     <rule context="r">{first}{extends}</rule>
+                   </pattern>{declared}"#
+            ),
+        );
+        let message = refusal(&source);
+        assert!(message.contains("$v"), "{first}: {message}");
     }
 }

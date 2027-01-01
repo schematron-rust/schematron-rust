@@ -111,6 +111,7 @@ byte order. Relative references retain their including file as the base.
 | `parallel_patterns` | `false` | Evaluate patterns on separate threads; the report is unchanged. Ignored on `wasm32-unknown-unknown`, which has none. See [validation/](../validation/index.md) |
 | `current_time` | system clock, read once | The instant `current-date()` reports. Set it to make a run with date rules reproducible, and for date rules on `wasm32-unknown-unknown`, which has no clock |
 | `implicit_timezone` | UTC | The timezone a date with no offset is read as being in. See [xpath2/](../xpath2/index.md) |
+| `max_report_bytes` | 256 MiB (`DEFAULT_MAX_REPORT_BYTES`) | The most a report may hold; `usize::MAX` is no limit and 0 is rejected. A larger one is `Error::ReportTooLarge`. See [limits](../conformance/index.md#limits) |
 
 `PhaseSelection::from("#ALL")`, `from("#DEFAULT")`, and `from("my-phase")` all
 do what you would expect, so a string from a config file can be passed
@@ -204,8 +205,8 @@ No feature is on by default.
 | `fake` | `schematron::fake` ([`schematron-fake`](../../../schematron-fake/)) |
 | `full` | All of the above |
 
-With no features the dependencies are `quick-xml`, `regex`, `rust_decimal`
-and `thiserror`, with text and SVRL output.
+With no features the dependencies are `quick-xml`, `regex`, `regex-syntax`,
+`rust_decimal` and `thiserror`, with text and SVRL output.
 
 The `schematron` command is installed by `schematron-cli`, not by
 `schematron`.
