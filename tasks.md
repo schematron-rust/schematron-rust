@@ -1,5 +1,25 @@
 # Production readiness tasks
 
+## Release 0.29.1 handoff (2027-01-01)
+
+`schematron` with no arguments now prints the help and exits 0.
+
+- [x] Published all four crates `0.29.1` to crates.io, pushed `main`
+  (`1c29e9a`) and tag `v0.29.1` to all three `origin` mirrors, and published
+  the [release archives](https://github.com/schematron-rust/schematron-rust/releases/tag/v0.29.1)
+  ([run](https://github.com/schematron-rust/schematron-rust/actions/runs/53175677617),
+  including the winget, Chocolatey and APT package tests).
+- [x] **Homebrew 0.29.1.** Bottles and formula (`9ee2618`) published.
+- [ ] **Check Homebrew 0.29.1 installs** and says `Pouring`, from an account
+  that can write to `/opt/homebrew`.
+- [x] **APT 0.29.1.** Published (`schematron-rust/apt` `5de0571`).
+- [x] **Chocolatey 0.29.1.** Pushed; awaiting moderation.
+- [ ] **winget 0.29.1.** [Pull request 524932](https://github.com/microsoft/winget-pkgs/pull/524932)
+  awaits review. Once one submission is merged, close the others (515173,
+  517372, 518228, 524774).
+- Benchmarks were not rerun: the only code change is how the command reads an
+  empty argument list.
+
 ## Release 0.29.0 handoff (2027-01-01)
 
 - [x] Published all four crates `0.29.0` to crates.io, pushed `main`
@@ -13,7 +33,7 @@
 - [x] **Publish Homebrew 0.29.0.** Four bottles in
   [`schematron-0.29.0`](https://github.com/schematron-rust/homebrew-tap/releases/tag/schematron-0.29.0),
   formula commit `4544a35`. The downloaded bottles match the formula's digests.
-- [ ] **Check Homebrew 0.29.0 installs.** `brew upgrade
+- [x] **Check Homebrew 0.29.0 installs.** Superseded by 0.29.1. `brew upgrade
   schematron-rust/tap/schematron` must say `Pouring`. The agent's account
   cannot write to `/opt/homebrew`.
 - [x] **Publish APT 0.29.0.** `amd64` and `arm64` packages of the released
@@ -21,7 +41,7 @@
   Debian 13 reported `schematron 0.29.0`.
 - [x] **Publish Chocolatey 0.29.0.** Pushed; awaiting moderation. 0.28.0 has
   been approved.
-- [ ] **winget 0.29.0.** Submitted as
+- [x] **winget 0.29.0.** Superseded by 0.29.1. Submitted as
   [pull request 524774](https://github.com/microsoft/winget-pkgs/pull/524774);
   awaiting review. The earlier submissions (515173, 517372, 518228) are still
   open with `Validation-Executable-Error`; close them once one is merged.

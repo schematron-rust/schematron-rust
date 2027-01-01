@@ -20,7 +20,7 @@
     "install_cli_chocolatey_url": "https://community.chocolatey.org/packages/schematron",
     "install_cli_chocolatey_status": "On the Chocolatey Community Repository: 0.28.0 is approved and 0.29.0 is awaiting moderation.",
     "install_cli_winget": "winget install schematron",
-    "install_cli_winget_status": "Not available yet: the 0.29.0 submission is awaiting review (https://github.com/microsoft/winget-pkgs/pull/524774); earlier ones reported an executable error. Use Chocolatey or Cargo on Windows.",
+    "install_cli_winget_status": "Not available yet: the 0.29.1 submission is awaiting review (https://github.com/microsoft/winget-pkgs/pull/524932); earlier ones reported an executable error. Use Chocolatey or Cargo on Windows.",
     "install_cli_podman": "make container-build"
   },
   "canonical_source": "https://github.com/schematron-rust/schematron-rust/blob/main/llms.json",

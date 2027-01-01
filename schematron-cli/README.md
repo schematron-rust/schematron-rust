@@ -39,10 +39,10 @@ Releases after 0.28.0 are published from those static binaries.
 The `schematron-cli` crate installs the `schematron` command.
 The [Chocolatey package](https://community.chocolatey.org/packages/schematron)
 is on the Chocolatey Community Repository: `choco install schematron`. A new
-version appears there once it passes moderation; 0.28.0 is approved, and 0.29.0
+version appears there once it passes moderation; 0.28.0 is approved, and 0.29.1
 is awaiting moderation. The winget package is not available yet: Microsoft's
 validation reported an executable error for earlier submissions, and
-[the 0.29.0 submission](https://github.com/microsoft/winget-pkgs/pull/524774)
+[the 0.29.1 submission](https://github.com/microsoft/winget-pkgs/pull/524932)
 is awaiting review.
 
 ```sh

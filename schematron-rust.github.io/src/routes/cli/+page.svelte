@@ -93,7 +93,7 @@ winget install schematron`}</code></CodeBlock>
   <p>
     The winget package is not available yet: Microsoft's validation reported an executable error
     for earlier submissions, and
-    <a href="https://github.com/microsoft/winget-pkgs/pull/524774">the {VERSION} submission</a>
+    <a href="https://github.com/microsoft/winget-pkgs/pull/524932">the {VERSION} submission</a>
     is awaiting review. Windows
     users can also use Chocolatey, Cargo or download a zip from the
     <a href="https://github.com/schematron-rust/schematron-rust/releases/latest">latest release</a>.
