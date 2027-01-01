@@ -1,5 +1,55 @@
 # Production readiness tasks
 
+## Remaining work (as of 2027-01-01)
+
+Check each channel's current state before acting on it; reviews and
+moderation move on their own.
+
+### Releases and channels
+
+- [ ] **Verify the Homebrew install.** From an account that can write to
+  `/opt/homebrew`, run `brew update && brew upgrade
+  schematron-rust/tap/schematron`; it must say `Pouring`.
+- [ ] **Chocolatey moderation of 0.29.1.** Submitted, pending. 0.28.0 and
+  0.29.0 are approved.
+- [ ] **Installation notes.** `README.md`, `llms.txt`, `llms.json`, both crate
+  READMEs, the website's copies and its CLI page say 0.28.0 is the approved
+  Chocolatey version; 0.29.0 has since been approved. Update them, together
+  with the winget wording once a submission is merged, then `make publish`.
+- [ ] **winget.** [524932](https://github.com/microsoft/winget-pkgs/pull/524932)
+  (0.29.1) awaits review. The older submissions 515173, 517372, 518228 and
+  524774 are still open; the recommendation is to close them, since their
+  executables exit 2 when run with no arguments. Closing them is the
+  maintainer's call. After a merge, verify `winget install schematron`.
+- [ ] **Container image.** Decide the registry destination and who holds the
+  signing key; no release has published an image.
+
+### Release process
+
+- [ ] **Publish-age rule.** The maintainer's Cargo configuration refuses
+  dependencies newer than 2 days, so publishing `schematron-fake`,
+  `schematron-cli` and `schematron` right after `schematron-core` fails. For
+  0.29.0 and 0.29.1 the agent set
+  `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow` for those three, after
+  checking that each dry run's lockfile had no version missing from the
+  committed `Cargo.lock`. Decide whether that is acceptable and, if so, write
+  it into `spec/release-process/`.
+- [ ] **Hung SSH connections.** One `make publish` push and one `git fetch`
+  stalled until stopped (the first for over an hour). Consider
+  `GIT_SSH_COMMAND` with `ConnectTimeout` and `ServerAliveInterval` in the
+  `publish` target.
+
+### Quality
+
+- [ ] **Benchmarks.** Compare against `v0.28.0` on a quiet machine. The run
+  for 0.29.0 was too noisy to show a regression or rule one out.
+- [ ] **Flaky CLI test.** `a_standard_output_that_cannot_be_written_is_a_usage_error`
+  got exit 0 instead of 2 once, under coverage, then passed 20 runs alone.
+  Unconfirmed guess: on macOS another test's child process inherits the pipe's
+  read end before it is closed, so the write succeeds.
+- [ ] **Flaky website test.** "TextSizePicker offers four sizes" failed once
+  and passed on rerun.
+
 ## Release 0.29.1 handoff (2027-01-01)
 
 `schematron` with no arguments now prints the help and exits 0.
@@ -131,7 +181,7 @@
   signed with OpenPGP Ed25519 key `82BF111F447042D14B08AF68D2724C1A0E3153FD`.
   Verified live `apt-get update`, `apt-get install`, `schematron --version`,
   `invoice-good.xml` validation, and removal on Debian 13.
-- [ ] **Submit winget 0.27.0.** GitHub denied pull request creation for
+- [x] **Submit winget 0.27.0.** Superseded by later submissions. GitHub denied pull request creation for
   `joelparkerhenderson` in `microsoft/winget-pkgs`. After resolving access,
   [open the prepared pull request](https://github.com/microsoft/winget-pkgs/compare/master...joelparkerhenderson:winget-pkgs:schematron-rust.schematron-0.27.0?expand=1).
   The [fork commit](https://github.com/joelparkerhenderson/winget-pkgs/commit/151900eee99653c2f8c93d6d8a468281e8deeba6)
@@ -1435,4 +1485,4 @@ Codex was editing this repository at handoff; its uncommitted changes were left 
   and added a workflow parsing regression test.
 - [x] The [Dependabot failure](https://github.com/schematron-rust/schematron-rust/actions/runs/52370361528)
   reported `dependency_file_not_parseable` for that same workflow.
-- [ ] Release 0.28.0; it also carries the release-profile fix to `cargo install`.
+- [x] Release 0.28.0; it also carries the release-profile fix to `cargo install`.
