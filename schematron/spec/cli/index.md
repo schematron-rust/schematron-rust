@@ -10,6 +10,10 @@ schematron fake [OPTIONS] --schema <SCHEMA>
 
 A document named `fake` must be written `./fake`.
 
+With no arguments at all, `schematron` prints what `--help` prints, to
+standard output, and exits with code 0. With any argument and no `--schema`,
+it is a usage error.
+
 ## Options
 
 | Option | Description |

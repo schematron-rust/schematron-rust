@@ -708,7 +708,7 @@ dependencies = [
 
 [[package]]
 name = "schematron"
-version = "0.29.0"
+version = "0.29.1"
 dependencies = [
  "schematron-cli",
  "schematron-core",
@@ -717,7 +717,7 @@ dependencies = [
 
 [[package]]
 name = "schematron-cli"
-version = "0.29.0"
+version = "0.29.1"
 dependencies = [
  "assertables",
  "clap",
@@ -728,7 +728,7 @@ dependencies = [
 
 [[package]]
 name = "schematron-core"
-version = "0.29.0"
+version = "0.29.1"
 dependencies = [
  "assertables",
  "criterion",
@@ -743,7 +743,7 @@ dependencies = [
 
 [[package]]
 name = "schematron-fake"
-version = "0.29.0"
+version = "0.29.1"
 dependencies = [
  "regex-syntax",
  "schematron-core",
